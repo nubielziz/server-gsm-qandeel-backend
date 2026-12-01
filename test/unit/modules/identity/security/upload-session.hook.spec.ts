@@ -7,6 +7,7 @@ import '@src/modules/platform/contracts/files.contracts';
 import '@src/modules/support/contracts/ticket-live.contracts';
 import '@src/modules/orders/contracts/dhru.contracts';
 import '@src/modules/storefront/contracts/listings.contracts';
+import '@src/modules/storefront/contracts/home-banners.contracts';
 import '@src/modules/money/contracts/gateways.contracts';
 
 const MULTIPART = 'multipart/form-data; boundary=x';
@@ -18,6 +19,9 @@ describe('uploadSessionSubject', () => {
     expect(uploadSessionSubject('/store/v1/files', 'POST', MULTIPART)).toBe('account');
     expect(uploadSessionSubject('/admin/service-listings/:id/image', 'POST', MULTIPART)).toBe('staff');
     expect(uploadSessionSubject('/admin/payment-gateways/:id/logo', 'POST', MULTIPART)).toBe('staff');
+    // Decision 080: the home banner uploads (a picture and its text fields) are read only with a live staff session.
+    expect(uploadSessionSubject('/admin/home-banners', 'POST', MULTIPART)).toBe('staff');
+    expect(uploadSessionSubject('/admin/home-banners/:id/image', 'POST', MULTIPART)).toBe('staff');
     expect(uploadSessionSubject('/admin/support-tickets/:id/files', 'POST', MULTIPART)).toBe('staff');
   });
 

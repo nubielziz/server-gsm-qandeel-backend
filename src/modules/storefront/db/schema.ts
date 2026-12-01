@@ -742,3 +742,42 @@ export type LegacySlug = typeof legacySlugs.$inferSelect;
 
 /** A row to insert into `legacy_slugs`. */
 export type NewLegacySlug = typeof legacySlugs.$inferInsert;
+
+/**
+ * The pictures that slide in the hero of the shop's home page, in the order staff set.
+ *
+ * Why: decision 080: the owner wants the home page's hero slider fed from the console. A banner is one stored public picture
+ * (`files`, content-addressed: a replaced or deleted banner keeps its file), a title that is also the alt text, an optional link,
+ * a switch and a position. At most 12 rows (the write takes a lock to hold that; there is no database rule for a count).
+ */
+export const homeBanners = pgTable(
+  'home_banners',
+  {
+    id: pk(),
+    /** the picture: a `files` row under `media/` stored by `PublicImages` */
+    imageFileId: fk((): AnyPgColumn => files.id).notNull(),
+    /** pixels of the stored picture, read when it was stored */
+    imageWidth: integer().notNull(),
+    imageHeight: integer().notNull(),
+    /** the heading and the alt text */
+    title: text().notNull(),
+    /** a site path or an https address (domain/home-banner.ts); null = no link */
+    linkUrl: text(),
+    isActive: boolean().notNull().default(true),
+    sort: integer().notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check('home_banners_title_check', sql`char_length(${t.title}) between 1 and 120`),
+    check('home_banners_link_url_check', sql`${t.linkUrl} is null or char_length(${t.linkUrl}) between 1 and 500`),
+    index('home_banners_active_sort_idx').on(t.isActive, t.sort),
+    index('home_banners_image_file_id_idx').on(t.imageFileId),
+  ],
+);
+
+/** A row read from `home_banners`. */
+export type HomeBanner = typeof homeBanners.$inferSelect;
+
+/** A row to insert into `home_banners`. */
+export type NewHomeBanner = typeof homeBanners.$inferInsert;

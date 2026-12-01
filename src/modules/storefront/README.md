@@ -4,7 +4,7 @@ Map domain H. The content of the public storefront: service listings, content pa
 
 Layout, boundaries and the request pipeline: `docs/ARCHITECTURE.md` §§ 2-3 and decision 016. Every route is a zod contract (decision 008); how to add one: `CONTRIBUTING.md`.
 
-Decisions that shape this module: 022 caching, 034 Turnstile, 038 search on Typesense, 068 the landing pages are retired, 070 order forms draw only the custom fields, 073 IMEI is a field type. Common to all modules: 008 route contracts, 016 layout and boundaries, 027 database conventions.
+Decisions that shape this module: 022 caching, 034 Turnstile, 038 search on Typesense, 068 the landing pages are retired, 070 order forms draw only the custom fields, 073 IMEI is a field type, 080 the home page banners. Common to all modules: 008 route contracts, 016 layout and boundaries, 027 database conventions.
 
 ## Status
 
@@ -21,6 +21,9 @@ unique for the site, no listing or catalog route takes or answers a language, an
 another language are answered by `GET /store/v1/legacy-slugs/:kind/:slug` (section "Feature 30: old addresses" below). The same feature
 made pages, help articles and legal documents English only (migration 0037): a page slug is unique for the site, no page or article
 has a language, and `legal_documents.locale` stays only as an archive tag (section "Legal documents: the one exception" below).
+
+Decision 080 added the home page banners: the pictures that slide in the shop's hero, uploaded from the console's "Home banners" tab
+(`/admin/home-banners`, the public `GET /store/v1/home-banners`; section "Home banners" below).
 
 Feature 29 (decision 038) added the English search: `GET /store/v1/search/suggest`, `GET /store/v1/search`, the engine path of
 `GET /store/v1/services?q=` and the console's `/admin/search/*` tools; everything of it is in `search/` (its own README) and section
@@ -103,7 +106,7 @@ read and written through `RetailPrices`.
 
 ## Owned tables
 
-Only this module reads and writes these 4 tables (`scripts/module-map.mjs`); other modules call its public service. Schema: `db/schema.ts`.
+Only this module reads and writes these tables (`scripts/module-map.mjs`); other modules call its public service. Schema: `db/schema.ts`.
 
 | Table | What it holds |
 |---|---|
@@ -111,6 +114,7 @@ Only this module reads and writes these 4 tables (`scripts/module-map.mjs`); oth
 | `content_pages` | Static pages and the blog (`kind` `static` or `blog`, the check `content_pages_kind_check`; the five landing kinds were retired by decision 068); the slug is unique for the site. `template_params` is unused since the generator went. The map's `locale` column is dropped (feature 30, migration 0037). |
 | `help_articles` | The help centre and FAQ; an article can be linked to a service. The map's `locale` column is dropped (feature 30, migration 0037). |
 | `legal_documents` | Terms, privacy, refund and cookie documents, with archived versions. `locale` stays as an archive tag (feature 30, section "Legal documents: the one exception"). |
+| `home_banners` | The pictures of the home page's hero slider: picture, title, link, switch and position (decision 080, migration 0075; section "Home banners"). |
 
 ## Routes
 
@@ -237,6 +241,34 @@ Only this module reads and writes these 4 tables (`scripts/module-map.mjs`); oth
   out of scope). The audit rows carry the picture's name (`before`/`after`), its dimensions and size. Rows, cards and the service page
   carry `imageUrl` (`/store/v1/media/<name>` or `null`), read with one batched query per page (`PublicImages.urlsOf`). The bytes are
   served by the platform's `GET /store/v1/media/:name` (platform README).
+
+## Home banners (decision 080)
+
+The pictures that slide in the hero of the shop's home page. Table `home_banners` (migration 0075; `image_file_id` to a `files` row stored by `PublicImages`,
+`image_width`, `image_height`, `title` 1 to 120, `link_url`, `is_active`, `sort`). Code: `domain/home-banner.ts`, `contracts/home-banners.contracts.ts`,
+`controllers/home-banners.controller.ts`, `application/home-banner-admin.service.ts`, `infra/home-banner.repository.ts`; the public read is
+`PublicContentService.homeBanners` on `PublicContentController`.
+
+| Route | Permission | What it does |
+|---|---|---|
+| `GET /admin/home-banners` | `storefront:read` | Every banner; filter `isActive`; default `sort`, then `id`; `x-total-count`. |
+| `POST /admin/home-banners` | `storefront:create` | Multipart `file`, `title`, optional `linkUrl`; active and last. `422` on `file` `too_many` with 12 banners. |
+| `PATCH /admin/home-banners/:id` | `storefront:update` | `title`, `linkUrl` (`null` or empty removes it), `isActive`; at least one key. |
+| `POST /admin/home-banners/:id/image` | `storefront:update` | Multipart `file`: replaces the picture and its size. |
+| `DELETE /admin/home-banners/:id` | `storefront:update` | `204`; the stored file stays. |
+| `POST /admin/home-banners/order` | `storefront:update` | `{ ids }` = all banners in the wanted order, positions 1..n; `422` on `ids` `stale` otherwise; `{ updated }`. |
+| `GET /store/v1/home-banners` | public | `{ banners: [{ id, title, linkUrl, imageUrl, width, height }] }`, active only, in order; `Cache-Control: public, max-age=30`. |
+
+- **Link rule** (`parseBannerLink`): empty is no link; otherwise at most 500 characters, no whitespace or control character, and a site path (`/` not followed
+  by `/` or `\`) or an `https://` address with a host and no credentials; `javascript:`, `data:`, `http:`, `//host` and `/\host` are `422` on `linkUrl`.
+- **Picture rule**: `PublicImages.store` with `minSide` 400 (JPEG, PNG, WebP, at most 2 MiB, 4096 px); stored before the transaction; a replaced or deleted
+  banner keeps its file. The two upload routes are in `MULTIPART_ROUTES`: a body is read only with a live staff session.
+- **Locks**: create, delete and order take `pg_advisory_xact_lock(hashtextextended('home-banners', 0))` first; the order then locks all rows `FOR UPDATE` in id
+  order; `PATCH` and the picture replacement lock only their row. So the limit of 12 and "last" (`sort` = max + 1) hold under two creations at once, and
+  two orders never mix.
+- **Audit** (entity `home_banner`): `created home banner`, `edited home banner`, `turned on home banner`, `turned off home banner`, `replaced image of home banner`,
+  `deleted home banner`, `changed the order of`. A `PATCH` that changes nothing writes no row.
+- No cache key, queue, job or outbox event: the shop reads the public route on its own cache.
 
 ## Landing pages, retired (decision 068)
 

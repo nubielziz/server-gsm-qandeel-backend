@@ -1,15 +1,18 @@
 // PublicContentService: the use cases of the public content routes (map domain H, stage 15): a page by slug (a live content page
-// or the legal document in force) and the help centre. Reads only; nothing here is a decision. English only (decision 039).
+// or the legal document in force), the help centre and the home page banners (decision 080). Nothing here is a decision. English only
+// (decision 039).
 import { Injectable } from '@nestjs/common';
 import type { ParsedListQuery } from '../../../common/contract';
 import { AppError } from '../../../common/errors';
 import { ipRateLimitKey, parseIpAddress } from '../../../common/ip-address';
 import { DbService } from '../../../infra/db';
 import { RateLimitService } from '../../../infra/rate-limit';
+import { PublicImages } from '../../platform';
 import type { ContentPage, ContentPageKind, HelpArticle } from '../db/schema';
 import { helpIdOfSlug, helpSlugOf } from '../domain/help-slug';
 import { LEGAL_TYPE_LABEL, legalTypeOfSlug } from '../domain/legal';
 import { type PublicPageSort, findLivePage, listLivePages } from '../infra/content-page.repository';
+import { listActiveBanners } from '../infra/home-banner.repository';
 import {
   addHelpVote,
   findPublishedArticle,
@@ -76,6 +79,16 @@ export interface PublicArticleView {
   readonly updatedAt: string;
 }
 
+/** A banner of the home page's hero slider as the shop reads it. */
+export interface PublicHomeBannerView {
+  readonly id: number;
+  readonly title: string;
+  readonly linkUrl: string | null;
+  readonly imageUrl: string;
+  readonly width: number;
+  readonly height: number;
+}
+
 const pageNotFound = () => new AppError('NOT_FOUND', { detail: 'No page has this address.' });
 const articleNotFound = () => new AppError('NOT_FOUND', { detail: 'No help article has this address.' });
 
@@ -96,7 +109,7 @@ function toArticleView(article: HelpArticle): PublicArticleView {
 /**
  * Serves the public content of the storefront.
  *
- * Why: the storefront renders pages and the help centre from these routes. Only what staff published is public: a draft page,
+ * Why: the storefront renders pages, the help centre and the home page's hero slider from these routes. Only what staff published is public: a draft page,
  * an unpublished article and a legal version that is not in force are all a plain 404. HTML in a body is returned as stored
  * and rendered only by the storefront.
  *
@@ -111,6 +124,7 @@ export class PublicContentService {
     private readonly db: DbService,
     private readonly legal: CurrentLegalDocuments,
     private readonly limits: RateLimitService,
+    private readonly images: PublicImages,
   ) {}
 
   /**
@@ -232,5 +246,37 @@ export class PublicContentService {
     );
     if (!point.allowed) return;
     if (!(await addHelpVote(this.db.db, id, helpful))) throw articleNotFound();
+  }
+
+  /**
+   * Lists the banners of the home page's hero slider.
+   *
+   * Why: decision 080. Only active banners are public, in the staff order; a banner whose file is not a public picture (it cannot
+   * happen: every banner picture is stored by `PublicImages`) is left out rather than shown broken.
+   *
+   * @returns the active banners, at most 12
+   */
+  async homeBanners(): Promise<{ banners: PublicHomeBannerView[] }> {
+    const rows = await listActiveBanners(this.db.db);
+    const urls = await this.images.urlsOf(
+      this.db.db,
+      rows.map((row) => row.imageFileId),
+    );
+    return {
+      banners: rows.flatMap((row): PublicHomeBannerView[] => {
+        const imageUrl = urls.get(row.imageFileId);
+        if (imageUrl === undefined) return [];
+        return [
+          {
+            id: row.id,
+            title: row.title,
+            linkUrl: row.linkUrl,
+            imageUrl,
+            width: row.imageWidth,
+            height: row.imageHeight,
+          },
+        ];
+      }),
+    };
   }
 }

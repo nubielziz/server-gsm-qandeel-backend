@@ -1,9 +1,10 @@
-// HTTP controller of the public content routes (map domain H, /store/v1/pages and /store/v1/help, stage 15). Thin: the reads live
-// in PublicContentService.
-import { Body, Controller, Param, Query, Req } from '@nestjs/common';
-import type { FastifyRequest } from 'fastify';
+// HTTP controller of the public content routes (map domain H, /store/v1/pages and /store/v1/help, stage 15, and the home page banners of
+// decision 080). Thin: the reads live in PublicContentService.
+import { Body, Controller, Param, Query, Req, Res } from '@nestjs/common';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { type BodyOf, type ParamsOf, type QueryOf, type ResultOf, Route } from '../../../common/contract';
 import { PublicContentService } from '../application/public-content.service';
+import { listPublicHomeBanners } from '../contracts/home-banners.contracts';
 import {
   getPublicHelp,
   getPublicPage,
@@ -11,6 +12,9 @@ import {
   listPublicPages,
   voteHelpArticle,
 } from '../contracts/public-content.contracts';
+
+/** What a browser or a CDN may keep the banner list for (the console's change shows within this time). */
+const BANNERS_CACHE_CONTROL = 'public, max-age=30';
 
 /**
  * The public content routes.
@@ -22,6 +26,7 @@ import {
  * @route GET /store/v1/help/:slug
  * @route GET /store/v1/pages
  * @route POST /store/v1/help/:slug/vote
+ * @route GET /store/v1/home-banners
  */
 @Controller()
 export class PublicContentController {
@@ -91,5 +96,18 @@ export class PublicContentController {
     @Req() request: FastifyRequest,
   ): Promise<void> {
     return this.content.vote(params.slug, body.helpful, request.ip);
+  }
+
+  /**
+   * Lists the banners of the home page's hero slider.
+   *
+   * @param reply the reply, for the cache header
+   * @returns the active banners in the staff order
+   * @route GET /store/v1/home-banners
+   */
+  @Route(listPublicHomeBanners)
+  homeBanners(@Res({ passthrough: true }) reply: FastifyReply): Promise<ResultOf<typeof listPublicHomeBanners>> {
+    reply.header('cache-control', BANNERS_CACHE_CONTROL);
+    return this.content.homeBanners();
   }
 }

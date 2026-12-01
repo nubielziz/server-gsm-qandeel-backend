@@ -26,6 +26,26 @@ export const ALLOWLIST: readonly AllowlistEntry[] = [
       'Feature 22: the picture upload is a multipart body (one part `file`); the console builds a FormData from a File, which the contract extractor cannot see as a typed body.',
   },
   {
+    route: 'POST /admin/home-banners',
+    part: 'request',
+    path: 'body',
+    rule: 'required',
+    mismatch: 'B288',
+    reason:
+      'Decision 080: a new home banner is a multipart body (`file`, `title`, `linkUrl`); the console builds a FormData from a File, which the contract extractor ' +
+      'cannot see as a typed body (the same case as the listing picture, B184).',
+  },
+  {
+    route: 'POST /admin/home-banners/:id/image',
+    part: 'request',
+    path: 'body',
+    rule: 'required',
+    mismatch: 'B288',
+    reason:
+      'Decision 080: the new picture of a home banner is a multipart body (one part `file`); the console builds a FormData from a File, which the contract extractor ' +
+      'cannot see as a typed body (the same case as the listing picture, B184).',
+  },
+  {
     route: 'POST /admin/payment-gateways/:id/logo',
     part: 'request',
     path: 'body',

@@ -1,7 +1,7 @@
 {
  "generatedBy": "scripts/extract-frontend-contract.mjs",
  "frontend": "../frontend-admin",
- "count": 294,
+ "count": 300,
  "endpoints": [
   {
    "key": "DELETE /admin/alert-rules/:id",
@@ -172,6 +172,47 @@
    "fn": "deleteAccountPrice",
    "file": "src/features/accounts/api/prices.ts",
    "line": 56,
+   "params": [
+    {
+     "name": "id",
+     "optional": false,
+     "typeText": "number",
+     "shape": {
+      "type": "number",
+      "alias": "Id"
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "void",
+   "returns": {
+    "type": "undefined"
+   }
+  },
+  {
+   "key": "DELETE /admin/home-banners/:id",
+   "fn": "deleteHomeBanner",
+   "file": "src/features/storefront/api/homeBanners.ts",
+   "line": 76,
    "params": [
     {
      "name": "id",
@@ -5993,6 +6034,150 @@
       "type": "number"
      },
      "sort": {
+      "type": "number"
+     }
+    }
+   }
+  },
+  {
+   "key": "GET /admin/home-banners",
+   "fn": "listHomeBanners",
+   "file": "src/features/storefront/api/homeBanners.ts",
+   "line": 29,
+   "params": [
+    {
+     "name": "query",
+     "optional": true,
+     "typeText": "ListQuery",
+     "shape": {
+      "object": {
+       "start": {
+        "type": "number",
+        "optional": true
+       },
+       "end": {
+        "type": "number",
+        "optional": true
+       },
+       "sort": {
+        "array": {
+         "type": "string"
+        },
+        "optional": true
+       },
+       "order": {
+        "array": {
+         "enum": [
+          "asc",
+          "desc"
+         ]
+        },
+        "optional": true
+       },
+       "q": {
+        "type": "string",
+        "optional": true
+       },
+       "filters": {
+        "object": {},
+        "record": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "number"
+          },
+          {
+           "array": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "number"
+             },
+             {
+              "type": "boolean"
+             }
+            ]
+           }
+          },
+          {
+           "type": "boolean"
+          }
+         ],
+         "undefinable": true
+        },
+        "optional": true
+       }
+      }
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "ListResult<HomeBanner>",
+   "returns": {
+    "object": {
+     "data": {
+      "array": {
+       "object": {
+        "id": {
+         "type": "number"
+        },
+        "title": {
+         "type": "string"
+        },
+        "linkUrl": {
+         "type": "string",
+         "nullable": true
+        },
+        "imageUrl": {
+         "type": "string"
+        },
+        "imageWidth": {
+         "type": "number"
+        },
+        "imageHeight": {
+         "type": "number"
+        },
+        "isActive": {
+         "type": "boolean"
+        },
+        "sort": {
+         "type": "number"
+        },
+        "createdAt": {
+         "type": "string",
+         "alias": "IsoDateTime"
+        },
+        "updatedAt": {
+         "type": "string",
+         "alias": "IsoDateTime"
+        }
+       }
+      }
+     },
+     "total": {
       "type": "number"
      }
     }
@@ -24240,6 +24425,103 @@
    }
   },
   {
+   "key": "PATCH /admin/home-banners/:id",
+   "fn": "updateHomeBanner",
+   "file": "src/features/storefront/api/homeBanners.ts",
+   "line": 55,
+   "params": [
+    {
+     "name": "id",
+     "optional": false,
+     "typeText": "number",
+     "shape": {
+      "type": "number",
+      "alias": "Id"
+     }
+    },
+    {
+     "name": "body",
+     "optional": false,
+     "typeText": "UpdateHomeBannerBody",
+     "shape": {
+      "object": {
+       "title": {
+        "type": "string",
+        "optional": true
+       },
+       "linkUrl": {
+        "type": "string",
+        "nullable": true,
+        "optional": true
+       },
+       "isActive": {
+        "type": "boolean",
+        "optional": true
+       }
+      }
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "HomeBanner",
+   "returns": {
+    "object": {
+     "id": {
+      "type": "number"
+     },
+     "title": {
+      "type": "string"
+     },
+     "linkUrl": {
+      "type": "string",
+      "nullable": true
+     },
+     "imageUrl": {
+      "type": "string"
+     },
+     "imageWidth": {
+      "type": "number"
+     },
+     "imageHeight": {
+      "type": "number"
+     },
+     "isActive": {
+      "type": "boolean"
+     },
+     "sort": {
+      "type": "number"
+     },
+     "createdAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     },
+     "updatedAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     }
+    }
+   }
+  },
+  {
    "key": "PATCH /admin/incidents/:id",
    "fn": "updateIncident",
    "file": "src/features/system-health/api/incidents.ts",
@@ -30814,6 +31096,225 @@
       "type": "number"
      },
      "sort": {
+      "type": "number"
+     }
+    }
+   }
+  },
+  {
+   "key": "POST /admin/home-banners",
+   "fn": "createHomeBanner",
+   "file": "src/features/storefront/api/homeBanners.ts",
+   "line": 40,
+   "params": [
+    {
+     "name": "input",
+     "optional": false,
+     "typeText": "CreateHomeBannerInput",
+     "shape": {
+      "object": {
+       "file": {
+        "type": "File"
+       },
+       "title": {
+        "type": "string"
+       },
+       "linkUrl": {
+        "type": "string",
+        "optional": true
+       }
+      }
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "HomeBanner",
+   "returns": {
+    "object": {
+     "id": {
+      "type": "number"
+     },
+     "title": {
+      "type": "string"
+     },
+     "linkUrl": {
+      "type": "string",
+      "nullable": true
+     },
+     "imageUrl": {
+      "type": "string"
+     },
+     "imageWidth": {
+      "type": "number"
+     },
+     "imageHeight": {
+      "type": "number"
+     },
+     "isActive": {
+      "type": "boolean"
+     },
+     "sort": {
+      "type": "number"
+     },
+     "createdAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     },
+     "updatedAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     }
+    }
+   }
+  },
+  {
+   "key": "POST /admin/home-banners/:id/image",
+   "fn": "replaceHomeBannerImage",
+   "file": "src/features/storefront/api/homeBanners.ts",
+   "line": 65,
+   "params": [
+    {
+     "name": "id",
+     "optional": false,
+     "typeText": "number",
+     "shape": {
+      "type": "number",
+      "alias": "Id"
+     }
+    },
+    {
+     "name": "file",
+     "optional": false,
+     "typeText": "File",
+     "shape": {
+      "type": "File"
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "HomeBanner",
+   "returns": {
+    "object": {
+     "id": {
+      "type": "number"
+     },
+     "title": {
+      "type": "string"
+     },
+     "linkUrl": {
+      "type": "string",
+      "nullable": true
+     },
+     "imageUrl": {
+      "type": "string"
+     },
+     "imageWidth": {
+      "type": "number"
+     },
+     "imageHeight": {
+      "type": "number"
+     },
+     "isActive": {
+      "type": "boolean"
+     },
+     "sort": {
+      "type": "number"
+     },
+     "createdAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     },
+     "updatedAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     }
+    }
+   }
+  },
+  {
+   "key": "POST /admin/home-banners/order",
+   "fn": "saveHomeBannerOrder",
+   "file": "src/features/storefront/api/homeBanners.ts",
+   "line": 86,
+   "params": [
+    {
+     "name": "body",
+     "optional": false,
+     "typeText": "HomeBannerOrderBody",
+     "shape": {
+      "object": {
+       "ids": {
+        "array": {
+         "type": "number",
+         "alias": "Id"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "HomeBannerOrderResult",
+   "returns": {
+    "object": {
+     "updated": {
       "type": "number"
      }
     }

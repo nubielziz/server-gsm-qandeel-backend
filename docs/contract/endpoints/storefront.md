@@ -51,6 +51,13 @@ Frontend features covering this module: `storefront`, `settings` (rules in `RULE
 | `POST /admin/publish-runs/:id/apply` | admin | staff-permission `storefront:publish` | 31 | `applyPublishRun` |
 | `POST /admin/publish-runs/:id/cancel` | admin | staff-permission `storefront:create` | 31 | `cancelPublishRun` |
 | `POST /admin/publish-runs/:id/listed` | admin | staff-permission `storefront:publish` | 31 | `setPublishRunListed` |
+| `GET /admin/home-banners` | admin | staff-permission `storefront:read` | 80 | `listHomeBanners` |
+| `POST /admin/home-banners` | admin | staff-permission `storefront:create` | 80 | `createHomeBanner` |
+| `PATCH /admin/home-banners/:id` | admin | staff-permission `storefront:update` | 80 | `updateHomeBanner` |
+| `POST /admin/home-banners/:id/image` | admin | staff-permission `storefront:update` | 80 | `replaceHomeBannerImage` |
+| `DELETE /admin/home-banners/:id` | admin | staff-permission `storefront:update` | 80 | `deleteHomeBanner` |
+| `POST /admin/home-banners/order` | admin | staff-permission `storefront:update` | 80 | `saveHomeBannerOrder` |
+| `GET /store/v1/home-banners` | store | public | 80 |  |
 
 ## GET /store/v1/config
 
@@ -376,4 +383,39 @@ Later consents reference this version. requires_reacceptance makes signed-in cus
 
 - **Map addition** (B228, `scripts/map-additions/31.mjs`): Take everything a finished run published off the shop, or put it back. · staff-permission `storefront:publish` · stage 31 · tables listing_publish_runs, outbox_events, audit_logs · success 202
 - **Frontend**: `setPublishRunListed` (src/features/storefront/api/publish.ts:130) · params `id: number`, `body: SetPublishRunListedBody` · returns `PublishRun`
+
+## GET /admin/home-banners
+
+- **Map addition** (B-TBD home-banners, `scripts/map-additions/80-home-banners.mjs`): List the home page banners with their picture, link, switch and position. · staff-permission `storefront:read` · stage 80 · tables home_banners, files · success 200
+- **Frontend**: `listHomeBanners` (src/features/storefront/api/homeBanners.ts:29) · params `query?: ListQuery` · returns `ListResult<HomeBanner>`
+
+## POST /admin/home-banners
+
+- **Map addition** (B-TBD home-banners, `scripts/map-additions/80-home-banners.mjs`): Create a home page banner from a picture, a title and an optional link (active, last). · staff-permission `storefront:create` · stage 80 · tables home_banners, files, audit_logs · success 201
+- **Frontend**: `createHomeBanner` (src/features/storefront/api/homeBanners.ts:40) · params `input: CreateHomeBannerInput` · returns `HomeBanner`
+
+## PATCH /admin/home-banners/:id
+
+- **Map addition** (B-TBD home-banners, `scripts/map-additions/80-home-banners.mjs`): Change the title or link of a home page banner, or switch it on or off. · staff-permission `storefront:update` · stage 80 · tables home_banners, audit_logs · success 200
+- **Frontend**: `updateHomeBanner` (src/features/storefront/api/homeBanners.ts:55) · params `id: number`, `body: UpdateHomeBannerBody` · returns `HomeBanner`
+
+## POST /admin/home-banners/:id/image
+
+- **Map addition** (B-TBD home-banners, `scripts/map-additions/80-home-banners.mjs`): Replace the picture of a home page banner. · staff-permission `storefront:update` · stage 80 · tables home_banners, files, audit_logs · success 200
+- **Frontend**: `replaceHomeBannerImage` (src/features/storefront/api/homeBanners.ts:65) · params `id: number`, `file: File` · returns `HomeBanner`
+
+## DELETE /admin/home-banners/:id
+
+- **Map addition** (B-TBD home-banners, `scripts/map-additions/80-home-banners.mjs`): Delete a home page banner (its stored picture stays). · staff-permission `storefront:update` · stage 80 · tables home_banners, audit_logs · success 204
+- **Frontend**: `deleteHomeBanner` (src/features/storefront/api/homeBanners.ts:76) · params `id: number` · returns `void`
+
+## POST /admin/home-banners/order
+
+- **Map addition** (B-TBD home-banners, `scripts/map-additions/80-home-banners.mjs`): Set the order of all home page banners in one call, all or none. · staff-permission `storefront:update` · stage 80 · tables home_banners, audit_logs · success 200
+- **Frontend**: `saveHomeBannerOrder` (src/features/storefront/api/homeBanners.ts:86) · params `body: HomeBannerOrderBody` · returns `HomeBannerOrderResult`
+
+## GET /store/v1/home-banners
+
+- **Map addition** (B-TBD home-banners, `scripts/map-additions/80-home-banners.mjs`): List the active home page banners in order. · public · stage 80 · tables home_banners, files
+- **Frontend**: none.
 

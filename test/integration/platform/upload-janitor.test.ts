@@ -97,7 +97,7 @@ describe('the upload janitor', () => {
     expect(await run()).toEqual({ deleted: 1, kept: 0 });
   });
 
-  it('keeps a file an order, a ticket message, a verification request stored earlier, a payment, a payment method logo, an invoice or a dispute uses', async () => {
+  it('keeps a file an order, a ticket message, a verification request stored earlier, a payment, a payment method logo, a home banner picture, an invoice or a dispute uses', async () => {
     await insertCurrency(db, { code: 'USD' });
     const merchant = await insertWalletMerchant(db);
     const customer = await insertCustomer(db);
@@ -109,6 +109,7 @@ describe('the upload janitor', () => {
       verification: await storedFile(),
       payment: await storedFile(),
       logo: await storedFile(),
+      banner: await storedFile(),
       invoice: await storedFile(),
       dispute: await storedFile(),
     };
@@ -123,6 +124,9 @@ describe('the upload janitor', () => {
     });
     await db.insert(s.kycSubmissions).values({ clientId: merchant.id, fileIds: [used.verification.id] });
     const gatewayId = await insertGateway(t, db, { logoFileId: used.logo.id });
+    await db
+      .insert(s.homeBanners)
+      .values({ imageFileId: used.banner.id, imageWidth: 1400, imageHeight: 832, title: 'Banner' });
     const invoice = await insertInvoiceRow(db, merchant.id, { gatewayId, pdfFileId: used.invoice.id });
     const payment = await insertPendingPayment(db, invoice, gatewayId, { receiptFileId: used.payment.id });
     await db.insert(s.disputes).values({

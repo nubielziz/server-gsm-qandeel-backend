@@ -4,6 +4,13 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**Home banners (2026-12-01, decision 080): merged and pushed on the owner's order.** The pictures that slide in the hero of the shop's home page are
+uploaded from the console: table `home_banners` (migration `0075_home_banners`), six admin routes (`/admin/home-banners*`, multipart create and replace, one
+call to order them, at most 12, link rule in `domain/home-banner.ts`) and the public `GET /store/v1/home-banners`. Pictures go through `PublicImages`; the
+upload janitor knows the new reference (`unreferenced()`). The create, delete and order take one advisory lock. The map-additions spec is still
+`B-TBD home-banners`. Built by a Sonnet implementer, reviewed by the lead (Opus 5.5), driven end to end from the console and the shop.
+**Release order:** console, backend, shop.
+
 **Sign-up collects the full details, with a password (2026-11-28, decision 079): merged and pushed on the owner's order ("push it fast, let CI/CD
 check, do not check locally").** The owner's ruling: email, password, first name, last name, country and phone, all required.
 `POST /store/v1/auth/sign-up` keeps the details beside the mailed link (table `account_signups`, migration `0074_account_signups`, the password

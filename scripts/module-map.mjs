@@ -167,6 +167,8 @@ export const modules = [
     additionalTables: [
       'search_synonyms', 'search_pins', 'search_hidden_terms', 'search_terms_daily', 'search_index_state', 'legacy_slugs',
       'listing_publish_runs', 'listing_publish_items',
+      // Decision 080: the pictures of the home page's hero slider.
+      'home_banners',
     ],
     retiredTables: [],
     rows: [

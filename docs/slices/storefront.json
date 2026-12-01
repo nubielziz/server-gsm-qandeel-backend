@@ -4,13 +4,13 @@
   "domain": "H",
   "generatedBy": "scripts/build-route-slices.mjs (do not edit by hand)",
   "counts": {
-    "rows": 33,
-    "endpoints": 44,
+    "rows": 40,
+    "endpoints": 51,
     "bySurface": {
-      "store": 12,
-      "admin": 32
+      "store": 13,
+      "admin": 38
     },
-    "frontendCalled": 31
+    "frontendCalled": 37
   },
   "stages": [
     14,
@@ -20,7 +20,8 @@
     22,
     29,
     30,
-    31
+    31,
+    80
   ],
   "ownedTables": [
     {
@@ -1730,6 +1731,276 @@
         "spec": "B228"
       },
       "successStatus": 202
+    },
+    {
+      "key": "GET /admin/home-banners",
+      "method": "GET",
+      "path": "/admin/home-banners",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "List the home page banners with their picture, link, switch and position.",
+      "access": "staff-permission",
+      "permission": "storefront:read",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:read",
+      "stage": 80,
+      "tables": [
+        "home_banners",
+        "files"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin GET /admin/home-banners",
+        "method": "GET",
+        "ops": null,
+        "path": "/admin/home-banners"
+      },
+      "module": "storefront",
+      "description": "List the home page banners with their picture, link, switch and position.",
+      "frontend": {
+        "file": "src/features/storefront/api/homeBanners.ts",
+        "line": 27,
+        "fn": "listHomeBanners"
+      },
+      "addition": {
+        "file": "scripts/map-additions/80-home-banners.mjs",
+        "spec": "B-TBD home-banners"
+      },
+      "successStatus": 200
+    },
+    {
+      "key": "POST /admin/home-banners",
+      "method": "POST",
+      "path": "/admin/home-banners",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Create a home page banner from a picture, a title and an optional link (active, last).",
+      "access": "staff-permission",
+      "permission": "storefront:create",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:create",
+      "stage": 80,
+      "tables": [
+        "home_banners",
+        "files",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin POST /admin/home-banners",
+        "method": "POST",
+        "ops": null,
+        "path": "/admin/home-banners"
+      },
+      "module": "storefront",
+      "description": "Create a home page banner from a picture, a title and an optional link (active, last).",
+      "frontend": {
+        "file": "src/features/storefront/api/homeBanners.ts",
+        "line": 38,
+        "fn": "createHomeBanner"
+      },
+      "addition": {
+        "file": "scripts/map-additions/80-home-banners.mjs",
+        "spec": "B-TBD home-banners"
+      },
+      "successStatus": 201
+    },
+    {
+      "key": "PATCH /admin/home-banners/:id",
+      "method": "PATCH",
+      "path": "/admin/home-banners/:id",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Change the title or link of a home page banner, or switch it on or off.",
+      "access": "staff-permission",
+      "permission": "storefront:update",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:update",
+      "stage": 80,
+      "tables": [
+        "home_banners",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin PATCH /admin/home-banners/:id",
+        "method": "PATCH",
+        "ops": null,
+        "path": "/admin/home-banners/:id"
+      },
+      "module": "storefront",
+      "description": "Change the title or link of a home page banner, or switch it on or off.",
+      "frontend": {
+        "file": "src/features/storefront/api/homeBanners.ts",
+        "line": 53,
+        "fn": "updateHomeBanner"
+      },
+      "addition": {
+        "file": "scripts/map-additions/80-home-banners.mjs",
+        "spec": "B-TBD home-banners"
+      },
+      "successStatus": 200
+    },
+    {
+      "key": "POST /admin/home-banners/:id/image",
+      "method": "POST",
+      "path": "/admin/home-banners/:id/image",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Replace the picture of a home page banner.",
+      "access": "staff-permission",
+      "permission": "storefront:update",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:update",
+      "stage": 80,
+      "tables": [
+        "home_banners",
+        "files",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin POST /admin/home-banners/:id/image",
+        "method": "POST",
+        "ops": null,
+        "path": "/admin/home-banners/:id/image"
+      },
+      "module": "storefront",
+      "description": "Replace the picture of a home page banner.",
+      "frontend": {
+        "file": "src/features/storefront/api/homeBanners.ts",
+        "line": 63,
+        "fn": "replaceHomeBannerImage"
+      },
+      "addition": {
+        "file": "scripts/map-additions/80-home-banners.mjs",
+        "spec": "B-TBD home-banners"
+      },
+      "successStatus": 200
+    },
+    {
+      "key": "DELETE /admin/home-banners/:id",
+      "method": "DELETE",
+      "path": "/admin/home-banners/:id",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Delete a home page banner (its stored picture stays).",
+      "access": "staff-permission",
+      "permission": "storefront:update",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:update",
+      "stage": 80,
+      "tables": [
+        "home_banners",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin DELETE /admin/home-banners/:id",
+        "method": "DELETE",
+        "ops": null,
+        "path": "/admin/home-banners/:id"
+      },
+      "module": "storefront",
+      "description": "Delete a home page banner (its stored picture stays).",
+      "frontend": {
+        "file": "src/features/storefront/api/homeBanners.ts",
+        "line": 74,
+        "fn": "deleteHomeBanner"
+      },
+      "addition": {
+        "file": "scripts/map-additions/80-home-banners.mjs",
+        "spec": "B-TBD home-banners"
+      },
+      "successStatus": 204
+    },
+    {
+      "key": "POST /admin/home-banners/order",
+      "method": "POST",
+      "path": "/admin/home-banners/order",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Set the order of all home page banners in one call, all or none.",
+      "access": "staff-permission",
+      "permission": "storefront:update",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:update",
+      "stage": 80,
+      "tables": [
+        "home_banners",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin POST /admin/home-banners/order",
+        "method": "POST",
+        "ops": null,
+        "path": "/admin/home-banners/order"
+      },
+      "module": "storefront",
+      "description": "Set the order of all home page banners in one call, all or none.",
+      "frontend": {
+        "file": "src/features/storefront/api/homeBanners.ts",
+        "line": 84,
+        "fn": "saveHomeBannerOrder"
+      },
+      "addition": {
+        "file": "scripts/map-additions/80-home-banners.mjs",
+        "spec": "B-TBD home-banners"
+      },
+      "successStatus": 200
+    },
+    {
+      "key": "GET /store/v1/home-banners",
+      "method": "GET",
+      "path": "/store/v1/home-banners",
+      "op": "action",
+      "surface": "store",
+      "kind": "http",
+      "group": "content",
+      "descriptionAr": "List the active home page banners in order.",
+      "access": "public",
+      "permission": null,
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "public",
+      "stage": 80,
+      "tables": [
+        "home_banners",
+        "files"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "store GET /store/v1/home-banners",
+        "method": "GET",
+        "ops": null,
+        "path": "/store/v1/home-banners"
+      },
+      "module": "storefront",
+      "description": "List the active home page banners in order.",
+      "frontend": null,
+      "addition": {
+        "file": "scripts/map-additions/80-home-banners.mjs",
+        "spec": "B-TBD home-banners"
+      }
     }
   ],
   "scenarios": []

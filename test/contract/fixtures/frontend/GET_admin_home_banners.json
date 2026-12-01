@@ -1,0 +1,69 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "x-total-count": "5"
+  },
+  "body": [
+    {
+      "id": 1,
+      "title": "Unlock any iPhone",
+      "linkUrl": "/services",
+      "imageUrl": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201400%20832%22%20width%3D%221400%22%20height%3D%22832%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%230f3d6e%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231e7bd8%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221400%22%20height%3D%22832%22%20fill%3D%22url(%23g)%22%2F%3E%3Ccircle%20cx%3D%221148%22%20cy%3D%22232.96000000000004%22%20r%3D%22349.44%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.1%22%2F%3E%3Ccircle%20cx%3D%22952.0000000000001%22%20cy%3D%22798.72%22%20r%3D%22416%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.08%22%2F%3E%3Ctext%20x%3D%22112%22%20y%3D%22416%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2284%22%20font-weight%3D%22700%22%20fill%3D%22%23fff%22%20fill-opacity%3D%221%22%3EUnlock%20any%20iPhone%3C%2Ftext%3E%3Ctext%20x%3D%22112%22%20y%3D%22515.84%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2237.8%22%20font-weight%3D%22400%22%20fill%3D%22%23fff%22%20fill-opacity%3D%220.85%22%3EAny%20carrier%2C%20any%20country%2C%20done%20for%20you%3C%2Ftext%3E%3C%2Fsvg%3E",
+      "imageWidth": 1400,
+      "imageHeight": 832,
+      "isActive": true,
+      "sort": 0,
+      "createdAt": "2026-10-02T12:00:00.000Z",
+      "updatedAt": "2026-10-22T12:00:00.000Z"
+    },
+    {
+      "id": 2,
+      "title": "Pay with crypto",
+      "linkUrl": "/help",
+      "imageUrl": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201400%20832%22%20width%3D%221400%22%20height%3D%22832%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%233b1f6e%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%238a4fd8%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221400%22%20height%3D%22832%22%20fill%3D%22url(%23g)%22%2F%3E%3Ccircle%20cx%3D%221148%22%20cy%3D%22232.96000000000004%22%20r%3D%22349.44%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.1%22%2F%3E%3Ccircle%20cx%3D%22952.0000000000001%22%20cy%3D%22798.72%22%20r%3D%22416%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.08%22%2F%3E%3Ctext%20x%3D%22112%22%20y%3D%22416%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2284%22%20font-weight%3D%22700%22%20fill%3D%22%23fff%22%20fill-opacity%3D%221%22%3EPay%20with%20crypto%3C%2Ftext%3E%3Ctext%20x%3D%22112%22%20y%3D%22515.84%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2237.8%22%20font-weight%3D%22400%22%20fill%3D%22%23fff%22%20fill-opacity%3D%220.85%22%3EFast%20confirmation%2C%20no%20card%20needed%3C%2Ftext%3E%3C%2Fsvg%3E",
+      "imageWidth": 1400,
+      "imageHeight": 832,
+      "isActive": true,
+      "sort": 1,
+      "createdAt": "2026-10-03T12:00:00.000Z",
+      "updatedAt": "2026-10-23T12:00:00.000Z"
+    },
+    {
+      "id": 3,
+      "title": "Spring sale",
+      "linkUrl": "https://example.com/spring",
+      "imageUrl": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201400%20832%22%20width%3D%221400%22%20height%3D%22832%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%237a2e0e%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23e0792b%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221400%22%20height%3D%22832%22%20fill%3D%22url(%23g)%22%2F%3E%3Ccircle%20cx%3D%221148%22%20cy%3D%22232.96000000000004%22%20r%3D%22349.44%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.1%22%2F%3E%3Ccircle%20cx%3D%22952.0000000000001%22%20cy%3D%22798.72%22%20r%3D%22416%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.08%22%2F%3E%3Ctext%20x%3D%22112%22%20y%3D%22416%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2284%22%20font-weight%3D%22700%22%20fill%3D%22%23fff%22%20fill-opacity%3D%221%22%3ESpring%20sale%3C%2Ftext%3E%3Ctext%20x%3D%22112%22%20y%3D%22515.84%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2237.8%22%20font-weight%3D%22400%22%20fill%3D%22%23fff%22%20fill-opacity%3D%220.85%22%3ELower%20prices%20on%20carrier%20unlocks%3C%2Ftext%3E%3C%2Fsvg%3E",
+      "imageWidth": 1400,
+      "imageHeight": 832,
+      "isActive": false,
+      "sort": 2,
+      "createdAt": "2026-10-04T12:00:00.000Z",
+      "updatedAt": "2026-10-24T12:00:00.000Z"
+    },
+    {
+      "id": 4,
+      "title": "Check any IMEI",
+      "linkUrl": null,
+      "imageUrl": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201400%20832%22%20width%3D%221400%22%20height%3D%22832%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%230d5a4a%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%2320b08a%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221400%22%20height%3D%22832%22%20fill%3D%22url(%23g)%22%2F%3E%3Ccircle%20cx%3D%221148%22%20cy%3D%22232.96000000000004%22%20r%3D%22349.44%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.1%22%2F%3E%3Ccircle%20cx%3D%22952.0000000000001%22%20cy%3D%22798.72%22%20r%3D%22416%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.08%22%2F%3E%3Ctext%20x%3D%22112%22%20y%3D%22416%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2284%22%20font-weight%3D%22700%22%20fill%3D%22%23fff%22%20fill-opacity%3D%221%22%3ECheck%20any%20IMEI%3C%2Ftext%3E%3Ctext%20x%3D%22112%22%20y%3D%22515.84%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2237.8%22%20font-weight%3D%22400%22%20fill%3D%22%23fff%22%20fill-opacity%3D%220.85%22%3EKnow%20the%20status%20before%20you%20buy%3C%2Ftext%3E%3C%2Fsvg%3E",
+      "imageWidth": 1400,
+      "imageHeight": 832,
+      "isActive": true,
+      "sort": 3,
+      "createdAt": "2026-10-05T12:00:00.000Z",
+      "updatedAt": "2026-10-25T12:00:00.000Z"
+    },
+    {
+      "id": 5,
+      "title": "Samsung FRP removal",
+      "linkUrl": "/services",
+      "imageUrl": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201000%201000%22%20width%3D%221000%22%20height%3D%221000%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%234a1530%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23d1456f%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221000%22%20height%3D%221000%22%20fill%3D%22url(%23g)%22%2F%3E%3Ccircle%20cx%3D%22820%22%20cy%3D%22280%22%20r%3D%22420%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.1%22%2F%3E%3Ccircle%20cx%3D%22680%22%20cy%3D%22960%22%20r%3D%22500%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.08%22%2F%3E%3Ctext%20x%3D%2280%22%20y%3D%22500%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2260%22%20font-weight%3D%22700%22%20fill%3D%22%23fff%22%20fill-opacity%3D%221%22%3ESamsung%20FRP%20removal%3C%2Ftext%3E%3Ctext%20x%3D%2280%22%20y%3D%22620%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2227%22%20font-weight%3D%22400%22%20fill%3D%22%23fff%22%20fill-opacity%3D%220.85%22%3EBack%20into%20the%20phone%2C%20fast%3C%2Ftext%3E%3C%2Fsvg%3E",
+      "imageWidth": 1000,
+      "imageHeight": 1000,
+      "isActive": true,
+      "sort": 4,
+      "createdAt": "2026-10-06T12:00:00.000Z",
+      "updatedAt": "2026-10-26T12:00:00.000Z"
+    }
+  ]
+}
