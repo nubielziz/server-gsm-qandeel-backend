@@ -37,7 +37,7 @@ afterAll(async () => {
 
 /** A server service of the gift-card category; every column can be overridden. */
 const giftCard = (values: Partial<typeof s.services.$inferInsert> = {}) =>
-  insertService(db, categoryId, { type: 'server', basePrice: '10.0000', minProfit: '0.5000', ...values });
+  insertService(db, categoryId, { type: 'server', basePrice: '10.0000', ...values });
 const rowOf = async (id: number) => (await admin.get(`/admin/services/${id}`)).body as Record<string, unknown>;
 const auditsOf = async (action: string) =>
   (await db.select().from(s.auditLogs).orderBy(asc(s.auditLogs.id))).filter((row) => row.action === action);
@@ -102,14 +102,14 @@ describe('POST /admin/services', () => {
   it('creates a stock service with its own cost: the effective cost starts at it with no "cost changed" mark, and the audit holds both', async () => {
     const res = await admin.post('/admin/services', body({ stockDelivery: true, ownCost: '24.5000' }));
     expect(res.status).toBe(201);
-    // The default minimum profit: max(6 % of 24.50, 0.02) = 1.47.
+    // The floor is the cost itself (decision 081): no profit is added.
     expect(res.body).toMatchObject({
       stockDelivery: true,
       stockAvailable: 0,
       ownCost: '24.5000',
       cost: '24.5000',
       costChangedFrom: null,
-      floorPrice: '25.9700',
+      floorPrice: '24.5000',
       belowFloor: false,
     });
     const [audit] = await auditsOf('created service');
@@ -125,37 +125,42 @@ describe('POST /admin/services', () => {
     expect(refused.body.errors[0].field).toBe('ownCost');
   });
 
-  it('with an own cost, refuses a base price under the floor it sets exactly as a change does, and writes nothing', async () => {
-    const refused = await admin.post('/admin/services', body({ ownCost: '27.0000', basePrice: '27.5000' }));
+  it('with an own cost, refuses a base price under the cost it sets exactly as a change does, and writes nothing', async () => {
+    const refused = await admin.post('/admin/services', body({ ownCost: '27.0000', basePrice: '26.9900' }));
     expect(refused.status).toBe(422);
     expect(refused.body.code).toBe('VALIDATION_FAILED');
-    // The default minimum profit: max(6 % of 27.00, 0.02) = 1.62.
+    // The floor is the own cost, with no profit on top: 27.50 would pass, 26.99 does not (decision 081).
     expect(refused.body.errors).toEqual([
       {
         field: 'basePrice',
         code: 'below_floor',
-        message: 'Below the floor. Cost $27.00 plus minimum profit $1.62 is $28.62.',
+        message: 'Below the cost of $27.00. Enter the cost or more.',
       },
     ]);
     expect(await db.select().from(s.services)).toEqual([]);
     expect(await auditsOf('created service')).toEqual([]);
 
     // The same figures sent to a change get the same answer.
-    const id = await giftCard({ basePrice: '27.5000', minProfit: null });
-    const changed = await admin.patch(`/admin/services/${id}`, { ownCost: '27.0000', basePrice: '27.5000' });
+    const id = await giftCard({ basePrice: '27.5000' });
+    const changed = await admin.patch(`/admin/services/${id}`, { ownCost: '27.0000', basePrice: '26.9900' });
     expect(changed.status).toBe(422);
     expect(changed.body.errors).toEqual(refused.body.errors);
 
-    // An own cost of 0 sent is judged too (the floor is the least minimum profit, 0.02); with no own cost the new service costs 0 and its
-    // base price is not judged, as before (the row says it is under the floor).
-    const zero = await admin.post('/admin/services', body({ ownCost: '0.0000', basePrice: '0.0100' }));
-    expect(zero.status).toBe(422);
-    expect(zero.body.errors[0]).toMatchObject({ field: 'basePrice', code: 'below_floor' });
-    const unjudged = await admin.post('/admin/services', body({ basePrice: '0.0100' }));
-    expect(unjudged.status).toBe(201);
-    expect(unjudged.body).toMatchObject({ cost: '0.0000', floorPrice: '0.0200', belowFloor: true });
-    // At the floor is not under it.
-    expect((await admin.post('/admin/services', body({ ownCost: '27.0000', basePrice: '28.6200' }))).status).toBe(201);
+    // An own cost of 0 sent is judged too, against the floor 0.0001 (the least price above zero): that price is accepted, and a price that
+    // is not above zero is refused on the field. With no own cost the new service costs 0 and its floor is the same 0.0001.
+    const zero = await admin.post('/admin/services', body({ ownCost: '0.0000', basePrice: '0.0001' }));
+    expect(zero.status).toBe(201);
+    expect(zero.body).toMatchObject({ cost: '0.0000', floorPrice: '0.0001', belowFloor: false });
+    const notPositive = await admin.post('/admin/services', body({ ownCost: '0.0000', basePrice: '0.0000' }));
+    expect(notPositive.status).toBe(422);
+    expect(notPositive.body.errors[0]).toMatchObject({ field: 'basePrice' });
+    const noCost = await admin.post('/admin/services', body({ basePrice: '0.0100' }));
+    expect(noCost.status).toBe(201);
+    expect(noCost.body).toMatchObject({ cost: '0.0000', floorPrice: '0.0001', belowFloor: false });
+    // At the cost is not under it.
+    const atCost = await admin.post('/admin/services', body({ ownCost: '27.0000', basePrice: '27.0000' }));
+    expect(atCost.status).toBe(201);
+    expect(atCost.body).toMatchObject({ floorPrice: '27.0000', belowFloor: false });
   });
 
   it('takes an own cost up to 1000000000.0000 (decision 051) and refuses anything above on the field with a 422', async () => {
@@ -164,11 +169,11 @@ describe('POST /admin/services', () => {
       body({ ownCost: '1000000000.0000', basePrice: '2000000000.0000' }),
     );
     expect(edge.status).toBe(201);
-    // The default minimum profit: 6 % of 1,000,000,000.
+    // The floor is the cost itself.
     expect(edge.body).toMatchObject({
       ownCost: '1000000000.0000',
       cost: '1000000000.0000',
-      floorPrice: '1060000000.0000',
+      floorPrice: '1000000000.0000',
       belowFloor: false,
     });
     for (const ownCost of ['1000000000.0001', '99999999999999.9999']) {
@@ -260,7 +265,7 @@ describe('PATCH /admin/services/:id with ownCost', () => {
       ownCost: '8.0000',
       cost: '8.0000',
       costChangedFrom: '5.0000',
-      floorPrice: '8.5000',
+      floorPrice: '8.0000',
       belowFloor: false,
     });
     // The version moves after the commit: cached price lists, the price change scan and the follow pass start from the new cost.
@@ -272,7 +277,7 @@ describe('PATCH /admin/services/:id with ownCost', () => {
     expect((await admin.patch(`/admin/services/${id}`, { ownCost: '12.0000' })).body).toMatchObject({
       cost: '12.0000',
       costChangedFrom: '5.0000',
-      floorPrice: '12.5000',
+      floorPrice: '12.0000',
       belowFloor: true,
     });
     // Under the supplier's cost the effective cost is the supplier's again.
@@ -285,11 +290,15 @@ describe('PATCH /admin/services/:id with ownCost', () => {
     expect(stored).toMatchObject({ cost: '2.0000', effectiveCost: '5.0000' });
   });
 
-  it('judges a base price sent with it against the new floor, and writes nothing when it is under', async () => {
+  it('judges a base price sent with it against the new cost, and writes nothing when it is under', async () => {
     const id = await giftCard();
-    const refused = await admin.patch(`/admin/services/${id}`, { ownCost: '9.8000', basePrice: '10.0000' });
+    const refused = await admin.patch(`/admin/services/${id}`, { ownCost: '10.0100', basePrice: '10.0000' });
     expect(refused.status).toBe(422);
-    expect(refused.body.errors[0]).toMatchObject({ field: 'basePrice', code: 'below_floor' });
+    expect(refused.body.errors[0]).toMatchObject({
+      field: 'basePrice',
+      code: 'below_floor',
+      message: 'Below the cost of $10.01. Enter the cost or more.',
+    });
     expect(await rowOf(id)).toMatchObject({ ownCost: '0.0000', cost: '0.0000', basePrice: '10.0000' });
 
     // A base price saved with it answers the "cost changed" mark at once (RESOLUTIONS catalog-14).
@@ -305,7 +314,7 @@ describe('PATCH /admin/services/:id with ownCost', () => {
     expect(edge.body).toMatchObject({
       ownCost: '1000000000.0000',
       cost: '1000000000.0000',
-      floorPrice: '1000000000.5000',
+      floorPrice: '1000000000.0000',
       belowFloor: true,
     });
     for (const ownCost of ['1000000000.0001', '99999999999999.9999']) {

@@ -363,7 +363,7 @@ export const services = pgTable(
     code: text().notNull(),
     /** the past-SLA predicate needs a positive value; schema addition B116 */
     slaMinutes: integer().notNull(),
-    /** null means the default policy; schema addition B116 */
+    /** kept, and counts for nothing since decision 081; schema addition B116 */
     minProfit: money(),
     /** previous cost, to show a price change; schema addition B116 */
     costWas: money(),
@@ -584,6 +584,7 @@ export const pricingRules = pgTable(
     percent: percent().notNull().default('0'),
     fixed: money().notNull().default('0'),
     rounding: text().$type<PricingRounding>().notNull().default('none'),
+    /** kept, and counts for nothing since decision 081 */
     minProfit: money().notNull().default('0'),
     priority: integer().notNull().default(0),
     isActive: boolean().notNull().default(true),
@@ -617,7 +618,7 @@ export type NewPricingRule = typeof pricingRules.$inferInsert;
 
 /**
  * Retail price rules: the shop's price as the effective cost plus a percent and a fixed amount, rounded up, never under the
- * storefront floor (feature 31, a table beyond the map).
+ * storefront floor, which is the effective cost (decision 081; feature 31, a table beyond the map).
  *
  * Why: decision 040: a store of their own, not rows of the B2B `pricing_rules` (those adjust the base price for merchants and
  * never read the cost). At most one rule per target among the rules that are not deleted. A delete is soft (`deleted_at`): the

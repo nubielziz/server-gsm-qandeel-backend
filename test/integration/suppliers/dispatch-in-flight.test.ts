@@ -86,7 +86,6 @@ async function freshRoute(timeoutMs: number = TIMEOUT_MS) {
     cost: '13.5000',
     effectiveCost: '13.5000',
     basePrice: '17.2800',
-    minProfit: '0.8100',
     allowCancel: true,
   });
   await linkService(db, serviceId, supplierId, { credit: '13.5000' });

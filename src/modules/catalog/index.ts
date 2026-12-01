@@ -70,13 +70,10 @@ export { CATALOG_VERSION_NAME, CatalogPriceVersion } from './application/catalog
 export type { AfterCommitHook } from './application/catalog-price-version';
 export {
   applyRounding,
-  belowFloorMessage,
-  floorFor,
+  belowCostMessage,
   orderedRules,
   resolveServicePrice,
   ruleMatches,
-  ruleMinProfit,
-  storefrontFloor,
 } from './domain/price-resolution';
 export type {
   PriceResolution,
@@ -95,13 +92,12 @@ export {
 } from './domain/price-change';
 export type { PriceChangeOptions, PriceChangeVerdict, PriceRaiseReason } from './domain/price-change';
 export {
-  defaultMinProfit,
   deliveryTimeText,
   dollars,
-  effectiveMinProfit,
   floorPrice,
   isBelowFloor,
   marginPercent,
+  suggestedProfit,
 } from './domain/service-figures';
 export { IMPORTED_CATEGORY_NAME } from './domain/category-name';
 export { INVENTORY_CODE_AAD, inventoryCodeHashInput, lastFour } from './domain/inventory-codes';

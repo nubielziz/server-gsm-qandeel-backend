@@ -110,7 +110,6 @@ async function imeiRoute(paramFormat: 'dhru_xml' | 'json') {
     cost: '13.5000',
     effectiveCost: '13.5000',
     basePrice: '17.2800',
-    minProfit: '0.8100',
   });
   await linkService(world.db, serviceId, supplierId, { credit: '13.5000' });
   return { supplierId, serviceId };
@@ -703,7 +702,6 @@ describe("which value is sent as the supplier's main box (the field flagged isMa
       cost: '6.0000',
       effectiveCost: '6.0000',
       basePrice: '8.0000',
-      minProfit: '0.5000',
     });
     await db
       .insert(s.serviceFields)
@@ -1174,7 +1172,6 @@ describe('the fields a supplier requires ("required": "on")', () => {
       cost: '5.0000',
       effectiveCost: '5.0000',
       basePrice: '7.0000',
-      minProfit: '0.5000',
     });
     await db
       .insert(s.serviceFields)

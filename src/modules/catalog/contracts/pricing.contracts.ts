@@ -16,10 +16,9 @@ export const replaceServiceGroupPrices = defineRoute({
   summary: 'Replace the group prices of a service',
   description:
     'The whole set, including the storefront retail group (`b2c_retail`); a group left out loses its fixed price (it then pays ' +
-    'the base price less its discount). One transaction, answers the saved prices by group id. Every row must be at or above ' +
-    'its floor, rows kept unchanged included: a merchant group row at the effective cost plus the minimum profit for that group ' +
-    '(`422` on `prices.N.price`, "Below the floor of $X (cost $Y plus $Z minimum profit)."), the retail row at the storefront ' +
-    'floor `max(round(base price x 1.10, 2), floor)` ("Below the storefront floor of $X."). A group listed twice is `422` on ' +
+    'the base price less its discount). One transaction, answers the saved prices by group id. Every row, the retail row too, ' +
+    'must be at or above the effective cost (decision 081), rows kept unchanged included: `422` on `prices.N.price`, "Below the ' +
+    'cost of $X. Enter the cost or more.". A group listed twice is `422` on ' +
     '`prices.N.groupId` ("Listed twice", the later row); an unknown group is `422` on `prices.N.groupId`; a price not above zero ' +
     'is `422` on `prices.N.price`. An unknown or archived service is `404`. `retailPriceSeen` is the retail price the form loaded ' +
     '(`null`: it loaded none): when the retail row sent is that same figure (or absent, for `null`), nobody changed it, so the retail ' +
@@ -108,7 +107,7 @@ export const previewBulkPrice = defineRoute({
           code: 'IMEI-ATT-USA',
           oldPrice: '17.2800',
           newPrice: '18.1400',
-          floorPrice: '14.3100',
+          floorPrice: '13.5000',
           belowFloor: false,
         },
       ],
@@ -199,7 +198,7 @@ export const resolvePrice = defineRoute({
     'group service price, base price, the pricing rule (id `category`, label "Service rule", "Category rule" or "Global rule" by ' +
     'the winning rule), the group discount, then the optional `rounding` step. A client or group price is fixed and skips the ' +
     'rule, the discount and the rounding. `price` is the final price after the floor clamp; `rawPrice` the price before it; ' +
-    '`floor` = `cost` (the effective cost) + `minProfit`; `clamped` says the price was raised to the floor. `otherGroups` prices ' +
+    '`floor` is `cost` (the effective cost, decision 081; `minProfit` is `0.0000`); `clamped` says the price was raised to the floor. `otherGroups` prices ' +
     'the same service for every merchant group without a client override. Archived services are `404`; an account of the retail ' +
     'rank is `422` on `clientId` (code `retail_rank`): the shop prices it from the one retail rank, so there is nothing to resolve.',
   tags: ['services'],
@@ -228,11 +227,11 @@ export const resolvePrice = defineRoute({
     response: {
       price: '16.9300',
       rawPrice: '16.9300',
-      floor: '14.3100',
+      floor: '13.5000',
       clamped: false,
       source: 'base',
       cost: '13.5000',
-      minProfit: '0.8100',
+      minProfit: '0.0000',
       margin: '3.4300',
       marginPct: '20.2599',
       steps: STEPS_EXAMPLE,

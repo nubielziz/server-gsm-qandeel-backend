@@ -116,7 +116,7 @@ afterAll(async () => {
   await closeTestDb();
 });
 
-/** IMEI +30 %, ends in .99 from $5, limit 25 %: cost 10.0000 (floor 11.66) gives 13.99. */
+/** IMEI +30 %, ends in .99 from $5, limit 25 %: cost 10.0000 (floor 10.00, the cost) gives 13.99. */
 const IMEI_30 = { scope: 'type', serviceType: 'imei', percent: '30', rounding: 'ends_99' } as const;
 const RULE_PRICE = '13.9900';
 
@@ -138,7 +138,7 @@ async function world(): Promise<World> {
 let sequence = 0;
 
 /**
- * Quick add services at cost 10.0000 (base price cost + 6 %, no own minimum profit, storefront floor 11.66), fulfilled automatically
+ * Quick add services at cost 10.0000 (base price cost + 6 %, storefront floor 10.00, the cost), fulfilled automatically
  * through active links to one active supplier.
  */
 async function services(w: World, count: number, categoryId = w.categoryId): Promise<number[]> {

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
 import { eq } from 'drizzle-orm';
 import { Money } from '@src/common/money';
 import { schema as s } from '@src/infra/db';
-import { defaultMinProfit, recomputeEffectiveCost } from '@src/modules/catalog';
+import { floorPrice, recomputeEffectiveCost } from '@src/modules/catalog';
 import { type AdminApi, adminWith } from '../../support/admin-api';
 import { type TestApp, createTestApp } from '../../support/app';
 import { clearIdentityCaches, insertMerchant } from '../../support/auth';
@@ -38,7 +38,7 @@ const auditRows = async () => (await testDb()).db.select().from(s.auditLogs).ord
 const serviceRow = async (id: number) =>
   (await (await testDb()).db.select().from(s.services).where(eq(s.services.id, id)))[0];
 
-/** The demo's AT&T unlock: cost 13.5, price 17.28, own minimum profit 0.81. */
+/** The demo's AT&T unlock: cost 13.5, price 17.28 (floor 13.50); the stored minimum profit 0.81 counts for nothing (decision 081). */
 async function insertAtt(categoryId: number, values: Partial<typeof s.services.$inferInsert> = {}) {
   const { db } = await testDb();
   return insertService(db, categoryId, {
@@ -54,7 +54,7 @@ async function insertAtt(categoryId: number, values: Partial<typeof s.services.$
 }
 
 describe('GET /admin/services', () => {
-  it('works out cost, minimum profit, floor, margin and below-floor in SQL, with the default minimum profit policy', async () => {
+  it('works out cost, floor, margin and below-floor in SQL: the floor is the cost and minProfit is always 0.0000 (decision 081)', async () => {
     const { db } = await testDb();
     const category = await insertCategory(db, { name: 'Carrier unlock' });
     const att = await insertAtt(category);
@@ -85,8 +85,9 @@ describe('GET /admin/services', () => {
       // Decision 069: the own cost next to the effective cost, and no code stock.
       ownCost: '13.5000',
       costChangedFrom: null,
-      minProfit: '0.8100',
-      floorPrice: '14.3100',
+      // The stored 0.81 counts for nothing: the floor is the cost.
+      minProfit: '0.0000',
+      floorPrice: '13.5000',
       marginPct: '21.8750',
       belowFloor: false,
       stockDelivery: false,
@@ -109,19 +110,19 @@ describe('GET /admin/services', () => {
       retailPrice: null,
       retailPriceSource: null,
     });
-    // No own minimum profit: max(round(6 % of 19.80, 2), 0.02) = 1.19, so the floor is 20.99 and the price 19.50 is under it.
+    // The floor is the cost, 19.80: the price 19.50 is under it.
     expect(res.body[1]).toMatchObject({
       id: chrome,
       cost: '19.8000',
       costChangedFrom: '17.0000',
-      minProfit: '1.1900',
-      floorPrice: '20.9900',
+      minProfit: '0.0000',
+      floorPrice: '19.8000',
       marginPct: '-1.5385',
       belowFloor: true,
     });
   });
 
-  it('agrees with the domain rule for the default minimum profit on many costs', async () => {
+  it('agrees with the domain floorPrice() on many costs, a cost of 0 included (0.0001)', async () => {
     const { db } = await testDb();
     const category = await insertCategory(db);
     const costs = [
@@ -144,8 +145,8 @@ describe('GET /admin/services', () => {
     expect(res.body.length).toBe(costs.length);
     for (const row of res.body) {
       const cost = Money.of(ids.get(row.id)!);
-      expect(row.minProfit).toBe(defaultMinProfit(cost).toWire());
-      expect(row.floorPrice).toBe(cost.add(defaultMinProfit(cost)).toWire());
+      expect(row.minProfit).toBe('0.0000');
+      expect(row.floorPrice).toBe(floorPrice(cost).toWire());
     }
   });
 
@@ -159,29 +160,36 @@ describe('GET /admin/services', () => {
       effectiveCost: '1.0000',
       basePrice: '5.0000',
     });
+    // The floor is the cost (decision 081): 4.99 is under 5.00, and 5.00 itself is not.
     const low = await insertService(db, apple, {
       name: 'Bravo',
       cost: '5.0000',
       effectiveCost: '5.0000',
-      basePrice: '5.0000',
+      basePrice: '4.9900',
     });
     const off = await insertService(db, apple, {
       name: 'Charlie',
       status: 'disabled',
       cost: '5.0000',
       effectiveCost: '5.0000',
-      basePrice: '5.1000',
+      basePrice: '4.9900',
     });
     const credits = await insertService(db, server, { name: 'Delta', type: 'server' });
     await insertService(db, apple, { name: 'Gone', status: 'disabled', archivedAt: new Date() });
+    const atCost = await insertService(db, apple, {
+      name: 'Echo',
+      cost: '5.0000',
+      effectiveCost: '5.0000',
+      basePrice: '5.0000',
+    });
     const ids = (body: Array<{ id: number }>) => body.map((row) => row.id);
 
-    expect(ids((await admin.get('/admin/services')).body)).toEqual([ok, low, off, credits]);
+    expect(ids((await admin.get('/admin/services')).body)).toEqual([ok, low, off, credits, atCost]);
     expect(ids((await admin.get('/admin/services?type=server')).body)).toEqual([credits]);
     expect(ids((await admin.get('/admin/services?status=disabled')).body)).toEqual([off]);
-    expect(ids((await admin.get(`/admin/services?categoryId=${apple}`)).body)).toEqual([ok, low, off]);
+    expect(ids((await admin.get(`/admin/services?categoryId=${apple}`)).body)).toEqual([ok, low, off, atCost]);
     expect(ids((await admin.get('/admin/services?belowFloor=true')).body)).toEqual([low, off]);
-    expect(ids((await admin.get('/admin/services?belowFloor=false')).body)).toEqual([ok, credits]);
+    expect(ids((await admin.get('/admin/services?belowFloor=false')).body)).toEqual([ok, credits, atCost]);
     // The header count of the console: below the floor and still active.
     const header = await admin.get('/admin/services?belowFloor=true&status=active&_start=0&_end=1');
     expect(header.total).toBe(1);
@@ -264,7 +272,7 @@ describe('GET /admin/services/:id', () => {
 
     const res = await admin.get(`/admin/services/${id}`);
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ id, code: 'IMEI-ATT-USA', floorPrice: '14.3100' });
+    expect(res.body).toMatchObject({ id, code: 'IMEI-ATT-USA', floorPrice: '13.5000' });
     expect(res.body.fields).toEqual([
       {
         key: 'a',
@@ -326,8 +334,9 @@ describe('POST /admin/services', () => {
       basePrice: '2.5000',
       cost: '0.0000',
       costChangedFrom: null,
-      minProfit: '0.0200',
-      floorPrice: '0.0200',
+      minProfit: '0.0000',
+      // No cost yet: the floor is the least amount above zero.
+      floorPrice: '0.0001',
       marginPct: '100.0000',
       belowFloor: false,
       slaMinutes: 90,
@@ -593,7 +602,7 @@ describe('POST /admin/services', () => {
     it('leaves no row and no audit row behind when the create is refused after the row was written', async () => {
       const { db } = await testDb();
       const category = await insertCategory(db);
-      // The floor is judged after the insert (decision 069): the whole transaction, with its made code, goes back.
+      // The floor (the cost) is judged after the insert (decision 069): the whole transaction, with its made code, goes back.
       const res = await admin.post('/admin/services', {
         ...bodyWithoutCode(category),
         ownCost: '5.0000',
@@ -721,51 +730,59 @@ describe('PATCH /admin/services/:id', () => {
     expect((await admin.patch(`/admin/services/${id}`, { verifyWindowH: 720 })).status).toBe(200);
   });
 
-  it('returns the floor and margin after a price change, and refuses a price under the floor on basePrice', async () => {
+  it('returns the floor and margin after a price change, and refuses a price under the cost on basePrice', async () => {
     const { db } = await testDb();
     const category = await insertCategory(db);
     const id = await insertAtt(category);
     const ok = await admin.patch(`/admin/services/${id}`, { basePrice: '15.0000' });
     expect(ok.body).toMatchObject({
       basePrice: '15.0000',
-      floorPrice: '14.3100',
+      floorPrice: '13.5000',
       marginPct: '10.0000',
       belowFloor: false,
     });
-    const refused = await admin.patch(`/admin/services/${id}`, { basePrice: '14.0000' });
+    const refused = await admin.patch(`/admin/services/${id}`, { basePrice: '13.4900' });
     expect(refused.status).toBe(422);
     expect(refused.body.errors).toEqual([
       expect.objectContaining({
         field: 'basePrice',
-        message: 'Below the floor. Cost $13.50 plus minimum profit $0.81 is $14.31.',
+        code: 'below_floor',
+        message: 'Below the cost of $13.50. Enter the cost or more.',
       }),
     ]);
     expect((await serviceRow(id))!.basePrice).toBe('15.0000');
-    // Exactly the floor is allowed.
-    expect((await admin.patch(`/admin/services/${id}`, { basePrice: '14.3100' })).status).toBe(200);
+    // Exactly the cost is allowed, and the old floor of 14.31 (cost + 6 %) is far above it.
+    expect((await admin.patch(`/admin/services/${id}`, { basePrice: '13.5000' })).status).toBe(200);
+    expect((await serviceRow(id))!.basePrice).toBe('13.5000');
     expect((await admin.patch(`/admin/services/${id}`, { basePrice: '0.0000' })).body.errors[0].field).toBe(
       'basePrice',
     );
     void db;
   });
 
-  it('checks the price against the minimum profit being saved, and null goes back to the default policy', async () => {
+  it('accepts a minimum profit and counts it for nothing: the price is checked against the cost alone (decision 081)', async () => {
     const { db } = await testDb();
     const category = await insertCategory(db);
     const id = await insertAtt(category);
-    // A higher minimum profit raises the floor in the same request: 13.50 + 2.00 = 15.50.
-    const refused = await admin.patch(`/admin/services/${id}`, { basePrice: '15.0000', minProfit: '2.0000' });
-    expect(refused.body.errors[0].message).toBe('Below the floor. Cost $13.50 plus minimum profit $2.00 is $15.50.');
-    // Saving only the minimum profit may leave the price under the new floor.
-    const profit = await admin.patch(`/admin/services/${id}`, { minProfit: '2.0000' });
-    expect(profit.body).toMatchObject({ minProfit: '2.0000', floorPrice: '15.5000', belowFloor: false });
-    const lower = await admin.patch(`/admin/services/${id}`, { minProfit: '5.0000' });
-    expect(lower.status).toBe(200);
-    expect(lower.body.belowFloor).toBe(true);
-    // null: the default policy, 6 % of 13.50 = 0.81.
-    const reset = await admin.patch(`/admin/services/${id}`, { minProfit: null });
-    expect(reset.body).toMatchObject({ minProfit: '0.8100', floorPrice: '14.3100' });
-    expect((await serviceRow(id))!.minProfit).toBeNull();
+    // A minimum profit sent with the price does not raise the floor: 15.00 is above the cost 13.50.
+    const saved = await admin.patch(`/admin/services/${id}`, { basePrice: '15.0000', minProfit: '2.0000' });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({
+      basePrice: '15.0000',
+      minProfit: '0.0000',
+      floorPrice: '13.5000',
+      belowFloor: false,
+    });
+    // A huge one, or null, changes no figure either.
+    for (const minProfit of ['500.0000', null]) {
+      const res = await admin.patch(`/admin/services/${id}`, { minProfit });
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ minProfit: '0.0000', floorPrice: '13.5000', belowFloor: false });
+    }
+    // The base price is still held to the cost alone, with a minimum profit in the same request too.
+    const refused = await admin.patch(`/admin/services/${id}`, { basePrice: '13.4900', minProfit: '0.0000' });
+    expect(refused.status).toBe(422);
+    expect(refused.body.errors[0].message).toBe('Below the cost of $13.50. Enter the cost or more.');
     expect((await admin.patch(`/admin/services/${id}`, { minProfit: '-1.0000' })).body.errors[0].field).toBe(
       'minProfit',
     );
@@ -782,18 +799,17 @@ describe('PATCH /admin/services/:id', () => {
     void db;
   });
 
-  it('uses the cost of the first active supplier link as the effective cost for the floor', async () => {
+  it('uses the cost of the first active supplier link as the effective cost for the floor (the floor is that cost)', async () => {
     const { db } = await testDb();
     const category = await insertCategory(db);
     const id = await insertAtt(category);
     // The supplier now charges 20 credits at 1.1 = 22.00, above the service cost of 13.50.
     await insertSupplierLink(db, id, { credit: '20', creditRate: '1.1' });
-    const refused = await admin.patch(`/admin/services/${id}`, { basePrice: '22.5000' });
-    // 22.00 + the own minimum profit 0.81 = 22.81.
+    const refused = await admin.patch(`/admin/services/${id}`, { basePrice: '21.9900' });
     expect(refused.status).toBe(422);
-    expect(refused.body.errors[0].message).toBe('Below the floor. Cost $22.00 plus minimum profit $0.81 is $22.81.');
-    const ok = await admin.patch(`/admin/services/${id}`, { basePrice: '23.0000' });
-    expect(ok.body).toMatchObject({ cost: '22.0000', floorPrice: '22.8100', costChangedFrom: null });
+    expect(refused.body.errors[0].message).toBe('Below the cost of $22.00. Enter the cost or more.');
+    const ok = await admin.patch(`/admin/services/${id}`, { basePrice: '22.0000' });
+    expect(ok.body).toMatchObject({ cost: '22.0000', floorPrice: '22.0000', costChangedFrom: null });
   });
 
   it('keeps the category and the type in agreement, naming the field that was sent', async () => {

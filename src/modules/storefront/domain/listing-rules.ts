@@ -1,7 +1,7 @@
 // The rules of the storefront listings (feature 15, B53, b2c-7): which services can never be public, and the retail price against
 // its floor. Pure functions; the SQL twin of `lockOf` is in infra/foreign-reads.repository.ts and a test keeps them equal.
 import { Money } from '../../../common/money';
-import { dollars } from '../../catalog';
+import { belowCostMessage } from '../../catalog';
 
 /** What the lock rule needs to know about a service and its category. */
 export interface LockInput {
@@ -56,14 +56,13 @@ export function lockedDetail(reason: string): string {
 /**
  * Writes the sentence a retail price under its floor is refused with.
  *
- * Why: RESOLUTIONS catalog-12 uses `Below the storefront floor of $X.` for the retail row of the group prices; the listing
- * route answers with the same words so the two routes never disagree.
+ * Why: decision 081: the floor is the effective cost; the group price page answers with the same words, so the two routes never disagree.
  *
  * @param floor the storefront floor
  * @returns the message for the `retailPrice` field
  */
 export function belowStorefrontFloorMessage(floor: Money): string {
-  return `Below the storefront floor of ${dollars(floor)}.`;
+  return belowCostMessage(floor);
 }
 
 /**

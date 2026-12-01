@@ -100,7 +100,7 @@ afterAll(async () => {
   await closeTestDb();
 });
 
-/** IMEI +30 %, ends in .99 from $5: cost 10.0000 (floor 11.66) gives 13.99. */
+/** IMEI +30 %, ends in .99 from $5: cost 10.0000 (floor 10.00, the cost) gives 13.99. */
 const IMEI_30 = { scope: 'type', serviceType: 'imei', percent: '30', rounding: 'ends_99' } as const;
 
 /** An archived service is a disabled one with the time it was archived (the `services_archived_check`). */
@@ -132,7 +132,7 @@ interface Made {
   readonly values?: Partial<typeof s.services.$inferInsert>;
 }
 
-/** A live IMEI service at cost 10.0000 (base price cost + 6 %, floor 11.66), fulfilled automatically through an active link. */
+/** A live IMEI service at cost 10.0000 (base price cost + 6 %, floor 10.00, the cost), fulfilled automatically through an active link. */
 async function service(w: World, made: Made = {}): Promise<number> {
   const id = await insertService(db, made.categoryId ?? w.categoryId, {
     ...(made.name === undefined ? {} : { name: made.name }),
@@ -426,7 +426,7 @@ describe('the prepare job', () => {
       detected: { title: 'AT&T USA Premier Unlock', slug: 'att-usa-premier-unlock', brand: '', brandKind: null },
       edited: false,
       cost: '10.0000',
-      floorPrice: '11.6600',
+      floorPrice: '10.0000',
       rule: { label: expect.stringContaining('IMEI') },
       rulePrice: '13.9900',
       retailPrice: '13.9900',
@@ -1131,13 +1131,13 @@ describe('Check again and the copy of an earlier run', () => {
     });
   });
 
-  it('judges every row afresh: a typed price under the floor of now and an address a listing took are blocked', async () => {
+  it('judges every row afresh: a typed price under the cost of now and an address a listing took are blocked', async () => {
     const w = await world();
     await makeRule();
     const [low, taken, fine] = await several(w, 3);
     const holder = await service(w, { name: 'Holder' });
     const first = await prepared({ scope: { kind: 'category', categoryId: w.categoryId } });
-    await edit(first, low!, { priceMode: 'manual', priceOverride: '11.0000', edited: true });
+    await edit(first, low!, { priceMode: 'manual', priceOverride: '9.9900', edited: true });
     await edit(first, taken!, { slug: 'my-own-address', slugSource: 'staff', edited: true });
     await insertListingRow(db, holder, { slug: 'my-own-address', publicTitle: 'Holder' });
 
@@ -1637,14 +1637,15 @@ describe('PATCH /admin/publish-runs/:id/items/:itemId', () => {
       retailPrice: '25.0000',
       rulePrice: '13.9900',
       replacesPrice: null,
-      floorPrice: '11.6600',
+      floorPrice: '10.0000',
       state: 'ready',
     });
     expect(res.body.marginPct).toMatch(/^60(\.0+)?$/);
-    expect((await patchItem(run, a, { retailPrice: '11.6600' })).body).toMatchObject({ priceMode: 'manual' });
+    // The cost itself is accepted: no 1.10 x base price and no minimum profit above it (decision 081).
+    expect((await patchItem(run, a, { retailPrice: '10.0000' })).body).toMatchObject({ priceMode: 'manual' });
   });
 
-  it("retailPrice: zero, a negative price and a price under the floor are refused on the field in the listing route's words", async () => {
+  it("retailPrice: zero, a negative price and a price under the cost are refused on the field in the listing route's words", async () => {
     const w = await world();
     await makeRule();
     const a = await service(w, { name: 'AT&T USA Premier Unlock' });
@@ -1661,10 +1662,10 @@ describe('PATCH /admin/publish-runs/:id/items/:itemId', () => {
       field: 'retailPrice',
       code: 'invalid_format',
     });
-    const low = await patchItem(run, a, { retailPrice: '11.0000' });
+    const low = await patchItem(run, a, { retailPrice: '9.9900' });
     expect(low.status).toBe(422);
     expect(errorsOf(low)).toEqual([
-      { field: 'retailPrice', code: 'below_floor', message: 'Below the storefront floor of $11.66.' },
+      { field: 'retailPrice', code: 'below_floor', message: 'Below the cost of $10.00. Enter the cost or more.' },
     ]);
     expect((await patchItem(run, a, { retailPrice: '12' })).status).toBe(422);
     expect(await itemOf(run, a)).toEqual(before);
@@ -1951,10 +1952,11 @@ describe('PATCH /admin/publish-runs/:id/items/:itemId', () => {
 
     expect(res.body).toMatchObject({ cost: '20.0000', state: 'ready' });
     expect(res.body.rulePrice).not.toBe('13.9900');
-    expect(Number(res.body.floorPrice)).toBeGreaterThan(11.66);
+    // The floor is the cost of now.
+    expect(res.body.floorPrice).toBe('20.0000');
   });
 
-  it('a typed price that fell under a floor that rose reads blocked below_floor; what staff typed is never changed', async () => {
+  it('a typed price that fell under a cost that rose reads blocked below_floor; what staff typed is never changed', async () => {
     const w = await world();
     await makeRule();
     const a = await service(w, { name: 'AT&T USA Premier Unlock' });

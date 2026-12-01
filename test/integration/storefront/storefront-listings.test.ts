@@ -103,8 +103,8 @@ describe('GET /admin/service-listings', () => {
         retailPriceSource: 'manual',
         retailPriceRule: null,
         retailPriceWaiting: false,
-        // max(round(17.28 x 1.10, 2), 13.50 + 0.81) = max(19.01, 14.31)
-        floorPrice: '19.0100',
+        // The effective cost: no 1.10 x base price, no minimum profit (decision 081).
+        floorPrice: '13.5000',
         // (25.99 - 13.50) / 25.99 x 100
         marginPct: '48.0569',
         orders30d: 2,
@@ -115,16 +115,16 @@ describe('GET /admin/service-listings', () => {
     ]);
   });
 
-  it('sends a null retail price and margin when none is set, and a cheap service floor above the 10 % markup', async () => {
+  it('sends a null retail price and margin when none is set, and the cost itself as the floor of a cheap service', async () => {
     const { db } = await testDb();
     const world = await listingWorld(db);
     await insertListingRow(db, world.check, { publicTitle: 'iCloud check' });
     const [row] = (await admin.get('/admin/service-listings')).body;
-    // round(0.13 x 1.10, 2) = 0.14 against cost 0.08 + default minimum profit 0.02 = 0.10
+    // Not round(0.13 x 1.10, 2) = 0.14, and not 0.08 + 0.02: the cost, 0.08.
     expect(row).toMatchObject({
       retailPrice: null,
       marginPct: null,
-      floorPrice: '0.1400',
+      floorPrice: '0.0800',
       orders30d: 0,
       revenue30d: '0.0000',
     });
@@ -137,9 +137,9 @@ describe('GET /admin/service-listings', () => {
     await insertListingRow(db, world.att);
     await insertRetailPrice(db, world.att, world.groups.retail, '25.0000');
     const [row] = (await admin.get('/admin/service-listings')).body;
-    // cost 19.00 + own minimum profit 0.81 = 19.81 beats the 10 % markup (19.01)
+    // The floor is the effective cost, 19.00.
     expect(row.service.cost).toBe('19.0000');
-    expect(row.floorPrice).toBe('19.8100');
+    expect(row.floorPrice).toBe('19.0000');
     expect(row.marginPct).toBe('24.0000');
   });
 
@@ -292,7 +292,7 @@ describe('GET /admin/service-listings/:id', () => {
     expect((await admin.get(`/admin/service-listings/${id}`)).body).toMatchObject({
       id,
       publicTitle: 'Premier',
-      floorPrice: '19.0100',
+      floorPrice: '13.5000',
     });
     const missing = await admin.get('/admin/service-listings/999999');
     expect(missing.status).toBe(404);
@@ -739,7 +739,7 @@ describe('PATCH /admin/service-listings/:id (the retail price)', () => {
     const version = await catalogVersionOf(t);
     const res = await admin.patch(`/admin/service-listings/${id}`, { retailPrice: '25.9900' });
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ retailPrice: '25.9900', floorPrice: '19.0100', marginPct: '48.0569' });
+    expect(res.body).toMatchObject({ retailPrice: '25.9900', floorPrice: '13.5000', marginPct: '48.0569' });
     expect(await retailRow(world.att)).toEqual([
       expect.objectContaining({ groupId: world.groups.retail, price: '25.9900' }),
     ]);
@@ -760,17 +760,22 @@ describe('PATCH /admin/service-listings/:id (the retail price)', () => {
     expect((await auditRows())[1]?.before).toEqual({ retailPrice: '25.9900' });
   });
 
-  it('accepts a price exactly at the floor and refuses one under it, naming the floor on retailPrice', async () => {
+  it('accepts a price exactly at the cost and refuses one under it, naming the cost on retailPrice', async () => {
     const { db } = await testDb();
     const world = await listingWorld(db);
     const id = await insertListingRow(db, world.att);
-    const under = await admin.patch(`/admin/service-listings/${id}`, { retailPrice: '19.0099' });
+    const under = await admin.patch(`/admin/service-listings/${id}`, { retailPrice: '13.4999' });
     expect(under.status).toBe(422);
     expect(under.body.errors).toEqual([
-      expect.objectContaining({ field: 'retailPrice', message: 'Below the storefront floor of $19.01.' }),
+      expect.objectContaining({
+        field: 'retailPrice',
+        code: 'below_floor',
+        message: 'Below the cost of $13.50. Enter the cost or more.',
+      }),
     ]);
     expect(await retailRow(world.att)).toEqual([]);
-    expect((await admin.patch(`/admin/service-listings/${id}`, { retailPrice: '19.0100' })).status).toBe(200);
+    // The cost is enough: far under the old 1.10 x base price (19.01).
+    expect((await admin.patch(`/admin/service-listings/${id}`, { retailPrice: '13.5000' })).status).toBe(200);
   });
 
   it('uses the same floor as the group-prices route, so the two writers never disagree', async () => {
@@ -779,18 +784,18 @@ describe('PATCH /admin/service-listings/:id (the retail price)', () => {
     const id = await insertListingRow(db, world.att);
     const catalogAdmin = await adminWith(t, ['pricing:*', 'catalog:read']);
     const viaGroups = await catalogAdmin.put(`/admin/services/${world.att}/group-prices`, {
-      prices: [{ groupId: world.groups.retail, price: '19.0099' }],
+      prices: [{ groupId: world.groups.retail, price: '13.4999' }],
     });
     expect(viaGroups.status).toBe(422);
-    expect((await admin.patch(`/admin/service-listings/${id}`, { retailPrice: '19.0099' })).status).toBe(422);
+    expect((await admin.patch(`/admin/service-listings/${id}`, { retailPrice: '13.4999' })).status).toBe(422);
     expect(
       (
         await catalogAdmin.put(`/admin/services/${world.att}/group-prices`, {
-          prices: [{ groupId: world.groups.retail, price: '19.0100' }],
+          prices: [{ groupId: world.groups.retail, price: '13.5000' }],
         })
       ).status,
     ).toBe(200);
-    expect((await admin.get(`/admin/service-listings/${id}`)).body.retailPrice).toBe('19.0100');
+    expect((await admin.get(`/admin/service-listings/${id}`)).body.retailPrice).toBe('13.5000');
   });
 
   it('refuses a price of zero or less on retailPrice and answers 422 for a price that is not a 4-decimal amount', async () => {

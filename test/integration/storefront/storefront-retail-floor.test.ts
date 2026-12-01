@@ -1,6 +1,6 @@
-// The one retail floor (RESOLUTIONS b2c-7, catalog-12): the console's listing admin, the public list, the service page and the
-// checkout all take the floor from catalog's RetailPrices, so a retail price under `max(base x 1.10, cost + minimum profit)` is
-// sold at that floor everywhere and the console shows the same figure.
+// The one retail floor (RESOLUTIONS b2c-7, catalog-12, decision 081): the console's listing admin, the public list, the service page and the
+// checkout all take the floor from catalog's RetailPrices, so a retail price under the effective cost is sold at the cost everywhere and
+// the console shows the same figure. There is no 1.10 x base price and no minimum profit above the cost.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { schema as s } from '@src/infra/db';
@@ -45,19 +45,19 @@ const openCheckout = (serviceId: number) =>
   });
 
 describe('the retail floor', () => {
-  it('sells a retail price between cost plus minimum profit and the storefront floor at the storefront floor, in the console, the list, the page and the checkout alike', async () => {
+  it('sells a retail price under the cost at the cost, in the console, the list, the page and the checkout alike', async () => {
     const { db } = await testDb();
     const world = await storefrontWorld(db);
-    // AT&T: base 17.28, cost 13.50 + minimum profit 0.81 = 14.31, base x 1.10 = 19.01. A stored 16.00 is above the first floor
-    // and under the second (an old price, or a cost rise after the price was set).
+    // AT&T: base 17.28, cost 13.50, so the floor is 13.50. A stored 13.00 is under it (an old price, or a cost rise after the price
+    // was set).
     await db
       .update(s.serviceGroupPrices)
-      .set({ price: '16.0000' })
+      .set({ price: '13.0000' })
       .where(eq(s.serviceGroupPrices.serviceId, world.att.serviceId));
 
     // The console shows the floor the shop sells at (and still the price staff stored).
     const listing = await admin.get(`/admin/service-listings/${world.att.listingId}`);
-    expect(listing.body).toMatchObject({ retailPrice: '16.0000', floorPrice: '19.0100' });
+    expect(listing.body).toMatchObject({ retailPrice: '13.0000', floorPrice: '13.5000' });
 
     const list = body(await get('/store/v1/services?q=AT%26T'));
     expect(list[0].price.net).toBe(listing.body.floorPrice);
@@ -69,19 +69,33 @@ describe('the retail floor', () => {
     expect(body(opened).amounts.usd.net).toBe(listing.body.floorPrice);
   });
 
-  it('keeps a retail price above the floor as staff set it, and the console refuses a price under the floor it shows', async () => {
+  it('sells a retail price above the cost as staff set it, even under the old 1.10 x base price', async () => {
     const { db } = await testDb();
     const world = await storefrontWorld(db);
-    const refused = await admin.patch(`/admin/service-listings/${world.att.listingId}`, { retailPrice: '16.0000' });
+    // 16.00 is above the cost 13.50 and under the old floor base x 1.10 = 19.01: it is sold as set.
+    await db
+      .update(s.serviceGroupPrices)
+      .set({ price: '16.0000' })
+      .where(eq(s.serviceGroupPrices.serviceId, world.att.serviceId));
+    const listing = await admin.get(`/admin/service-listings/${world.att.listingId}`);
+    expect(listing.body).toMatchObject({ retailPrice: '16.0000', floorPrice: '13.5000' });
+    expect(body(await get(`/store/v1/services/${world.att.slug}`)).price.net).toBe('16.0000');
+    expect(body(await openCheckout(world.att.serviceId)).amounts.usd.net).toBe('16.0000');
+  });
+
+  it('keeps a retail price above the cost as staff set it, and the console refuses a price under the cost it shows', async () => {
+    const { db } = await testDb();
+    const world = await storefrontWorld(db);
+    const refused = await admin.patch(`/admin/service-listings/${world.att.listingId}`, { retailPrice: '13.4900' });
     expect(refused.status).toBe(422);
     expect(refused.body.errors[0]).toMatchObject({ field: 'retailPrice', code: 'below_floor' });
-    expect(refused.body.errors[0].message).toContain('$19.01');
+    expect(refused.body.errors[0].message).toBe('Below the cost of $13.50. Enter the cost or more.');
 
-    // Exactly the floor is accepted and sold; a higher price is sold as set.
+    // Exactly the cost is accepted and sold; a higher price is sold as set.
     expect(
-      (await admin.patch(`/admin/service-listings/${world.att.listingId}`, { retailPrice: '19.0100' })).status,
+      (await admin.patch(`/admin/service-listings/${world.att.listingId}`, { retailPrice: '13.5000' })).status,
     ).toBe(200);
-    expect(body(await get(`/store/v1/services/${world.att.slug}`)).price.net).toBe('19.0100');
+    expect(body(await get(`/store/v1/services/${world.att.slug}`)).price.net).toBe('13.5000');
     expect(
       (await admin.patch(`/admin/service-listings/${world.att.listingId}`, { retailPrice: '30.0000' })).status,
     ).toBe(200);
@@ -89,21 +103,21 @@ describe('the retail floor', () => {
     expect(body(await openCheckout(world.att.serviceId)).amounts.usd.net).toBe('30.0000');
   });
 
-  it('follows a cost rise: when cost plus minimum profit passes base x 1.10 the console and the shop use the larger floor', async () => {
+  it('follows a cost rise: the console and the shop use the new cost as the floor', async () => {
     const { db } = await testDb();
     const world = await storefrontWorld(db);
-    // Effective cost 19.00 + minimum profit 0.81 = 19.81 is now above base x 1.10 = 19.01, so it is the larger floor.
+    // Effective cost 19.00 is the floor now (no profit is added to it).
     await db
       .update(s.services)
       .set({ cost: '19.0000', effectiveCost: '19.0000' })
       .where(eq(s.services.id, world.att.serviceId));
     const listing = await admin.get(`/admin/service-listings/${world.att.listingId}`);
-    expect(listing.body.floorPrice).toBe('19.8100');
-    // The stored price 25.99 is above both floors and stays; a stored price under the new floor is lifted to it.
+    expect(listing.body.floorPrice).toBe('19.0000');
+    // The stored price 25.99 is above the floor and stays; a stored price under the new floor is lifted to it.
     expect(body(await get(`/store/v1/services/${world.att.slug}`)).price.net).toBe('25.9900');
     await db
       .update(s.serviceGroupPrices)
-      .set({ price: '19.2000' })
+      .set({ price: '18.5000' })
       .where(eq(s.serviceGroupPrices.serviceId, world.att.serviceId));
     expect(body(await get(`/store/v1/services/${world.att.slug}`)).price.net).toBe(listing.body.floorPrice);
     expect(body(await openCheckout(world.att.serviceId)).amounts.usd.net).toBe(listing.body.floorPrice);

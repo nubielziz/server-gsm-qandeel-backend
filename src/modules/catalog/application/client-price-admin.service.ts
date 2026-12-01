@@ -9,7 +9,7 @@ import { Money } from '../../../common/money';
 import { type DbExecutor, DbService, isUniqueViolation } from '../../../infra/db';
 import { AuditService } from '../../platform';
 import type { Service, ServiceClientPrice, ServiceType } from '../db/schema';
-import { belowFloorMessage } from '../domain/price-resolution';
+import { belowCostMessage } from '../domain/price-resolution';
 import {
   type ClientPriceRow,
   deleteClientPriceRow,
@@ -20,7 +20,7 @@ import {
   lockClientPriceRow,
   updateClientPriceRow,
 } from '../infra/client-price.repository';
-import { type MerchantRef, merchantOf, merchantsOf } from '../infra/foreign-reads.repository';
+import { merchantOf, merchantsOf } from '../infra/foreign-reads.repository';
 import { lockLiveService } from '../infra/service.repository';
 import { CatalogPriceVersion } from './catalog-price-version';
 import { type PricingContext, PriceResolver } from './price-resolver';
@@ -92,8 +92,8 @@ const snapshot = (price: ServiceClientPrice) => ({ price: price.price, note: pri
  * Manages the fixed prices of merchants.
  *
  * Why: staff agree a price with one merchant for one service; from the next order it beats everything else (RESOLUTIONS
- * catalog-4, step 1). It can never be below the floor of the merchant's group (effective cost plus the minimum profit that counts
- * for that group, catalog-1), so a fixed price cannot sell below a supplier's raised cost. Each row also shows what the merchant
+ * catalog-4, step 1). It can never be below the effective cost (decision 081: the floor is the same for every group), so a fixed
+ * price cannot sell below a supplier's raised cost. Each row also shows what the merchant
  * would pay without it (`groupPrice`, catalog-16): the resolver result for its group after rounding and the floor clamp. Only an
  * account of a merchant rank has fixed prices: the shop always prices from the one retail rank (decision 064), so a create or a change
  * for a retail account is refused. The rows of an account that was lowered to the retail rank stay (a delete is still allowed) and apply
@@ -145,7 +145,7 @@ export class ClientPriceAdminService {
       const merchant = await merchantOf(tx, input.clientId);
       if (!merchant) throw invalid('clientId', 'This merchant does not exist.', 'unknown');
       if (merchant.rankKind !== 'merchant') throw retailRank();
-      await this.assertAboveFloor(tx, service.id, merchant, input.price);
+      await this.assertAboveFloor(tx, service.id, input.price);
       if (await findClientPriceByPair(tx, merchant.id, service.id)) throw priceExists();
 
       let created: ServiceClientPrice;
@@ -181,7 +181,7 @@ export class ClientPriceAdminService {
    * @param changes the keys to change
    * @returns the updated price with its joins
    * @throws {AppError} `NOT_FOUND` (404: unknown, or its service is archived); `VALIDATION_FAILED` (422 on `clientId` when
-   *   the account is of the retail rank now: `retail_rank`; on `price` under the floor of the merchant's group)
+   *   the account is of the retail rank now: `retail_rank`; on `price` under the effective cost)
    */
   async update(id: number, changes: UpdateClientPriceInput): Promise<ClientPriceView> {
     return this.db.runInTransaction(async (work) => {
@@ -192,7 +192,7 @@ export class ClientPriceAdminService {
       // An account lowered to the retail rank keeps its rows, but they are not changed while it pays the shop price.
       if (merchant && merchant.rankKind !== 'merchant') throw retailRank();
       if (changes.price !== undefined) {
-        await this.assertAboveFloor(tx, row.service.id, merchant, changes.price);
+        await this.assertAboveFloor(tx, row.service.id, changes.price);
       }
       const after = await updateClientPriceRow(tx, id, {
         ...(changes.price === undefined ? {} : { price: changes.price }),
@@ -236,17 +236,12 @@ export class ClientPriceAdminService {
     });
   }
 
-  /** Refuses a price under the floor of the merchant's group (the message of RESOLUTIONS catalog-12). */
-  private async assertAboveFloor(
-    tx: DbExecutor,
-    serviceId: number,
-    merchant: MerchantRef | undefined,
-    price: string,
-  ): Promise<void> {
+  /** Refuses a price under the effective cost (decision 081). */
+  private async assertAboveFloor(tx: DbExecutor, serviceId: number, price: string): Promise<void> {
     const context = await this.resolver.context(tx, { serviceIds: [serviceId], at: this.clock.now() });
-    const quote = context.floor(serviceId, merchant?.groupId ?? null)!;
+    const quote = context.floor(serviceId)!;
     if (Money.of(price).cmp(quote.floor) < 0) {
-      throw invalid('price', belowFloorMessage(quote.cost, quote.minProfit), 'below_floor');
+      throw invalid('price', belowCostMessage(quote.cost), 'below_floor');
     }
   }
 

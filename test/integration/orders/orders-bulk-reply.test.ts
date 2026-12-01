@@ -193,7 +193,6 @@ describe('POST /admin/orders/bulk-reply/preview: a line completes only the order
       cost: '40.0000',
       effectiveCost: '40.0000',
       basePrice: '50.0000',
-      minProfit: '1.0000',
       allowCancel: true,
     });
   }

@@ -16,7 +16,6 @@ const service: PricedService = {
   categoryName: 'Carrier unlock',
   basePrice: m('17.28'),
   effectiveCost: m('13.5'),
-  minProfit: m('0.81'),
 };
 
 const group = (id: number, name: string, sort: number, kind = 'b2b', discountPercent = '0.0000'): PricedGroupRow => ({
@@ -84,9 +83,40 @@ describe('PricingContext.groupFixedPrice', () => {
   });
 
   it('is the price the resolver starts from, which the floor may still raise', () => {
-    // A fixed price under the floor (14.31): stored as typed, charged at the floor.
-    const loaded = context([[5, 1, '14.0000']]);
-    expect(loaded.groupFixedPrice(5, 1)?.toWire()).toBe('14.0000');
-    expect(loaded.resolve({ serviceId: 5, groupId: 1 })?.price.toWire()).toBe('14.3100');
+    // A fixed price under the cost (13.50): stored as typed, charged at the cost.
+    const loaded = context([[5, 1, '13.0000']]);
+    expect(loaded.groupFixedPrice(5, 1)?.toWire()).toBe('13.0000');
+    expect(loaded.resolve({ serviceId: 5, groupId: 1 })?.price.toWire()).toBe('13.5000');
+  });
+
+  it('is charged as typed when it is at the cost or above', () => {
+    expect(
+      context([[5, 1, '13.5000']])
+        .resolve({ serviceId: 5, groupId: 1 })
+        ?.price.toWire(),
+    ).toBe('13.5000');
+    expect(
+      context([[5, 1, '13.5100']])
+        .resolve({ serviceId: 5, groupId: 1 })
+        ?.price.toWire(),
+    ).toBe('13.5100');
+  });
+});
+
+describe('PricingContext.floor', () => {
+  it('is the effective cost for every group, with no profit added (decision 081)', () => {
+    expect(context().floor(5)).toEqual({ cost: m('13.5'), floor: m('13.5') });
+  });
+
+  it('is 0.0001 for a service that costs nothing, and undefined for an unknown service', () => {
+    const free: LoadedPricing = {
+      services: new Map([[service.id, { ...service, effectiveCost: m('0') }]]),
+      groups: new Map(),
+      groupPrices: new Map(),
+      clientPrices: new Map(),
+      rules: [],
+    };
+    expect(new PricingContext(free, AT).floor(5)?.floor.toWire()).toBe('0.0001');
+    expect(context().floor(404)).toBeUndefined();
   });
 });

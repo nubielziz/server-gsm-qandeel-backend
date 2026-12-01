@@ -15,6 +15,7 @@ import {
   type PricingRuleInput,
   resolveServicePrice,
 } from '@src/modules/catalog/domain/price-resolution';
+import { floorPrice } from '@src/modules/catalog/domain/service-figures';
 
 const AT = new Date('2026-11-23T12:00:00.000Z');
 const m = (text: string) => Money.of(text);
@@ -23,7 +24,7 @@ const standard: PricedGroup = { id: 1, name: 'Standard', discountPercent: '0.000
 const wholesale: PricedGroup = { id: 2, name: 'Wholesale', discountPercent: '4.0000' };
 const vip: PricedGroup = { id: 3, name: 'VIP', discountPercent: '8.0000' };
 
-/** The demo's AT&T unlock: cost 13.50, base price 17.28, own minimum profit 0.81 (floor 14.31). */
+/** The demo's AT&T unlock: cost 13.50, base price 17.28 (floor 13.50, the cost: decision 081). */
 const att: PricedService = {
   id: 5,
   name: 'AT&T USA Premier Unlock',
@@ -31,7 +32,6 @@ const att: PricedService = {
   categoryName: 'Carrier unlock',
   basePrice: m('17.28'),
   effectiveCost: m('13.5'),
-  minProfit: m('0.81'),
 };
 
 /** The grid's view of a service, as the use case builds it from the list row. */
@@ -46,7 +46,7 @@ const gridService = (priced: PricedService, values: Partial<GridService> = {}): 
   effectiveCost: priced.effectiveCost,
   costChangedFrom: null,
   basePrice: priced.basePrice,
-  floorPrice: m('14.31'),
+  floorPrice: floorPrice(priced.effectiveCost),
   belowFloor: false,
   ...values,
 });
@@ -100,13 +100,20 @@ describe('gridRow', () => {
   });
 
   it('shows the price the resolver charges, not the fixed price, when the floor clamps it', () => {
-    // A fixed price under the floor (the cost moved after it was saved): the merchant pays the floor, the grid shows both.
+    // A fixed price under the cost (the cost moved after it was saved): the merchant pays the cost, the grid shows both.
     const row = gridRow({
       service: gridService(att),
       retail: { price: null, source: null },
-      groups: cells(att, [{ group: standard, fixed: '14.0000' }]),
+      groups: cells(att, [{ group: standard, fixed: '13.0000' }]),
     });
-    expect(row.groupPrices).toEqual([{ groupId: 1, fixedPrice: '14.0000', price: '14.3100', margin: '0.8100' }]);
+    expect(row.groupPrices).toEqual([{ groupId: 1, fixedPrice: '13.0000', price: '13.5000', margin: '0.0000' }]);
+  });
+
+  it('keeps a fixed price at exactly the cost as it is: the margin is zero, nothing is clamped', () => {
+    const groups = cells(att, [{ group: standard, fixed: '13.5000' }]);
+    expect(groups[0]!.resolution.clamped).toBe(false);
+    const row = gridRow({ service: gridService(att), retail: { price: null, source: null }, groups });
+    expect(row.groupPrices).toEqual([{ groupId: 1, fixedPrice: '13.5000', price: '13.5000', margin: '0.0000' }]);
   });
 
   it('takes the margin of a price from the same figures as the resolver: a rule that lowers the price lowers the margin', () => {
@@ -120,7 +127,6 @@ describe('gridRow', () => {
       percent: '2.0000',
       fixed: '0.0000',
       rounding: 'none',
-      minProfit: '0.0000',
       priority: 100,
       isActive: true,
       startsAt: null,
@@ -135,13 +141,15 @@ describe('gridRow', () => {
   });
 
   it('says null for the cost and every margin while no cost is on record, and still gives every price', () => {
-    const fresh: PricedService = { ...att, effectiveCost: m('0'), minProfit: null };
+    const fresh: PricedService = { ...att, effectiveCost: m('0') };
     const row = gridRow({
-      service: gridService(fresh, { floorPrice: m('0.02') }),
+      service: gridService(fresh),
       retail: { price: m('25.9900'), source: 'manual' },
       groups: cells(fresh, [{ group: standard }, { group: vip, fixed: '15.2000' }]),
     });
     expect(row.cost).toBeNull();
+    // A service that costs nothing still has a floor above zero.
+    expect(row.floorPrice).toBe('0.0001');
     expect(row.baseMargin).toBeNull();
     expect(row.retailMargin).toBeNull();
     expect(row.basePrice).toBe('17.2800');
@@ -153,9 +161,9 @@ describe('gridRow', () => {
   });
 
   it('gives a negative margin to a price under the cost', () => {
-    const dear: PricedService = { ...att, effectiveCost: m('20'), minProfit: m('0') };
+    const dear: PricedService = { ...att, effectiveCost: m('20') };
     const row = gridRow({
-      service: gridService(dear, { floorPrice: m('20'), belowFloor: true }),
+      service: gridService(dear, { belowFloor: true }),
       retail: { price: m('18.0000'), source: 'rule' },
       groups: [],
     });
@@ -195,7 +203,7 @@ describe('gridRow', () => {
       supplier: null,
       cost: '13.5000',
       costChangedFrom: '12.0000',
-      floorPrice: '14.3100',
+      floorPrice: '13.5000',
       belowFloor: false,
     });
   });

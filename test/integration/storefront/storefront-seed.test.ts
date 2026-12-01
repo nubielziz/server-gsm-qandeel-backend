@@ -82,7 +82,7 @@ describe.skipIf(!frontendPresent)('the storefront seed through the console route
       isListed: true,
       isFeatured: true,
       retailPrice: '25.9900',
-      floorPrice: '19.0100',
+      floorPrice: '13.5000',
       service: { id: 5, code: 'IMEI-ATT-USA', basePrice: '17.2800', cost: '13.5000' },
       locked: false,
     });

@@ -485,7 +485,6 @@ export async function automaticRoute(
       cost: '13.5000',
       effectiveCost: '13.5000',
       basePrice: '17.2800',
-      minProfit: '0.8100',
     })
     .returning({ id: s.services.id });
   const link = await linkService(db, service!.id, supplierId, { credit: options.credit ?? '13.5000' });

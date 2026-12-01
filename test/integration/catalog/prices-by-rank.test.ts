@@ -53,7 +53,7 @@ const events = async () =>
     .where(eq(s.outboxEvents.type, 'service.price_changed'))
     .orderBy(s.outboxEvents.id);
 
-/** The four demo ranks, the AT&T unlock (base price 17.28, floor 14.31) and a merchant of the Standard rank. */
+/** The four demo ranks, the AT&T unlock (base price 17.28, floor 13.50) and a merchant of the Standard rank. */
 async function world() {
   const { db } = await testDb();
   const groups = await insertDemoGroups(db);

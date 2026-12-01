@@ -271,18 +271,17 @@ export async function supplierRows(db: DbExecutor, now: Date): Promise<SupplierD
 }
 
 /**
- * Active services priced below their floor (the effective cost plus the minimum profit, user rule 9).
+ * Active services priced below their floor (the effective cost, decision 081).
  *
  * @param db the database
- * @param now the clock's time (the pricing rules have windows)
  * @returns the count and the first five names
  */
-export async function servicesBelowFloor(db: DbExecutor, now: Date): Promise<{ count: number; names: string[] }> {
+export async function servicesBelowFloor(db: DbExecutor): Promise<{ count: number; names: string[] }> {
   const { belowFloorSql } = await catalog();
   const rows = await db
     .select({ name: s.services.name })
     .from(s.services)
-    .where(sql`${s.services.status} = 'active' and ${belowFloorSql(now)}`)
+    .where(sql`${s.services.status} = 'active' and ${belowFloorSql}`)
     .orderBy(s.services.name);
   return { count: rows.length, names: rows.slice(0, 5).map((row) => row.name) };
 }

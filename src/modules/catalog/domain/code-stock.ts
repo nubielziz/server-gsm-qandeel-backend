@@ -43,7 +43,7 @@ export function supplyStateOf(facts: SupplyFacts): SupplyState {
 /**
  * The largest own cost staff may type (`ownCost`, `services.cost`): one billion, the largest supplier price used (decision 051).
  *
- * Why: decision 069: the floor (cost plus minimum profit) and the shop's price rules (cost x (1 + percent) + fixed) are worked out
+ * Why: decision 069: the floor (the cost itself, decision 081) and the shop's price rules (cost x (1 + percent) + fixed) are worked out
  * from the cost in `numeric(18,4)`; a cost near the column's limit would overflow them and fail the request (a 500 in place of a 422).
  */
 export const MAX_OWN_COST = '1000000000';

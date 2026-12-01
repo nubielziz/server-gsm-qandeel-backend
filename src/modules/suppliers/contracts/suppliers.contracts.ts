@@ -504,7 +504,7 @@ export const previewImport = defineRoute({
   description:
     'For each picked service of this supplier: `new` (no service links it), `matching` (linked, and the service cost equals ' +
     "`credit x credit_rate`) or `changed` (linked, the cost differs: `previousCost` is the service's current cost). `suggestedPrice` " +
-    "(new and changed) is the cost plus the default minimum profit. `minQty`, `maxQty` and `qtyOptions` are the supplier's quantity " +
+    "(new and changed) is the cost plus the suggested profit (6 % of the cost, at least 0.02; a suggestion only, staff may price anything from the cost up). `minQty`, `maxQty` and `qtyOptions` are the supplier's quantity " +
     "rule as the import reads it (a Dhru supplier's QNT, MINQNT, MAXQNT and QNTOPTIONS; unreadable values mean one per order): for a " +
     '`new` item, what the service will get. `quantityDiffers` is true when the item is linked to a live service whose own rule is ' +
     'another one; the service keeps its own rule, and staff edit it to follow the supplier. Changes nothing, so it writes no ' +

@@ -48,7 +48,7 @@ export interface ImportedServiceInput {
   readonly time: string;
   /** What the supplier charges for one unit, in USD (4 decimals). */
   readonly cost: string;
-  /** The suggested price: the effective cost plus the default minimum profit (catalog-9). */
+  /** The suggested price: the effective cost plus the suggested profit (catalog-9); a suggestion only, decision 081. */
   readonly basePrice: string;
   readonly slaMinutes: number;
   /** The quantity rule the service starts with (feature 25): the supplier's, already normalised by the suppliers module. */

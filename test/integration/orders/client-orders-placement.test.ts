@@ -88,7 +88,7 @@ describe('POST /client/orders: one automatic order', () => {
     });
     // placed_at and created_at are the same instant, from the injected clock (decisions 025 and 031).
     expect(row.placedAt.getTime()).toBe(row.createdAt.getTime());
-    expect(row.pricingSnapshot).toMatchObject({ source: 'base', price: '17.2800', floor: '14.3100', clamped: false });
+    expect(row.pricingSnapshot).toMatchObject({ source: 'base', price: '17.2800', floor: '13.5000', clamped: false });
     expect(row.fingerprint).toMatch(/^[0-9a-f]{64}$/);
 
     // The ledger: wallet to hold, once, under the deterministic key.

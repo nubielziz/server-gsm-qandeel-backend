@@ -147,7 +147,7 @@ const toMerchantRef = ({ groupKind, ...row }: { groupKind: string } & Omit<Merch
 /**
  * Reads one account: its name, rank, rank kind and status.
  *
- * Why: a client price is checked against the floor of the account's rank, the resolver prices for that rank, the merchant
+ * Why: a client price is checked against the effective cost (decision 081), the resolver prices for the account's rank, the merchant
  * catalog lists what the rank may see, and only an account of a merchant rank may have a fixed price (decision 064; RESOLUTIONS
  * catalog-1, catalog-4, catalog-16). Every account has a rank, so the join never drops a row.
  *

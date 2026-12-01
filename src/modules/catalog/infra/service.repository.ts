@@ -23,15 +23,13 @@ import type { AttentionReason } from '../domain/service-attention';
 import { hasActiveSupplierLinkSql, isListedSql, primarySupplierIdSql } from './foreign-reads.repository';
 import { availableCodeCountSql } from './inventory.repository';
 import { needsAttentionSql, notOnShopSql, retailPriceSql } from './service-attention.sql';
-import { belowFloorSql, floorPriceSql, marginPctSql, minProfitSql } from './service-figures.sql';
+import { belowFloorSql, floorPriceSql, marginPctSql } from './service-figures.sql';
 import { categoryPositionSql, expandSortField } from './service-order.sql';
 
 /** A service with its category name and the figures worked out in SQL. */
 export interface ServiceRow {
   readonly service: Service;
   readonly categoryName: string;
-  /** The minimum profit that counts, four decimals. */
-  readonly minProfit: string;
   readonly floorPrice: string;
   readonly marginPct: string;
   readonly belowFloor: boolean;
@@ -43,11 +41,10 @@ export interface ServiceRow {
 export type ServiceListSort = 'name' | 'type' | 'cost' | 'basePrice' | 'retailPrice' | 'sort' | 'id';
 
 /**
- * The wire fields of the list and the columns they map to; `belowFloor` and `needsAttention` depend on the moment (rule windows),
- * `needsAttention` also on the reasons the caller may see (decision 060). Every declared filter has a column, whoever asks: the
+ * The wire fields of the list and the columns they map to; `needsAttention` depends on the reasons the caller may see (decision 060). Every declared filter has a column, whoever asks: the
  * use case refuses a filter the caller may not use before this map is read.
  */
-const columnsAt = (at: Date, reasons: readonly AttentionReason[]): ListColumns => ({
+const columnsOf = (reasons: readonly AttentionReason[]): ListColumns => ({
   id: services.id,
   name: services.name,
   type: services.type,
@@ -58,8 +55,8 @@ const columnsAt = (at: Date, reasons: readonly AttentionReason[]): ListColumns =
   cost: services.effectiveCost,
   code: services.code,
   'category.name': serviceCategories.name,
-  belowFloor: belowFloorSql(at),
-  needsAttention: needsAttentionSql(reasons, at),
+  belowFloor: belowFloorSql,
+  needsAttention: needsAttentionSql(reasons),
   hasSupplier: hasActiveSupplierLinkSql,
   supplierId: primarySupplierIdSql,
   isListed: isListedSql,
@@ -82,15 +79,14 @@ function serviceOrderOf(sort: readonly ListSort[]): ListSort[] {
   return expandSortField(sort, 'sort', { before: ['categoryPosition'], after: ['name'] });
 }
 
-function selectRows(db: DbExecutor, at: Date) {
+function selectRows(db: DbExecutor) {
   return db
     .select({
       service: services,
       categoryName: serviceCategories.name,
-      minProfit: minProfitSql(at),
-      floorPrice: floorPriceSql(at),
+      floorPrice: floorPriceSql,
       marginPct: marginPctSql,
-      belowFloor: belowFloorSql(at),
+      belowFloor: belowFloorSql,
       stockAvailable: availableCodeCountSql,
     })
     .from(services)
@@ -102,20 +98,18 @@ function selectRows(db: DbExecutor, at: Date) {
  *
  * @param db the database or a transaction
  * @param query the parsed list request (filters, search, sort, range)
- * @param at the clock's now: the pricing rules in force at it set the minimum profit
  * @param reasons the attention reasons the caller may see: `needsAttention` is their union (decision 060)
  * @returns the page of services with their figures, and the exact total
  */
 export async function listServiceRows(
   db: DbExecutor,
   query: ParsedListQuery<ServiceListSort>,
-  at: Date,
   reasons: readonly AttentionReason[],
 ): Promise<{ rows: ServiceRow[]; total: number }> {
-  const columns = columnsAt(at, reasons);
+  const columns = columnsOf(reasons);
   const where = listWhere(query, columns, live);
   const [rows, [count]] = await Promise.all([
-    selectRows(db, at)
+    selectRows(db)
       .where(where)
       .orderBy(...listOrderBy(serviceOrderOf(query.sort), columns, services.id))
       .limit(query.range.limit)
@@ -134,11 +128,10 @@ export async function listServiceRows(
  *
  * @param db the database or a transaction
  * @param id the service id
- * @param at the clock's now: the pricing rules in force at it set the minimum profit
  * @returns the service, or `undefined` when it is unknown or archived
  */
-export async function findServiceRow(db: DbExecutor, id: number, at: Date): Promise<ServiceRow | undefined> {
-  const [row] = await selectRows(db, at)
+export async function findServiceRow(db: DbExecutor, id: number): Promise<ServiceRow | undefined> {
+  const [row] = await selectRows(db)
     .where(and(eq(services.id, id), live))
     .limit(1);
   return row;
@@ -151,18 +144,16 @@ export async function findServiceRow(db: DbExecutor, id: number, at: Date): Prom
  *
  * @param db the database or a transaction
  * @param scope `{ serviceIds }` or `{ categoryId }`
- * @param at the clock's now: the pricing rules in force at it set the minimum profit
  * @returns the live services of the scope that exist
  */
 export async function findServiceRowsInScope(
   db: DbExecutor,
   scope: { readonly serviceIds: readonly number[] } | { readonly categoryId: number },
-  at: Date,
 ): Promise<ServiceRow[]> {
   if ('serviceIds' in scope && scope.serviceIds.length === 0) return [];
   const target =
     'serviceIds' in scope ? inArray(services.id, [...scope.serviceIds]) : eq(services.categoryId, scope.categoryId);
-  return selectRows(db, at).where(and(target, live)).orderBy(asc(services.id));
+  return selectRows(db).where(and(target, live)).orderBy(asc(services.id));
 }
 
 /**

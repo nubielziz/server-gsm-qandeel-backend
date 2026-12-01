@@ -17,7 +17,7 @@ const RuleRow = z.object({
   percent: zDecimal.describe('Percent units, four decimals: `"2.0000"` is 2 %. Never negative.'),
   fixed: zMoney.describe('An amount added (margin) or taken off (discount, promo). Never negative.'),
   rounding: z.enum(PRICING_ROUNDINGS),
-  minProfit: zMoney.describe('The minimum profit this rule asks for; `0.0000` asks for none.'),
+  minProfit: zMoney.describe('Kept, and counts for nothing: no minimum profit is asked for any more (decision 081).'),
   priority: z.number().int().min(0).describe('Lower wins within a scope.'),
   isActive: z.boolean(),
   startsAt: zIsoDateTime.nullable(),

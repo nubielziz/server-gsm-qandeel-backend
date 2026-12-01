@@ -49,10 +49,8 @@ const ServiceRow = z.object({
   costChangedFrom: zMoney
     .nullable()
     .describe('The previous effective cost when it rose since the price was set; else null.'),
-  minProfit: zMoney.describe(
-    'The service minimum profit, or the default policy `max(6 % of cost, 0.02)` when it has none.',
-  ),
-  floorPrice: zMoney.describe('cost + minProfit.'),
+  minProfit: zMoney.describe('Always `0.0000`: no minimum profit counts any more (decision 081).'),
+  floorPrice: zMoney.describe('The lowest price accepted: the effective cost (decision 081).'),
   marginPct: zDecimal.describe('(basePrice - cost) / basePrice x 100, four decimals.'),
   belowFloor: z.boolean(),
   stockDelivery: z
@@ -241,8 +239,8 @@ const SERVICE_EXAMPLE = {
   cost: '13.5000',
   ownCost: '0.0000',
   costChangedFrom: null,
-  minProfit: '0.8100',
-  floorPrice: '14.3100',
+  minProfit: '0.0000',
+  floorPrice: '13.5000',
   marginPct: '21.8750',
   belowFloor: false,
   stockDelivery: false,
@@ -327,7 +325,7 @@ export const listServices = defineRoute({
   summary: 'List services',
   description:
     'Live services (archived ones are gone) with category, supplier chain and the figures worked out in SQL: `cost` is the ' +
-    "effective cost, `floorPrice` = cost + `minProfit`, `marginPct` and `belowFloor`; with the Catalog page's facts of " +
+    "effective cost, `floorPrice` = the cost (decision 081), `marginPct` and `belowFloor`; with the Catalog page's facts of " +
     'decision 060 (`attention`, the shop price, the shop page). Filters: `type`, `status`, `categoryId`, `belowFloor`, ' +
     '`needsAttention` (any reason of `attention` the caller may see), `hasSupplier` (an active supplier link), `supplierId` ' +
     "(the primary supplier: the first active link by priority, the row's `supplier`), `isListed` and `notOnShop` (an " +
@@ -393,7 +391,7 @@ export const createService = defineRoute({
   key: 'POST /admin/services',
   summary: 'Create a service',
   description:
-    'Starts `active`, `auto`, with a fixed price mode, the `block_open` duplicate rule, no minimum profit of its own and a cost ' +
+    'Starts `active`, `auto`, with a fixed price mode, the `block_open` duplicate rule and a cost ' +
     'of 0 until a supplier is linked or imported. The type must be the type of the category: `422` on `categoryId` ' +
     'otherwise. The optional `code` (decision 074) is what staff typed; left out, the server makes it: `IMEI-<id>`, `SRV-<id>`, ' +
     "`RMT-<id>` or `FILE-<id>` by the type, with the new service's own id (`-2`, `-3`, ... after it when a live service already holds " +
@@ -447,8 +445,8 @@ export const createService = defineRoute({
       ...SERVICE_EXAMPLE,
       cost: '0.0000',
       marginPct: '100.0000',
-      floorPrice: '0.0200',
-      minProfit: '0.0200',
+      floorPrice: '0.0001',
+      minProfit: '0.0000',
       supplier: null,
       attention: ['no_supplier'],
       retailPrice: null,
@@ -464,9 +462,8 @@ export const updateService = defineRoute({
   key: 'PATCH /admin/services/:id',
   summary: 'Change a service',
   description:
-    'Only the keys sent change. Saving `basePrice` clears `costChangedFrom`; a `minProfit`-only change does not; `minProfit: ' +
-    'null` goes back to the default policy. A `basePrice` under the floor (effective cost plus the minimum profit being ' +
-    'saved) or not above zero is `422` on `basePrice`. The category and type must agree (`422` on `categoryId`, or on `type` ' +
+    'Only the keys sent change. Saving `basePrice` clears `costChangedFrom`. `minProfit` is accepted and counts for nothing ' +
+    '(decision 081). A `basePrice` under the effective cost or not above zero is `422` on `basePrice`. The category and type must agree (`422` on `categoryId`, or on `type` ' +
     'when only the type was sent). A code another live service has is `409 CODE_TAKEN`. `allowCancel`, `allowVerify` and ' +
     "`verifyWindowH` (0 to 720 hours, `0` = no window) set what a merchant may do with this service's orders. `minQty`, " +
     '`maxQty` and `qtyOptions` set what one order may buy; a key left out keeps its stored value, and when any of them is sent ' +

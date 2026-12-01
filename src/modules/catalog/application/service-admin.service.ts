@@ -24,7 +24,8 @@ import { type QuantityChange, type QuantityRule, resolveQuantityRule } from '../
 import { madeServiceCode } from '../domain/service-code';
 import { IMEI_DEFAULT_FIELD, auditedField, plannedFieldRows } from '../domain/service-parts';
 import type { AttentionReason, ShopBlock } from '../domain/service-attention';
-import { deliveryTimeText, dollars } from '../domain/service-figures';
+import { belowCostMessage } from '../domain/price-resolution';
+import { deliveryTimeText } from '../domain/service-figures';
 import { lockCategoryRow } from '../infra/category.repository';
 import {
   type ListingRef,
@@ -177,7 +178,7 @@ export interface CreateServiceInput {
   readonly ownCost?: string | undefined;
 }
 
-/** The fields `PATCH /admin/services/:id` may change; `minProfit: null` goes back to the default policy. */
+/** The fields `PATCH /admin/services/:id` may change; `minProfit` is accepted and counts for nothing (decision 081). */
 export interface UpdateServiceInput {
   readonly name?: string | undefined;
   readonly code?: string | undefined;
@@ -316,7 +317,8 @@ function toView(
     cost: service.effectiveCost,
     ownCost: service.cost,
     costChangedFrom: service.costWas,
-    minProfit: row.minProfit,
+    // Decision 081: no minimum profit counts any more; the field stays for the console's shape.
+    minProfit: '0.0000',
     floorPrice: row.floorPrice,
     marginPct: row.marginPct,
     belowFloor: row.belowFloor,
@@ -351,7 +353,7 @@ function toView(
  * Manages the service catalog.
  *
  * Why: services are what merchants buy (Dhru SERVICEID). The server owns the figures: `cost` on the wire is the effective cost
- * (RESOLUTIONS catalog-1, user rule 9), the floor is that cost plus the minimum profit, a base price under it is refused, and
+ * (RESOLUTIONS catalog-1, user rule 9), the floor is that cost itself (decision 081), a base price under it is refused, and
  * a saved base price clears the "cost changed" mark (catalog-14). A service's type equals its category's (catalog-13). Deleting
  * a service archives it when anything refers to it and deletes it otherwise (catalog-3); an archived service is gone for every
  * reader, and its code is free again.
@@ -398,10 +400,9 @@ export class ServiceAdminService {
     const access = serviceReadAccess(caller);
     assertListFiltersAllowed(access, query);
     const db = this.db.db;
-    const at = this.clock.now();
-    const { rows, total } = await listServiceRows(db, query, at, access.reasons);
+    const { rows, total } = await listServiceRows(db, query, access.reasons);
     const ids = rows.map((row) => row.service.id);
-    const [chains, facts] = await Promise.all([supplierChainsOf(db, ids), this.hubFactsOf(db, ids, access, at)]);
+    const [chains, facts] = await Promise.all([supplierChainsOf(db, ids), this.hubFactsOf(db, ids, access)]);
     return { rows: rows.map((row) => toView(row, chains.get(row.service.id), facts, access)), total };
   }
 
@@ -416,15 +417,14 @@ export class ServiceAdminService {
   async show(caller: PermissionHolder, id: number): Promise<ServiceDetailView> {
     const access = serviceReadAccess(caller);
     const db = this.db.db;
-    const at = this.clock.now();
-    const row = await findServiceRow(db, id, at);
+    const row = await findServiceRow(db, id);
     if (!row) throw notFound();
     const [chains, fields, options, groupPrices, facts] = await Promise.all([
       supplierChainsOf(db, [id]),
       listFieldRows(db, id),
       listOptionRows(db, id),
       listGroupPriceRows(db, id),
-      this.hubFactsOf(db, [id], access, at),
+      this.hubFactsOf(db, [id], access),
     ]);
     const failure = access.listing ? { publishFailure: await this.publishFailureOf(db, id, facts) } : {};
     return {
@@ -559,8 +559,8 @@ export class ServiceAdminService {
    *   `resolveQuantityRule`, on `stockDelivery` with the code `codes_in_stock`); `CODE_TAKEN` (409)
    */
   async update(caller: PermissionHolder, id: number, changes: UpdateServiceInput): Promise<ServiceView> {
-    // The base price, the minimum profit and the own cost set the price floor: a pricing decision (decisions 046 and 069).
-    // `minProfit: null` counts as sent.
+    // The base price, the minimum profit (kept, counting for nothing since decision 081) and the own cost are pricing decisions
+    // (decisions 046 and 069). `minProfit: null` counts as sent.
     if (changes.basePrice !== undefined || changes.minProfit !== undefined || changes.ownCost !== undefined) {
       requirePermission(caller, 'pricing:update');
     }
@@ -571,7 +571,7 @@ export class ServiceAdminService {
       if (!before) throw notFound();
       // Work from the cost the suppliers set now, so the floor check and the figures never use a stale effective cost.
       await recomputeEffectiveCost(tx, [id]);
-      const current = (await findServiceRow(tx, id, this.clock.now()))!.service;
+      const current = (await findServiceRow(tx, id))!.service;
 
       // Decision 069: the codes in stock are voided before the service stops delivering from its stock (the row lock holds imports off).
       if (changes.stockDelivery === false) {
@@ -693,19 +693,13 @@ export class ServiceAdminService {
   }
 
   /**
-   * Refuses a base price under the floor: the effective cost plus the minimum profit being saved, or, when the service has none
-   * of its own, the one the first matching rule for every group asks for (RESOLUTIONS catalog-1: no merchant here).
+   * Refuses a base price under the effective cost (decision 081).
    */
   private async assertAboveFloor(tx: DbExecutor, current: Service, changes: UpdateServiceInput): Promise<void> {
-    const own = changes.minProfit === undefined ? current.minProfit : changes.minProfit;
     const context = await this.resolver.context(tx, { serviceIds: [current.id], at: this.clock.now() });
-    const { cost, minProfit, floor } = context.floor(current.id, null, own === null ? null : Money.of(own))!;
+    const { cost, floor } = context.floor(current.id)!;
     if (Money.of(changes.basePrice!).cmp(floor) < 0) {
-      throw invalid(
-        'basePrice',
-        `Below the floor. Cost ${dollars(cost)} plus minimum profit ${dollars(minProfit)} is ${dollars(floor)}.`,
-        'below_floor',
-      );
+      throw invalid('basePrice', belowCostMessage(cost), 'below_floor');
     }
   }
 
@@ -722,10 +716,9 @@ export class ServiceAdminService {
   }
 
   private async viewOf(db: DbExecutor, id: number, access: ServiceReadAccess): Promise<ServiceView> {
-    const at = this.clock.now();
-    const row = (await findServiceRow(db, id, at))!;
+    const row = (await findServiceRow(db, id))!;
     const chains = await supplierChainsOf(db, [id]);
-    const facts = await this.hubFactsOf(db, [id], access, at);
+    const facts = await this.hubFactsOf(db, [id], access);
     return toView(row, chains.get(id), facts, access);
   }
 
@@ -734,14 +727,9 @@ export class ServiceAdminService {
    * fragments of service-attention.sql.ts), the shop price and its source (`RetailPrices.sources`) and, only for a caller who may
    * read them, the listings.
    */
-  private async hubFactsOf(
-    db: DbExecutor,
-    ids: readonly number[],
-    access: ServiceReadAccess,
-    at: Date,
-  ): Promise<HubFacts> {
+  private async hubFactsOf(db: DbExecutor, ids: readonly number[], access: ServiceReadAccess): Promise<HubFacts> {
     // One after the other: `db` may be the caller's transaction (create and change answer from inside it).
-    const flags = await attentionFlagsOf(db, ids, at);
+    const flags = await attentionFlagsOf(db, ids);
     const sources = await this.retail.sources(db, ids);
     const listings = access.listing ? await listingsOf(db, ids) : undefined;
     return { flags, sources, listings };

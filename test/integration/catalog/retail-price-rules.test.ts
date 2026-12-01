@@ -61,8 +61,8 @@ const fieldsOf = (body: { errors?: { field: string; code: string }[] }) =>
   (body.errors ?? []).map((error) => `${error.field}:${error.code}`);
 
 /**
- * The listing world with a listing per service. AT&T: cost 13.50, base 17.28, own minimum profit 0.81, storefront floor 19.01.
- * The check: cost 0.08, base 0.13, floor 0.14. Both IMEI, in one category open to every group.
+ * The listing world with a listing per service. AT&T: cost 13.50, base 17.28, floor 13.50 (the cost: decision 081).
+ * The check: cost 0.08, base 0.13, floor 0.08. Both IMEI, in one category open to every group.
  */
 async function world() {
   const base = await listingWorld(await db());
@@ -357,7 +357,7 @@ describe('DELETE /admin/retail-price-rules/:id (a soft delete)', () => {
       await other.query('BEGIN');
       await other.query(
         `insert into retail_price_follows (service_id, rule_id, applied_price, applied_cost, applied_at)
-         values ($1, $2, '0.1400', '0.0800', $3)`,
+         values ($1, $2, '0.1100', '0.0800', $3)`,
         [w.check, rule.id, clock.now()],
       );
       const waited = new Promise<never>((_, reject) => {
@@ -399,16 +399,16 @@ describe('DELETE /admin/service-categories/:id with a retail price rule', () => 
 });
 
 describe('POST /admin/retail-price-rules/preview', () => {
-  /** AT&T and the check follow the IMEI rule (19.99 and 0.14); a third service has a typed price and is never counted. */
+  /** AT&T and the check follow the IMEI rule (17.99 and 0.11); a third service has a typed price and is never counted. */
   async function following() {
     const w = await world();
     const rule = await createRule(IMEI_30);
     expect(
       (await admin.patch(`/admin/service-listings/${w.attListing}`, { retailPricing: 'rule' })).body.retailPrice,
-    ).toBe('19.9900');
+    ).toBe('17.9900');
     expect(
       (await admin.patch(`/admin/service-listings/${w.checkListing}`, { retailPricing: 'rule' })).body.retailPrice,
-    ).toBe('0.1400');
+    ).toBe('0.1100');
     const typed = await insertService(await db(), w.categoryId, {
       cost: '5.0000',
       effectiveCost: '5.0000',
@@ -440,7 +440,7 @@ describe('POST /admin/retail-price-rules/preview', () => {
       change: { kind: 'update', id: w.rule.id, rule: { percent: '100' } },
     });
     expect(res.status).toBe(200);
-    // AT&T: 13.50 x 2 = 27.00, then 27.99. The check: 0.16 (over the floor 0.14, under roundFrom).
+    // AT&T: 13.50 x 2 = 27.00, then 27.99. The check: 0.08 x 2 = 0.16 (under roundFrom).
     expect(res.body).toEqual({
       following: 2,
       changes: 2,
@@ -454,8 +454,8 @@ describe('POST /admin/retail-price-rules/preview', () => {
           name: 'AT&T USA Premier Unlock',
           code: 'IMEI-ATT-USA',
           cost: '13.5000',
-          floorPrice: '19.0100',
-          currentPrice: '19.9900',
+          floorPrice: '13.5000',
+          currentPrice: '17.9900',
           newPrice: '27.9900',
           atFloor: false,
         },
@@ -464,8 +464,8 @@ describe('POST /admin/retail-price-rules/preview', () => {
           name: 'iCloud Clean / Lost Check',
           code: 'IMEI-ICL-CHK',
           cost: '0.0800',
-          floorPrice: '0.1400',
-          currentPrice: '0.1400',
+          floorPrice: '0.0800',
+          currentPrice: '0.1100',
           newPrice: '0.1600',
           atFloor: false,
         },
@@ -484,9 +484,12 @@ describe('POST /admin/retail-price-rules/preview', () => {
     await createRule({ scope: 'global', percent: '50', rounding: 'cent' });
     const before = await counts();
     const res = await admin.post('/admin/retail-price-rules/preview', { change: { kind: 'delete', id: w.rule.id } });
-    // AT&T: 13.50 x 1.5 = 20.25 (raised from 19.99); the check: 0.12 is lifted to the floor 0.14 (no change).
-    expect(res.body).toMatchObject({ following: 2, changes: 1, raised: 1, lowered: 0, atFloor: 1, noRule: 0 });
-    expect(res.body.lines).toEqual([expect.objectContaining({ serviceId: w.att, newPrice: '20.2500' })]);
+    // AT&T: 13.50 x 1.5 = 20.25 (raised from 17.99); the check: 0.08 x 1.5 = 0.12 (raised from 0.11). Nothing sits at the floor.
+    expect(res.body).toMatchObject({ following: 2, changes: 2, raised: 2, lowered: 0, atFloor: 0, noRule: 0 });
+    expect(res.body.lines).toEqual([
+      expect.objectContaining({ serviceId: w.att, newPrice: '20.2500' }),
+      expect.objectContaining({ serviceId: w.check, newPrice: '0.1200' }),
+    ]);
     expect(await counts()).toEqual(before);
   });
 
@@ -498,10 +501,11 @@ describe('POST /admin/retail-price-rules/preview', () => {
         rule: { scope: 'category', categoryId: w.categoryId, percent: '10', rounding: 'cent' },
       },
     });
-    // AT&T: 14.85 is lifted to the floor 19.01 (lowered from 19.99); the check stays at its floor 0.14.
-    expect(res.body).toMatchObject({ following: 2, changes: 1, raised: 0, lowered: 1, atFloor: 2, noRule: 0 });
+    // AT&T: 13.50 x 1.1 = 14.85 (lowered from 17.99, above its floor 13.50); the check: 0.088 up to the cent 0.09 (lowered from 0.11).
+    expect(res.body).toMatchObject({ following: 2, changes: 2, raised: 0, lowered: 2, atFloor: 0, noRule: 0 });
     expect(res.body.lines).toEqual([
-      expect.objectContaining({ serviceId: w.att, currentPrice: '19.9900', newPrice: '19.0100', atFloor: true }),
+      expect.objectContaining({ serviceId: w.att, currentPrice: '17.9900', newPrice: '14.8500', atFloor: false }),
+      expect.objectContaining({ serviceId: w.check, currentPrice: '0.1100', newPrice: '0.0900', atFloor: false }),
     ]);
     const off = await admin.post('/admin/retail-price-rules/preview', {
       change: {
@@ -534,14 +538,15 @@ describe('POST /admin/retail-price-rules/preview', () => {
     // With no rule left only the check waits for one.
     const gone = await admin.post('/admin/retail-price-rules/preview', { change: { kind: 'delete', id: w.rule.id } });
     expect(gone.body).toMatchObject({ following: 2, changes: 0, atFloor: 0, noRule: 1, lines: [] });
-    // With a 10 % category rule only the check is held at its floor (AT&T would be too, were it still following).
+    // With a 10 % category rule only the check is repriced (0.11 down to 0.09): AT&T is left out, it no longer follows.
     const low = await admin.post('/admin/retail-price-rules/preview', {
       change: {
         kind: 'create',
         rule: { scope: 'category', categoryId: w.categoryId, percent: '10', rounding: 'cent' },
       },
     });
-    expect(low.body).toMatchObject({ following: 2, changes: 0, atFloor: 1, noRule: 0, lines: [] });
+    expect(low.body).toMatchObject({ following: 2, changes: 1, lowered: 1, atFloor: 0, noRule: 0 });
+    expect(low.body.lines).toEqual([expect.objectContaining({ serviceId: w.check, newPrice: '0.0900' })]);
   });
 
   it('answers the 422s of the write it previews, with the fields under change.rule', async () => {
@@ -572,7 +577,7 @@ describe('POST /admin/retail-price-rules/preview', () => {
 });
 
 describe('RetailPrices.set (the one writer of decision 040)', () => {
-  it('refuses a price one cent under the floor for both origins, before any write', async () => {
+  it('refuses a price one cent under the cost for both origins, before any write', async () => {
     const w = await listingWorld(await db());
     const retail = t.app.get(RetailPrices);
     await insertRetailPrice(await db(), w.att, w.groups.retail, '25.9900');
@@ -582,8 +587,9 @@ describe('RetailPrices.set (the one writer of decision 040)', () => {
       )
         .transaction(async (tx) => {
           const quote = (await retail.quotes(tx, [w.att])).get(w.att)!;
-          expect(quote.floor.toWire()).toBe('19.0100');
-          await retail.set(tx, w.att, Money.of('19.00'), { origin, quote });
+          // The floor is the effective cost: 13.50, with no 1.10 x base price and no minimum profit (decision 081).
+          expect(quote.floor.toWire()).toBe('13.5000');
+          await retail.set(tx, w.att, Money.of('13.49'), { origin, quote });
         })
         .then(
           () => undefined,
@@ -593,6 +599,22 @@ describe('RetailPrices.set (the one writer of decision 040)', () => {
     }
     expect(await retailOf(w.att, w.groups.retail)).toBe('25.9900');
     expect(await followOf(w.att)).toBeUndefined();
+  });
+
+  it('accepts a price at exactly the cost, for a typed price and for a rule price', async () => {
+    const w = await listingWorld(await db());
+    const retail = t.app.get(RetailPrices);
+    const rule = await createRule(IMEI_30);
+    for (const origin of [{ kind: 'manual' }, { kind: 'rule', ruleId: rule.id, cost: Money.of('13.5') }] as const) {
+      await (
+        await db()
+      ).transaction(async (tx) => {
+        await retail.lockLiveService(tx, w.att);
+        const quote = (await retail.quotes(tx, [w.att])).get(w.att)!;
+        await retail.set(tx, w.att, Money.of('13.50'), { origin, quote });
+      });
+      expect(await retailOf(w.att, w.groups.retail)).toBe('13.5000');
+    }
   });
 
   it('refuses the quote of another service and a price that is not above zero, before any write', async () => {
@@ -627,15 +649,15 @@ describe('RetailPrices.set (the one writer of decision 040)', () => {
         const quote = (await retail.quotes(tx, [w.att])).get(w.att)!;
         return retail.set(tx, w.att, Money.of(price), { origin, quote });
       });
-    expect(await write('19.9900', { kind: 'rule', ruleId: rule.id, cost: Money.of('13.5') })).toBeNull();
+    expect(await write('17.9900', { kind: 'rule', ruleId: rule.id, cost: Money.of('13.5') })).toBeNull();
     expect(await followOf(w.att)).toMatchObject({
       ruleId: rule.id,
-      appliedPrice: '19.9900',
+      appliedPrice: '17.9900',
       appliedCost: '13.5000',
       appliedAt: clock.now(),
     });
     clock.advance(1000);
-    expect((await write('20.9900', { kind: 'rule', ruleId: rule.id, cost: Money.of('14') }))?.toWire()).toBe('19.9900');
+    expect((await write('20.9900', { kind: 'rule', ruleId: rule.id, cost: Money.of('14') }))?.toWire()).toBe('17.9900');
     expect(await followOf(w.att)).toMatchObject({
       appliedPrice: '20.9900',
       appliedCost: '14.0000',
@@ -654,16 +676,16 @@ describe('PATCH /admin/service-listings/:id with retailPricing', () => {
     const version = await catalogVersionOf(t);
     const res = await admin.patch(`/admin/service-listings/${w.attListing}`, { retailPricing: 'rule' });
     expect(res.status).toBe(200);
-    // 13.50 x 1.30 = 17.55, lifted to the floor 19.01, then 19.99.
+    // 13.50 x 1.30 = 17.55, then 17.99: no floor lifts it (the floor is the cost).
     expect(res.body).toMatchObject({
-      retailPrice: '19.9900',
+      retailPrice: '17.9900',
       retailPriceSource: 'rule',
       retailPriceRule: { id: rule.id, label: 'IMEI +30%, ends in .99' },
       retailPriceWaiting: false,
     });
     expect(await followOf(w.att)).toMatchObject({
       ruleId: rule.id,
-      appliedPrice: '19.9900',
+      appliedPrice: '17.9900',
       appliedCost: '13.5000',
       appliedAt: clock.now(),
     });
@@ -671,7 +693,7 @@ describe('PATCH /admin/service-listings/:id with retailPricing', () => {
     const audit = (await auditRows()).find((one) => one.action === 'changed retail price of')!;
     expect(audit).toMatchObject({ entityType: 'listing', entityId: w.attListing });
     expect(audit.before).toEqual({ retailPrice: null });
-    expect(audit.after).toEqual({ retailPrice: '19.9900', pricing: 'rule', ruleId: rule.id, cost: '13.5000' });
+    expect(audit.after).toEqual({ retailPrice: '17.9900', pricing: 'rule', ruleId: rule.id, cost: '13.5000' });
   });
 
   it('a typed price afterwards turns following off', async () => {
@@ -781,12 +803,12 @@ describe('PUT /admin/services/:id/group-prices and following', () => {
     expect(
       (
         await put(w.att, [
-          { groupId: w.groups.retail, price: '19.9900' },
+          { groupId: w.groups.retail, price: '17.9900' },
           { groupId: w.groups.vip, price: '16.0000' },
         ])
       ).status,
     ).toBe(200);
-    expect(await followOf(w.att)).toMatchObject({ appliedPrice: '19.9900' });
+    expect(await followOf(w.att)).toMatchObject({ appliedPrice: '17.9900' });
     expect((await put(w.att, [{ groupId: w.groups.retail, price: '21.0000' }])).status).toBe(200);
     expect(await followOf(w.att)).toBeUndefined();
     expect((await admin.get(`/admin/service-listings/${w.attListing}`)).body).toMatchObject({
@@ -799,9 +821,9 @@ describe('PUT /admin/services/:id/group-prices and following', () => {
     const w = await world();
     await createRule(IMEI_30);
     await admin.patch(`/admin/service-listings/${w.attListing}`, { retailPricing: 'rule' });
-    // Under the storefront floor: refused, nothing changes.
-    expect((await put(w.att, [{ groupId: w.groups.retail, price: '19.0000' }])).status).toBe(422);
-    expect(await followOf(w.att)).toMatchObject({ appliedPrice: '19.9900' });
+    // Under the cost: refused, nothing changes.
+    expect((await put(w.att, [{ groupId: w.groups.retail, price: '13.4900' }])).status).toBe(422);
+    expect(await followOf(w.att)).toMatchObject({ appliedPrice: '17.9900' });
     expect((await put(w.att, [{ groupId: w.groups.vip, price: '16.0000' }])).status).toBe(200);
     expect(await followOf(w.att)).toBeUndefined();
     expect(await retailOf(w.att, w.groups.retail)).toBeNull();
@@ -814,11 +836,11 @@ describe('PUT /admin/services/:id/group-prices and following', () => {
       retailPriceSeen: string | null,
     ) => admin.put(`/admin/services/${serviceId}/group-prices`, { prices, retailPriceSeen });
 
-    /** The rule moved the following price from 19.99 to 21.99 after the form was opened. */
+    /** The rule moved the following price from 17.99 to 21.99 after the form was opened. */
     async function movedSinceTheFormOpened(w: Awaited<ReturnType<typeof world>>) {
       await createRule(IMEI_30);
       await admin.patch(`/admin/service-listings/${w.attListing}`, { retailPricing: 'rule' });
-      expect(await retailOf(w.att, w.groups.retail)).toBe('19.9900');
+      expect(await retailOf(w.att, w.groups.retail)).toBe('17.9900');
       const database = await db();
       await database
         .update(s.serviceGroupPrices)
@@ -837,10 +859,10 @@ describe('PUT /admin/services/:id/group-prices and following', () => {
       const res = await save(
         w.att,
         [
-          { groupId: w.groups.retail, price: '19.9900' },
+          { groupId: w.groups.retail, price: '17.9900' },
           { groupId: w.groups.vip, price: '16.0000' },
         ],
-        '19.9900',
+        '17.9900',
       );
 
       expect(res.status).toBe(200);
@@ -870,7 +892,7 @@ describe('PUT /admin/services/:id/group-prices and following', () => {
       const w = await world();
       await movedSinceTheFormOpened(w);
 
-      const res = await save(w.att, [{ groupId: w.groups.retail, price: '25.0000' }], '19.9900');
+      const res = await save(w.att, [{ groupId: w.groups.retail, price: '25.0000' }], '17.9900');
 
       expect(res.status).toBe(200);
       expect(await retailOf(w.att, w.groups.retail)).toBe('25.0000');
@@ -881,7 +903,7 @@ describe('PUT /admin/services/:id/group-prices and following', () => {
       const w = await world();
       await movedSinceTheFormOpened(w);
 
-      expect((await save(w.att, [{ groupId: w.groups.vip, price: '16.0000' }], '19.9900')).status).toBe(200);
+      expect((await save(w.att, [{ groupId: w.groups.vip, price: '16.0000' }], '17.9900')).status).toBe(200);
 
       expect(await retailOf(w.att, w.groups.retail)).toBeNull();
       expect(await followOf(w.att)).toBeUndefined();
@@ -891,7 +913,7 @@ describe('PUT /admin/services/:id/group-prices and following', () => {
       const w = await world();
       await movedSinceTheFormOpened(w);
 
-      // The form loaded a figure that is under the floor now: saving a merchant price is not refused for it.
+      // The form loaded a figure that is under the cost now: saving a merchant price is not refused for it.
       const kept = await save(
         w.att,
         [

@@ -30,7 +30,7 @@ export const BLOCK_SENTENCES: Readonly<Record<PublishBlockReason, string>> = {
   title_missing: 'The title is empty. Type a title.',
   title_too_long: 'The title is over 200 characters. Shorten it.',
   price_missing: 'No pricing rule covers this service, or its cost is 0. Make a rule or type a price.',
-  below_floor: 'The price is under the storefront floor. Type a higher price or use the rule.',
+  below_floor: 'The price is under the cost. Type a higher price or use the rule.',
   slug_taken: 'The address is used by a listing. Type another.',
 };
 

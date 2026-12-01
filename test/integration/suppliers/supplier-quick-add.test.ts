@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import { and, asc, count, eq } from 'drizzle-orm';
 import { schema as s } from '@src/infra/db';
-import { defaultMinProfit } from '@src/modules/catalog';
+import { suggestedProfit } from '@src/modules/catalog';
 import { Money } from '@src/common/money';
 import { QuickAddRunner } from '@src/modules/suppliers';
 import { QuickAddProcessor } from '@src/modules/suppliers/jobs/quick-add.processor';
@@ -457,11 +457,13 @@ describe('the run of a quick add by groups', () => {
       priceMode: 'fixed',
       cost: '15.0000',
       effectiveCost: '15.0000',
-      basePrice: cost.add(defaultMinProfit(cost)).toWire(),
+      // The suggested price: the cost plus the suggested profit, 6 % of 15.00 = 0.90 (a suggestion only, decision 081).
+      basePrice: cost.add(suggestedProfit(cost)).toWire(),
       minQty: 5,
       maxQty: 50,
       qtyOptions: [],
     });
+    expect(first!.service.basePrice).toBe('15.9000');
     expect(first!.link).toMatchObject({ priority: 1, isActive: true });
     expect(second!.service).toMatchObject({ code: `IMP-${apple2}`, cost: '5.0000', minQty: 1, maxQty: 1 });
     expect(second!.service.deliveryTime).not.toBe('');

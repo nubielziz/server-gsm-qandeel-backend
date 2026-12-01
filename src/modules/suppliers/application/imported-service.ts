@@ -2,7 +2,7 @@
 // copy the same fields, price, SLA, quantity rule and first link.
 import { Money } from '../../../common/money';
 import type { DbExecutor } from '../../../infra/db';
-import { type ServiceImporter, defaultMinProfit } from '../../catalog';
+import { type ServiceImporter, suggestedProfit } from '../../catalog';
 import type { SupplierImportServiceStatus, SupplierService } from '../db/schema';
 import { importShape } from '../domain/import-plan';
 import { slaMinutesOf } from '../domain/sla-time';
@@ -48,14 +48,14 @@ export interface ImportedServiceResult {
 }
 
 /**
- * The suggested price of an item: its cost plus the default minimum profit.
+ * The suggested price of an item: its cost plus the suggested profit.
  *
  * Why: catalog-9: at least 0.02 above cost; the import preview shows it and the import stores it as the service's price.
  *
  * @param cost the item's cost in USD
- * @returns the cost plus the default minimum profit
+ * @returns the cost plus the suggested profit
  */
-export const suggestedPrice = (cost: Money): Money => cost.add(defaultMinProfit(cost));
+export const suggestedPrice = (cost: Money): Money => cost.add(suggestedProfit(cost));
 
 /**
  * Creates the catalog service of a supplier service and links it at priority 1.

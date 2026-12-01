@@ -111,7 +111,7 @@ export async function insertLegal(
 export interface StorefrontWorld {
   readonly db: Database;
   readonly groups: { standard: number; wholesale: number; vip: number; retail: number };
-  /** The iCloud check: cost 0.08, base price 0.13, retail price 3.99 (floor 0.14, storefront floor 0.14), listed in English. */
+  /** The iCloud check: cost 0.08, base price 0.13, retail price 3.99 (floor 0.08, the cost), listed in English. */
   readonly icloud: { serviceId: number; categoryId: number; listingId: number; slug: string };
   /** The AT&T unlock: cost 13.50, base price 17.28, retail price 25.99, listed in English (a carrier, USA). */
   readonly att: { serviceId: number; listingId: number; slug: string };
@@ -137,7 +137,6 @@ export async function storefrontWorld(db: Database): Promise<StorefrontWorld> {
     cost: '0.0800',
     effectiveCost: '0.0800',
     basePrice: '0.1300',
-    minProfit: null,
     slaMinutes: 2,
     deliveryTime: '2 minutes',
   });
@@ -147,7 +146,6 @@ export async function storefrontWorld(db: Database): Promise<StorefrontWorld> {
     cost: '13.5000',
     effectiveCost: '13.5000',
     basePrice: '17.2800',
-    minProfit: '0.8100',
     slaMinutes: 1440,
     deliveryTime: '1 day',
   });
@@ -187,8 +185,8 @@ export async function storefrontWorld(db: Database): Promise<StorefrontWorld> {
 
 /**
  * Builds a world for the listing tests: USD, the demo's groups (the last is the retail group) and two services in a category
- * open to every group: the AT&T unlock (cost 13.50, base 17.28, own minimum profit 0.81: storefront floor 19.01) and a cheap
- * check (cost 0.08, base 0.13, no own minimum profit: floor 0.14).
+ * open to every group: the AT&T unlock (cost 13.50, base 17.28: storefront floor 13.50, the cost, decision 081) and a cheap
+ * check (cost 0.08, base 0.13: floor 0.08).
  */
 export async function listingWorld(db: Database) {
   await insertUsd(db);
@@ -200,7 +198,6 @@ export async function listingWorld(db: Database) {
     cost: '13.5000',
     effectiveCost: '13.5000',
     basePrice: '17.2800',
-    minProfit: '0.8100',
     slaMinutes: 1440,
   });
   const check = await insertService(db, categoryId, {

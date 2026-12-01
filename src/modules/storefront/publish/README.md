@@ -127,10 +127,10 @@ none during an apply).
   (at most 80), `country` (two letters or empty), `retailPrice` (`manual`), `pricing` (`rule`: the rule price, and the typed price the service
   has now is stored as `replaces_price`; `keep`), `included`, `reset` (back to `detected`, alone in the body). Every price key, and `reset`,
   clears what the others set; every evaluation normalises the mode against the price the service has now (`normalisePriceMode`).
-- **The answer is the row judged again.** A row the new facts block (the service was disabled since, a typed price under a floor that rose)
+- **The answer is the row judged again.** A row the new facts block (the service was disabled since, a typed price under a cost that rose)
   is stored `blocked` and unticked with `200`; leaving `blocked` ticks it by the default of its new state, unless the body sends `included`.
   `included: true` on a row that is blocked after the change is `422` on `included` (`blocked`, the sentence of the reason).
-- **`422` and `409`.** `retailPrice`: `invalid` (zero or less), `below_floor` ("Below the storefront floor of $X."), `conflict` (with
+- **`422` and `409`.** `retailPrice`: `invalid` (zero or less), `below_floor` ("Below the cost of $X. Enter the cost or more."), `conflict` (with
   `pricing`); `slug`: `invalid`, `duplicate` (a listing or another row holds it); `pricing`: `invalid` (`keep` with no retail price);
   `reset`: `conflict` with any other key. `409`: the run is not a draft ("This run is no longer a draft."), or the service is gone.
 - **The flags.** `reflag` works out again the flags that derive from the edited fields; a reset also gives back the flags of the supplier

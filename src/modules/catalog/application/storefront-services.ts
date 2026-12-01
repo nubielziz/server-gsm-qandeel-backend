@@ -31,7 +31,7 @@ export interface SellableService {
   /** The delivery time as text (`'1 day'`). */
   readonly deliveryTime: string;
   readonly slaMinutes: number;
-  /** The base price: the storefront floor starts from it (catalog-12). */
+  /** The base price of the service (the storefront floor is the effective cost, not a share of this, decision 081). */
   readonly basePrice: Money;
   readonly minQty: number;
   readonly maxQty: number;

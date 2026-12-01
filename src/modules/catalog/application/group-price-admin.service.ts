@@ -1,19 +1,18 @@
 // GroupPriceAdminService: the replace-all use case of the group prices of a service (PUT /admin/services/:id/group-prices, map
-// domain B, stage 4): the whole set is checked against the floor of each group, then replaces the old one in one transaction.
+// domain B, stage 4): the whole set is checked against the cost, then replaces the old one in one transaction.
 import { Inject, Injectable } from '@nestjs/common';
 import { CLOCK, type Clock } from '../../../common/clock';
 import { AppError, type FieldError } from '../../../common/errors';
 import { Money } from '../../../common/money';
 import { DbService, isUniqueViolation } from '../../../infra/db';
 import { AuditService } from '../../platform';
-import { type GroupFloor, groupPriceProblems, keepStoredRetailRow, retailRowUntouched } from '../domain/group-prices';
+import { groupPriceProblems, keepStoredRetailRow, retailRowUntouched } from '../domain/group-prices';
 import {
   listGroupPriceRows,
   lockGroupsShared,
   lockLiveService,
   replaceGroupPriceRows,
 } from '../infra/service.repository';
-import { RETAIL_GROUP_KIND } from './client-group-directory';
 import { CatalogPriceVersion } from './catalog-price-version';
 import { CatalogSignals } from './catalog-signals';
 import { PriceResolver } from './price-resolver';
@@ -43,12 +42,12 @@ const notFound = () => new AppError('NOT_FOUND', { detail: 'No service has this 
  * Replaces the group prices of a service.
  *
  * Why: the console edits the prices of a service for every merchant group (and the storefront's retail price) as one set
- * (RULES services 8, 15). A group left out loses its fixed price. Every row is held to its floor (RESOLUTIONS catalog-12) and the
+ * (RULES services 8, 15). A group left out loses its fixed price. Every row is held to the cost (decision 081) and the
  * whole set is judged before anything is written, so a half-valid save never lands. The service row is locked, so two saves of the
  * same service cannot interleave, and the groups named are locked `FOR SHARE`, so a group delete cannot slip in between.
  *
  * Decision 040 (feature 31): this is the second writer of the retail row (beside `RetailPrices.set`), with its own floor check
- * (`groupPriceProblems`, the same `storefrontFloor`). A retail price it changes or removes is a person's choice, so the service
+ * (`groupPriceProblems`, the same cost). A retail price it changes or removes is a person's choice, so the service
  * stops following the rules; a retail price it re-sends unchanged keeps following. The dialog sends every box back, also one it filled
  * minutes ago, so it also says what it loaded (`retailPriceSeen`): a retail box left at that figure changes nothing, and the stored row
  * stays with its follow row, even if a follow pass moved the price or a publish set one meanwhile. A figure staff did change is theirs.
@@ -78,7 +77,7 @@ export class GroupPriceAdminService {
    * @param options what the dialog loaded, when it says
    * @returns the saved prices by group id
    * @throws {AppError} `NOT_FOUND` (404: unknown or archived); `VALIDATION_FAILED` (422 on `prices.N.groupId` for an unknown or
-   *   repeated group, on `prices.N.price` for a price under the floor of its group or the storefront floor)
+   *   repeated group, on `prices.N.price` for a price under the effective cost)
    */
   async replace(
     serviceId: number,
@@ -94,8 +93,7 @@ export class GroupPriceAdminService {
         prices.map((row) => row.groupId),
       );
       const context = await this.resolver.context(tx, { serviceIds: [serviceId], at: this.clock.now() });
-      const floors = new Map<number, GroupFloor>();
-      for (const groupId of groups.keys()) floors.set(groupId, context.floor(serviceId, groupId)!);
+      const { cost } = context.floor(serviceId)!;
 
       const before = await listGroupPriceRows(tx, serviceId);
       const retailGroupId = await this.retail.retailGroupId(tx);
@@ -106,13 +104,7 @@ export class GroupPriceAdminService {
         seen !== undefined &&
         retailGroupId !== undefined &&
         retailRowUntouched(parsed, retailGroupId, seen === null ? null : Money.of(seen));
-      const problems = groupPriceProblems(
-        parsed,
-        new Map([...groups].map(([id, group]) => [id, { isRetail: group.kind === RETAIL_GROUP_KIND }])),
-        floors,
-        Money.of(service.basePrice),
-        retailKept ? retailGroupId : undefined,
-      );
+      const problems = groupPriceProblems(parsed, new Set(groups.keys()), cost, retailKept ? retailGroupId : undefined);
       if (problems.length > 0) {
         const errors: FieldError[] = problems.map((problem) => ({
           field: problem.field,

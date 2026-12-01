@@ -202,7 +202,7 @@ export const ITEM_EXAMPLE = {
   },
   edited: false,
   cost: '10.0000',
-  floorPrice: '11.6600',
+  floorPrice: '10.0000',
   rule: { id: 2, label: 'IMEI +30%' },
   rulePrice: '13.9900',
   priceMode: 'rule' as const,

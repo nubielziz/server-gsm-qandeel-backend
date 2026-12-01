@@ -112,7 +112,7 @@ describe('GET /admin/services/price-grid: the row', () => {
         costChangedFrom: null,
         basePrice: '17.2800',
         baseMargin: '3.7800',
-        floorPrice: '14.3100',
+        floorPrice: '13.5000',
         belowFloor: false,
         retailPrice: '25.9900',
         retailPriceSource: 'manual',
@@ -152,17 +152,29 @@ describe('GET /admin/services/price-grid: the row', () => {
 
   it('shows the price a merchant is charged when the floor lifts a fixed price, next to the price as typed', async () => {
     const { db, groups, serviceId } = await world();
-    // The cost moved after the price was fixed: 14.00 is under the floor of 14.31.
+    // The cost moved after the price was fixed: 13.00 is under the floor, the cost of 13.50.
     await db
       .update(s.serviceGroupPrices)
-      .set({ price: '14.0000' })
+      .set({ price: '13.0000' })
       .where(eq(s.serviceGroupPrices.serviceId, serviceId));
     const row = (await grid(reader)).rows.find((entry) => entry.id === serviceId)!;
     expect(row.groupPrices.find((cell) => cell.groupId === groups.vip)).toEqual({
       groupId: groups.vip,
-      fixedPrice: '14.0000',
-      price: '14.3100',
-      margin: '0.8100',
+      fixedPrice: '13.0000',
+      price: '13.5000',
+      margin: '0.0000',
+    });
+    // At the cost it is charged as typed.
+    await db
+      .update(s.serviceGroupPrices)
+      .set({ price: '13.5000' })
+      .where(eq(s.serviceGroupPrices.serviceId, serviceId));
+    const atCost = (await grid(reader)).rows.find((entry) => entry.id === serviceId)!;
+    expect(atCost.groupPrices.find((cell) => cell.groupId === groups.vip)).toEqual({
+      groupId: groups.vip,
+      fixedPrice: '13.5000',
+      price: '13.5000',
+      margin: '0.0000',
     });
   });
 
@@ -184,6 +196,8 @@ describe('GET /admin/services/price-grid: the row', () => {
     expect(row).toMatchObject({
       name: 'Fresh',
       cost: null,
+      // No cost on record: the floor is the least amount above zero (decision 081).
+      floorPrice: '0.0001',
       costChangedFrom: null,
       baseMargin: null,
       basePrice: '5.0000',

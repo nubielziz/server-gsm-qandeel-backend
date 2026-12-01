@@ -1,61 +1,49 @@
-// The worked-out figures of a service: the default minimum profit, the price floor, the margin and "below floor".
+// The worked-out figures of a service: the suggested profit of an import, the price floor, the margin and "below floor".
 // Pure functions of exact decimals (decision 011); `infra/service-figures.sql.ts` writes the same rules in SQL for the list.
 import { Decimal } from 'decimal.js';
 import { Money } from '../../../common/money';
 
-/** The share of the effective cost the default minimum profit asks for: 6 %. */
-const DEFAULT_PROFIT_PERCENT = 6n;
-/** The least minimum profit the default policy ever asks for, in cents. */
-const DEFAULT_PROFIT_FLOOR_CENTS = 2n;
+/** The share of the cost the suggested profit of an imported service is: 6 %. */
+const SUGGESTED_PROFIT_PERCENT = 6n;
+/** The least suggested profit, in cents. */
+const SUGGESTED_PROFIT_LEAST_CENTS = 2n;
+/** The least amount a `Money` can hold above zero: the floor of a service that costs nothing. */
+const LEAST_PRICE = Money.of('0.0001');
 /** A `Money` has 4 fraction digits; 10^4 turns the integer behind it into whole units. */
 const MONEY_UNIT = 10_000n;
 
 /**
- * The minimum profit a service has when it sets none: `max(round(6 % of the effective cost, 2), 0.02)`.
+ * The profit the suggested price of an imported service starts with: `max(round(6 % of the cost, 2), 0.02)`.
  *
- * Why: RULES services 1 (demo 10-data.js:215): a service with `min_profit` null follows this policy, and the floor of every
- * price is the effective cost plus it. The percent is taken exactly and rounded half-up to cents once; rounding to four
- * digits first would round some costs the other way (cost 0.4159 gives 0.024954, which is 0.02, not 0.03).
+ * Why: catalog-9: an imported service needs a first price above its cost. It is a suggestion only: staff may set any price from
+ * the cost up (decision 081). The percent is taken exactly and rounded half-up to cents once; rounding to four digits first would
+ * round some costs the other way (cost 0.4159 gives 0.024954, which is 0.02, not 0.03).
  *
- * @param effectiveCost the effective cost of the service (`services.effective_cost`)
- * @returns the default minimum profit, at least 0.02
+ * @param cost the cost of the item
+ * @returns the suggested profit, at least 0.02
  * @throws {RangeError} when the cost is negative
  */
-export function defaultMinProfit(effectiveCost: Money): Money {
-  if (effectiveCost.isNegative()) throw new RangeError('A cost cannot be negative.');
-  const units = BigInt(effectiveCost.toWire().replace('.', ''));
+export function suggestedProfit(cost: Money): Money {
+  if (cost.isNegative()) throw new RangeError('A cost cannot be negative.');
+  const units = BigInt(cost.toWire().replace('.', ''));
   // cost (in 1/10^4) x 6 % is in 1/10^6; 10^4 of those make a cent; add half a cent before the integer division.
-  const cents = (units * DEFAULT_PROFIT_PERCENT + MONEY_UNIT / 2n) / MONEY_UNIT;
-  const chosen = cents > DEFAULT_PROFIT_FLOOR_CENTS ? cents : DEFAULT_PROFIT_FLOOR_CENTS;
+  const cents = (units * SUGGESTED_PROFIT_PERCENT + MONEY_UNIT / 2n) / MONEY_UNIT;
+  const chosen = cents > SUGGESTED_PROFIT_LEAST_CENTS ? cents : SUGGESTED_PROFIT_LEAST_CENTS;
   return Money.of(`${chosen / 100n}.${(chosen % 100n).toString().padStart(2, '0')}`);
 }
 
 /**
- * The minimum profit that counts for a service: its own when set, else the default policy.
+ * The lowest price a service may be sold at: its effective cost.
  *
- * Why: `minProfit` on the wire is the effective one (RESOLUTIONS catalog-1); the per-group rule selection of catalog-4 joins
- * in with feature 4b.
- *
- * @param own the service's own `min_profit`, or `null` for the default policy
- * @param effectiveCost the effective cost of the service
- * @returns the minimum profit
- */
-export function effectiveMinProfit(own: Money | null, effectiveCost: Money): Money {
-  return own ?? defaultMinProfit(effectiveCost);
-}
-
-/**
- * The lowest price a service may be sold at: the effective cost plus the minimum profit.
- *
- * Why: the map says selling below the minimum price is blocked; `PATCH /admin/services/:id` refuses a base price under it
- * (RESOLUTIONS catalog-1).
+ * Why: decision 081 (the owner's ruling): staff set any price they like as long as it is not a loss, so there is no minimum profit
+ * and no markup the shop price must keep. A service that costs nothing still has a price above zero (a discount rule can otherwise
+ * take the resolved price to zero or under it), so its floor is the least amount above zero.
  *
  * @param effectiveCost the effective cost of the service
- * @param minProfit the minimum profit that counts
  * @returns the floor price
  */
-export function floorPrice(effectiveCost: Money, minProfit: Money): Money {
-  return effectiveCost.add(minProfit);
+export function floorPrice(effectiveCost: Money): Money {
+  return effectiveCost.isPositive() ? effectiveCost : LEAST_PRICE;
 }
 
 /**

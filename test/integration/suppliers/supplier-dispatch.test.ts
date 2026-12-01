@@ -64,7 +64,6 @@ async function freshRoute(overrides: { credit?: string; supplier?: Partial<typeo
     cost: '13.5000',
     effectiveCost: '13.5000',
     basePrice: '17.2800',
-    minProfit: '0.8100',
   });
   await linkService(db, serviceId, supplierId, { credit: overrides.credit ?? '13.5000' });
 }

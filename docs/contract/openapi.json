@@ -15460,7 +15460,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "The lowest price accepted for this merchant: the effective cost plus the minimum profit of its group."
+                            "description": "The lowest price accepted for this merchant: the effective cost (decision 081)."
                           }
                         },
                         "required": [
@@ -15516,7 +15516,7 @@
                       "name": "AT&T USA Unlock",
                       "type": "imei",
                       "basePrice": "17.2800",
-                      "floorPrice": "14.3100"
+                      "floorPrice": "13.5000"
                     },
                     "groupPrice": "16.9300"
                   }
@@ -15828,7 +15828,7 @@
         "x-gsm-surface": "admin"
       },
       "post": {
-        "description": "A fixed price one merchant pays for one service, from its next order: it beats the group price, the pricing rules and every discount. The price must be above zero and at or above the floor of the merchant's group (effective cost plus minimum profit): `422` on `price` with \"Below the floor of $X (cost $Y plus $Z minimum profit).\". An unknown or archived service, or one that is turned off, is `422` on `serviceId`; an unknown account is `422` on `clientId`, and so is an account of the retail rank (code `retail_rank`: it pays the shop price, so only a merchant rank has fixed prices); a second price for the same merchant and service is `409 PRICE_EXISTS`. `note` is optional.",
+        "description": "A fixed price one merchant pays for one service, from its next order: it beats the group price, the pricing rules and every discount. The price must be above zero and at or above the effective cost (decision 081, the same for every group): `422` on `price` with \"Below the cost of $X. Enter the cost or more.\". An unknown or archived service, or one that is turned off, is `422` on `serviceId`; an unknown account is `422` on `clientId`, and so is an account of the retail rank (code `retail_rank`: it pays the shop price, so only a merchant rank has fixed prices); a second price for the same merchant and service is `409 PRICE_EXISTS`. `note` is optional.",
         "operationId": "postAdminClientPrices",
         "parameters": [],
         "requestBody": {
@@ -16007,7 +16007,7 @@
                               "type": "null"
                             }
                           ],
-                          "description": "The lowest price accepted for this merchant: the effective cost plus the minimum profit of its group."
+                          "description": "The lowest price accepted for this merchant: the effective cost (decision 081)."
                         }
                       },
                       "required": [
@@ -16061,7 +16061,7 @@
                     "name": "AT&T USA Unlock",
                     "type": "imei",
                     "basePrice": "17.2800",
-                    "floorPrice": "14.3100"
+                    "floorPrice": "13.5000"
                   },
                   "groupPrice": "16.9300"
                 }
@@ -16634,7 +16634,7 @@
                               "type": "null"
                             }
                           ],
-                          "description": "The lowest price accepted for this merchant: the effective cost plus the minimum profit of its group."
+                          "description": "The lowest price accepted for this merchant: the effective cost (decision 081)."
                         }
                       },
                       "required": [
@@ -16688,7 +16688,7 @@
                     "name": "AT&T USA Unlock",
                     "type": "imei",
                     "basePrice": "17.2800",
-                    "floorPrice": "14.3100"
+                    "floorPrice": "13.5000"
                   },
                   "groupPrice": "16.9300"
                 }
@@ -94504,7 +94504,7 @@
                       "source": "base",
                       "price": "16.2600",
                       "rawPrice": "16.2600",
-                      "floor": "14.3100",
+                      "floor": "13.5000",
                       "clamped": false,
                       "ruleId": null,
                       "fx": 1,
@@ -96641,7 +96641,7 @@
                     "source": "base",
                     "price": "16.2600",
                     "rawPrice": "16.2600",
-                    "floor": "14.3100",
+                    "floor": "13.5000",
                     "clamped": false,
                     "ruleId": null,
                     "fx": 1,
@@ -112803,7 +112803,7 @@
                         "type": "string",
                         "pattern": "^\\d{1,14}\\.\\d{4}$",
                         "x-gsm-alias": "Money",
-                        "description": "The minimum profit this rule asks for; `0.0000` asks for none.",
+                        "description": "Kept, and counts for nothing: no minimum profit is asked for any more (decision 081).",
                         "examples": [
                           "12.4900"
                         ]
@@ -113528,7 +113528,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "The minimum profit this rule asks for; `0.0000` asks for none.",
+                      "description": "Kept, and counts for nothing: no minimum profit is asked for any more (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -114097,7 +114097,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "The minimum profit this rule asks for; `0.0000` asks for none.",
+                      "description": "Kept, and counts for nothing: no minimum profit is asked for any more (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -114805,7 +114805,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "The minimum profit this rule asks for; `0.0000` asks for none.",
+                      "description": "Kept, and counts for nothing: no minimum profit is asked for any more (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -115626,7 +115626,7 @@
     },
     "/admin/pricing/resolve": {
       "get": {
-        "description": "The price one merchant pays for one service, with the steps that led to it, in the order of the demo: client override, group service price, base price, the pricing rule (id `category`, label \"Service rule\", \"Category rule\" or \"Global rule\" by the winning rule), the group discount, then the optional `rounding` step. A client or group price is fixed and skips the rule, the discount and the rounding. `price` is the final price after the floor clamp; `rawPrice` the price before it; `floor` = `cost` (the effective cost) + `minProfit`; `clamped` says the price was raised to the floor. `otherGroups` prices the same service for every merchant group without a client override. Archived services are `404`; an account of the retail rank is `422` on `clientId` (code `retail_rank`): the shop prices it from the one retail rank, so there is nothing to resolve.",
+        "description": "The price one merchant pays for one service, with the steps that led to it, in the order of the demo: client override, group service price, base price, the pricing rule (id `category`, label \"Service rule\", \"Category rule\" or \"Global rule\" by the winning rule), the group discount, then the optional `rounding` step. A client or group price is fixed and skips the rule, the discount and the rounding. `price` is the final price after the floor clamp; `rawPrice` the price before it; `floor` is `cost` (the effective cost, decision 081; `minProfit` is `0.0000`); `clamped` says the price was raised to the floor. `otherGroups` prices the same service for every merchant group without a client override. Archived services are `404`; an account of the retail rank is `422` on `clientId` (code `retail_rank`): the shop prices it from the one retail rank, so there is nothing to resolve.",
         "operationId": "getAdminPricingResolve",
         "parameters": [
           {
@@ -115858,11 +115858,11 @@
                 "example": {
                   "price": "16.9300",
                   "rawPrice": "16.9300",
-                  "floor": "14.3100",
+                  "floor": "13.5000",
                   "clamped": false,
                   "source": "base",
                   "cost": "13.5000",
-                  "minProfit": "0.8100",
+                  "minProfit": "0.0000",
                   "margin": "3.4300",
                   "marginPct": "20.2599",
                   "steps": [
@@ -121926,7 +121926,7 @@
                     },
                     "edited": false,
                     "cost": "10.0000",
-                    "floorPrice": "11.6600",
+                    "floorPrice": "10.0000",
                     "rule": {
                       "id": 2,
                       "label": "IMEI +30%"
@@ -123032,7 +123032,7 @@
     },
     "/admin/publish-runs/{id}/items/{itemId}": {
       "patch": {
-        "description": "Changes one row of a draft and judges it again on the service as it is now (`200` with the row). Keys: `title` (1 to 200, one line), `slug` (an address, or an empty text to make it from the title again; an address that is not typed follows an edited title), `brand` and `carrier` (at most 80), `country` (two letters or empty), `retailPrice` (a typed price), `pricing` (`rule` or `keep`), `included` (the tick) and `reset` (back to what was detected, alone in the body). At least one key. A row that the new facts block (the service was disabled since, a typed price under a floor that rose) is stored `blocked` and unticked, with `200`. `403` naming `pricing:update` when the body carries `retailPrice` or `pricing`, or `reset` on a row that holds a typed price or a rule chosen over a typed price, and the role lacks it. `409` when the run is no longer a draft, or the service is gone. `422`: `retailPrice` `invalid` (zero or less) or `below_floor` (\"Below the storefront floor of $X.\"); `slug` `invalid` or `duplicate` (a listing or another row holds it); `pricing` `invalid` (`keep` on a service with no retail price); `included` `blocked` (the row is blocked after the change: the sentence names the reason); `retailPrice` beside `pricing`, or `reset` beside anything, with the code `conflict`. One transaction takes the run row `FOR SHARE` and checks the `draft` under it, then the row `FOR UPDATE`, so an edit and an apply never interleave. audit: false: a draft is not a record of the shop; apply, cancel and the run switch are audited. A price needs the permission it needs on the listing route (decision 046).",
+        "description": "Changes one row of a draft and judges it again on the service as it is now (`200` with the row). Keys: `title` (1 to 200, one line), `slug` (an address, or an empty text to make it from the title again; an address that is not typed follows an edited title), `brand` and `carrier` (at most 80), `country` (two letters or empty), `retailPrice` (a typed price), `pricing` (`rule` or `keep`), `included` (the tick) and `reset` (back to what was detected, alone in the body). At least one key. A row that the new facts block (the service was disabled since, a typed price under a cost that rose) is stored `blocked` and unticked, with `200`. `403` naming `pricing:update` when the body carries `retailPrice` or `pricing`, or `reset` on a row that holds a typed price or a rule chosen over a typed price, and the role lacks it. `409` when the run is no longer a draft, or the service is gone. `422`: `retailPrice` `invalid` (zero or less) or `below_floor` (\"Below the cost of $X. Enter the cost or more.\"); `slug` `invalid` or `duplicate` (a listing or another row holds it); `pricing` `invalid` (`keep` on a service with no retail price); `included` `blocked` (the row is blocked after the change: the sentence names the reason); `retailPrice` beside `pricing`, or `reset` beside anything, with the code `conflict`. One transaction takes the run row `FOR SHARE` and checks the `draft` under it, then the row `FOR UPDATE`, so an edit and an apply never interleave. audit: false: a draft is not a record of the shop; apply, cancel and the run switch are audited. A price needs the permission it needs on the listing route (decision 046).",
         "operationId": "patchAdminPublishRunsByIdItemsByItemId",
         "parameters": [
           {
@@ -123609,7 +123609,7 @@
                   },
                   "edited": true,
                   "cost": "10.0000",
-                  "floorPrice": "11.6600",
+                  "floorPrice": "10.0000",
                   "rule": {
                     "id": 2,
                     "label": "IMEI +30%"
@@ -137744,7 +137744,7 @@
         "x-gsm-surface": "admin"
       },
       "post": {
-        "description": "The price of a rule is `effective cost x (1 + percent / 100) + fixed`, never under the storefront floor, rounded up to the cent and, from `roundFrom` on, to the rounding style (always upwards). `global` has neither target, `type` names `serviceType`, `category` names `categoryId`; a target field that does not fit the scope is `422` with the code `invalid` on that field, an unknown category is `422` on `categoryId`. A second rule for the same target is `422` on `scope` with the code `duplicate` (\"A rule for this already exists. Edit it instead.\"). Limits: `percent` 0 to 1000 (at most four decimals), `fixed` and `roundFrom` 0 to 100000, `autoFollowPercent` 0 to 1000 (whole). Audited (`created retail price rule`); following prices move within about two minutes.",
+        "description": "The price of a rule is `effective cost x (1 + percent / 100) + fixed`, never under the storefront floor (the effective cost, decision 081), rounded up to the cent and, from `roundFrom` on, to the rounding style (always upwards). `global` has neither target, `type` names `serviceType`, `category` names `categoryId`; a target field that does not fit the scope is `422` with the code `invalid` on that field, an unknown category is `422` on `categoryId`. A second rule for the same target is `422` on `scope` with the code `duplicate` (\"A rule for this already exists. Edit it instead.\"). Limits: `percent` 0 to 1000 (at most four decimals), `fixed` and `roundFrom` 0 to 100000, `autoFollowPercent` 0 to 1000 (whole). Audited (`created retail price rule`); following prices move within about two minutes.",
         "operationId": "postAdminRetailPriceRules",
         "parameters": [],
         "requestBody": {
@@ -138692,7 +138692,7 @@
                             "type": "string",
                             "pattern": "^\\d{1,14}\\.\\d{4}$",
                             "x-gsm-alias": "Money",
-                            "description": "The storefront floor of now.",
+                            "description": "The storefront floor of now: the effective cost (decision 081).",
                             "examples": [
                               "12.4900"
                             ]
@@ -138772,7 +138772,7 @@
                       "name": "Samsung FRP Remove",
                       "code": "IMP-1042",
                       "cost": "20.0000",
-                      "floorPrice": "23.3200",
+                      "floorPrice": "20.0000",
                       "currentPrice": "26.9900",
                       "newPrice": "27.9900",
                       "atFloor": false
@@ -148660,7 +148660,7 @@
                         "type": "string",
                         "pattern": "^\\d{1,14}\\.\\d{4}$",
                         "x-gsm-alias": "Money",
-                        "description": "The lowest retail price accepted: `max(round(basePrice x 1.10, 2), effective cost + minimum profit)` for the retail group.",
+                        "description": "The lowest retail price accepted: the effective cost (decision 081).",
                         "examples": [
                           "12.4900"
                         ]
@@ -148772,7 +148772,7 @@
                     "retailPriceSource": "manual",
                     "retailPriceRule": null,
                     "retailPriceWaiting": false,
-                    "floorPrice": "19.0100",
+                    "floorPrice": "13.5000",
                     "marginPct": "48.0569",
                     "orders30d": 12,
                     "revenue30d": "311.8800",
@@ -149401,7 +149401,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "The lowest retail price accepted: `max(round(basePrice x 1.10, 2), effective cost + minimum profit)` for the retail group.",
+                      "description": "The lowest retail price accepted: the effective cost (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -149521,7 +149521,7 @@
                   "retailPriceSource": null,
                   "retailPriceRule": null,
                   "retailPriceWaiting": false,
-                  "floorPrice": "19.0100",
+                  "floorPrice": "13.5000",
                   "marginPct": null,
                   "orders30d": 12,
                   "revenue30d": "311.8800",
@@ -150186,7 +150186,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "The lowest retail price accepted: `max(round(basePrice x 1.10, 2), effective cost + minimum profit)` for the retail group.",
+                      "description": "The lowest retail price accepted: the effective cost (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -150306,7 +150306,7 @@
                   "retailPriceSource": "manual",
                   "retailPriceRule": null,
                   "retailPriceWaiting": false,
-                  "floorPrice": "19.0100",
+                  "floorPrice": "13.5000",
                   "marginPct": "48.0569",
                   "orders30d": 12,
                   "revenue30d": "311.8800",
@@ -150615,7 +150615,7 @@
         "x-gsm-surface": "admin"
       },
       "patch": {
-        "description": "Any of the fields below; at least one. `isListed` and `retailPrice` (4-decimal net USD before VAT) work as before: `retailPrice` writes the retail group price of the service, so it applies only to new storefront checkouts; a price of zero or less, or under `floorPrice`, is `422` on `retailPrice` (\"Below the storefront floor of $X.\"); a typed price stops the price following a rule. `retailPricing: \"rule\"` writes the price the retail price rule of the service gives now and makes it follow the rule from then on (decision 040); it is `422` on `retailPricing` with the code `conflict` when `retailPrice` is sent too, `no_rule` when no active rule covers the service, `no_cost` when the service has no cost, and `409 LISTING_LOCKED` as for a price. Switching a disabled service on is `409 SERVICE_DISABLED`; switching on or pricing a service that can never be public is `409 LISTING_LOCKED`. Switching off is always allowed. Switching on for the first time sets `listedAt`; it never resets. Content: `publicTitle`, `slug` (a form that is not lower-case words joined by hyphens is `422` on `slug`; one used by another listing is `409 LISTING_EXISTS` on `slug`; changing it changes the public link), `summary`, `descriptionMd`, `requirementsMd`, `etaText`, `seoTitle`, `seoDescription`, `brand`, `carrier`, `country` (empty or two letters), `isFeatured`, `sort`. Every refusal is decided before the first write. Each change is audited (`listed on storefront`, `unlisted from storefront`, `changed retail price of`, `edited listing of`; the audit row keeps the length of the Markdown bodies, not their text). An `isListed` equal to what the listing already holds (decision 074) changes nothing: no audit row, `listedAt` untouched, no search signal, and the answer is still `200` with the listing; the other keys of the request are handled as usual. Every row also says whether its price follows a rule (`retailPriceSource`, `retailPriceRule`, `retailPriceWaiting`). Besides `storefront:update`: switching a listing on (`isListed` true while it is off) also needs `storefront:publish`; `retailPrice` and `retailPricing` also need `pricing:update` (`403 FORBIDDEN`, decision 046).",
+        "description": "Any of the fields below; at least one. `isListed` and `retailPrice` (4-decimal net USD before VAT) work as before: `retailPrice` writes the retail group price of the service, so it applies only to new storefront checkouts; a price of zero or less, or under `floorPrice`, is `422` on `retailPrice` (\"Below the cost of $X. Enter the cost or more.\"); a typed price stops the price following a rule. `retailPricing: \"rule\"` writes the price the retail price rule of the service gives now and makes it follow the rule from then on (decision 040); it is `422` on `retailPricing` with the code `conflict` when `retailPrice` is sent too, `no_rule` when no active rule covers the service, `no_cost` when the service has no cost, and `409 LISTING_LOCKED` as for a price. Switching a disabled service on is `409 SERVICE_DISABLED`; switching on or pricing a service that can never be public is `409 LISTING_LOCKED`. Switching off is always allowed. Switching on for the first time sets `listedAt`; it never resets. Content: `publicTitle`, `slug` (a form that is not lower-case words joined by hyphens is `422` on `slug`; one used by another listing is `409 LISTING_EXISTS` on `slug`; changing it changes the public link), `summary`, `descriptionMd`, `requirementsMd`, `etaText`, `seoTitle`, `seoDescription`, `brand`, `carrier`, `country` (empty or two letters), `isFeatured`, `sort`. Every refusal is decided before the first write. Each change is audited (`listed on storefront`, `unlisted from storefront`, `changed retail price of`, `edited listing of`; the audit row keeps the length of the Markdown bodies, not their text). An `isListed` equal to what the listing already holds (decision 074) changes nothing: no audit row, `listedAt` untouched, no search signal, and the answer is still `200` with the listing; the other keys of the request are handled as usual. Every row also says whether its price follows a rule (`retailPriceSource`, `retailPriceRule`, `retailPriceWaiting`). Besides `storefront:update`: switching a listing on (`isListed` true while it is off) also needs `storefront:publish`; `retailPrice` and `retailPricing` also need `pricing:update` (`403 FORBIDDEN`, decision 046).",
         "operationId": "patchAdminServiceListingsById",
         "parameters": [
           {
@@ -150944,7 +150944,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "The lowest retail price accepted: `max(round(basePrice x 1.10, 2), effective cost + minimum profit)` for the retail group.",
+                      "description": "The lowest retail price accepted: the effective cost (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -151064,7 +151064,7 @@
                   "retailPriceSource": "manual",
                   "retailPriceRule": null,
                   "retailPriceWaiting": false,
-                  "floorPrice": "19.0100",
+                  "floorPrice": "13.5000",
                   "marginPct": "48.0569",
                   "orders30d": 12,
                   "revenue30d": "311.8800",
@@ -151851,7 +151851,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "The lowest retail price accepted: `max(round(basePrice x 1.10, 2), effective cost + minimum profit)` for the retail group.",
+                      "description": "The lowest retail price accepted: the effective cost (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -151971,7 +151971,7 @@
                   "retailPriceSource": "manual",
                   "retailPriceRule": null,
                   "retailPriceWaiting": false,
-                  "floorPrice": "19.0100",
+                  "floorPrice": "13.5000",
                   "marginPct": "48.0569",
                   "orders30d": 12,
                   "revenue30d": "311.8800",
@@ -153082,7 +153082,7 @@
     },
     "/admin/services": {
       "get": {
-        "description": "Live services (archived ones are gone) with category, supplier chain and the figures worked out in SQL: `cost` is the effective cost, `floorPrice` = cost + `minProfit`, `marginPct` and `belowFloor`; with the Catalog page's facts of decision 060 (`attention`, the shop price, the shop page). Filters: `type`, `status`, `categoryId`, `belowFloor`, `needsAttention` (any reason of `attention` the caller may see), `hasSupplier` (an active supplier link), `supplierId` (the primary supplier: the first active link by priority, the row's `supplier`), `isListed` and `notOnShop` (an enabled service that is not listed and that nothing blocks, `shopBlocked` null), `stockDelivery` (Delivered from code stock, decision 069: the Inventory menu lists the services with `stockDelivery=true`); they combine. `isListed` and `notOnShop` need `storefront:read`: `403 FORBIDDEN` without it, before anything is read. `q` is a case-insensitive contains over name, code and category name. Sorts: name (default), type, cost, basePrice, retailPrice (a service without a shop price last) and `sort`, the order merchants see: the category position, then the service `sort` (decision 063), then the name, in the direction asked for.",
+        "description": "Live services (archived ones are gone) with category, supplier chain and the figures worked out in SQL: `cost` is the effective cost, `floorPrice` = the cost (decision 081), `marginPct` and `belowFloor`; with the Catalog page's facts of decision 060 (`attention`, the shop price, the shop page). Filters: `type`, `status`, `categoryId`, `belowFloor`, `needsAttention` (any reason of `attention` the caller may see), `hasSupplier` (an active supplier link), `supplierId` (the primary supplier: the first active link by priority, the row's `supplier`), `isListed` and `notOnShop` (an enabled service that is not listed and that nothing blocks, `shopBlocked` null), `stockDelivery` (Delivered from code stock, decision 069: the Inventory menu lists the services with `stockDelivery=true`); they combine. `isListed` and `notOnShop` need `storefront:read`: `403 FORBIDDEN` without it, before anything is read. `q` is a case-insensitive contains over name, code and category name. Sorts: name (default), type, cost, basePrice, retailPrice (a service without a shop price last) and `sort`, the order merchants see: the category position, then the service `sort` (decision 063), then the name, in the direction asked for.",
         "operationId": "getAdminServices",
         "parameters": [
           {
@@ -153482,7 +153482,7 @@
                         "type": "string",
                         "pattern": "^\\d{1,14}\\.\\d{4}$",
                         "x-gsm-alias": "Money",
-                        "description": "The service minimum profit, or the default policy `max(6 % of cost, 0.02)` when it has none.",
+                        "description": "Always `0.0000`: no minimum profit counts any more (decision 081).",
                         "examples": [
                           "12.4900"
                         ]
@@ -153491,7 +153491,7 @@
                         "type": "string",
                         "pattern": "^\\d{1,14}\\.\\d{4}$",
                         "x-gsm-alias": "Money",
-                        "description": "cost + minProfit.",
+                        "description": "The lowest price accepted: the effective cost (decision 081).",
                         "examples": [
                           "12.4900"
                         ]
@@ -153790,8 +153790,8 @@
                     "cost": "13.5000",
                     "ownCost": "0.0000",
                     "costChangedFrom": null,
-                    "minProfit": "0.8100",
-                    "floorPrice": "14.3100",
+                    "minProfit": "0.0000",
+                    "floorPrice": "13.5000",
                     "marginPct": "21.8750",
                     "belowFloor": false,
                     "stockDelivery": false,
@@ -154126,7 +154126,7 @@
         "x-gsm-surface": "admin"
       },
       "post": {
-        "description": "Starts `active`, `auto`, with a fixed price mode, the `block_open` duplicate rule, no minimum profit of its own and a cost of 0 until a supplier is linked or imported. The type must be the type of the category: `422` on `categoryId` otherwise. The optional `code` (decision 074) is what staff typed; left out, the server makes it: `IMEI-<id>`, `SRV-<id>`, `RMT-<id>` or `FILE-<id>` by the type, with the new service's own id (`-2`, `-3`, ... after it when a live service already holds that code), and the answer, the stored row and the audit row `created service` carry it. A typed code that another live service has (ignoring case) is `409 CODE_TAKEN` on `code`. `basePrice` must be above zero. The optional `allowCancel`, `allowVerify` and `verifyWindowH` (0 to 720 hours, `0` = no window) switch on the merchant's cancel and verification of this service's orders; all three start off. The optional `minQty`, `maxQty` (whole, 1 to 100000) and `qtyOptions` (at most 50 whole pack sizes, no repeats) say what one order may buy; they start at 1, 1 and none. A service sells a range or packs: with `qtyOptions` the server stores `minQty` as the smallest and `maxQty` as the largest pack and refuses a different one sent (`422` `packs_set`); without packs a `maxQty` under `minQty` is `422` `below_min` on `maxQty` (`above_max` on `minQty` when only `minQty` was sent). Every pack problem (`invalid_pack`, `duplicate_pack`) is on `qtyOptions`. The optional `stockDelivery` (default `false`) makes it a service delivered from code stock, and the optional `ownCost` (0 to 1000000000, default `0`) is its own cost: the effective `cost` starts equal to it (decision 069). With `ownCost` sent, a `basePrice` under the floor it sets is `422` on `basePrice` with the code `below_floor`, as on a change. The values are in the audit row `created service`. An IMEI service is created with one custom field in the same transaction (decision 073): Name and label `IMEI`, type `imei`, required, the main input, first in the form, with the audit row `replaced custom fields of service`; staff may then change or remove it on the fields route.",
+        "description": "Starts `active`, `auto`, with a fixed price mode, the `block_open` duplicate rule and a cost of 0 until a supplier is linked or imported. The type must be the type of the category: `422` on `categoryId` otherwise. The optional `code` (decision 074) is what staff typed; left out, the server makes it: `IMEI-<id>`, `SRV-<id>`, `RMT-<id>` or `FILE-<id>` by the type, with the new service's own id (`-2`, `-3`, ... after it when a live service already holds that code), and the answer, the stored row and the audit row `created service` carry it. A typed code that another live service has (ignoring case) is `409 CODE_TAKEN` on `code`. `basePrice` must be above zero. The optional `allowCancel`, `allowVerify` and `verifyWindowH` (0 to 720 hours, `0` = no window) switch on the merchant's cancel and verification of this service's orders; all three start off. The optional `minQty`, `maxQty` (whole, 1 to 100000) and `qtyOptions` (at most 50 whole pack sizes, no repeats) say what one order may buy; they start at 1, 1 and none. A service sells a range or packs: with `qtyOptions` the server stores `minQty` as the smallest and `maxQty` as the largest pack and refuses a different one sent (`422` `packs_set`); without packs a `maxQty` under `minQty` is `422` `below_min` on `maxQty` (`above_max` on `minQty` when only `minQty` was sent). Every pack problem (`invalid_pack`, `duplicate_pack`) is on `qtyOptions`. The optional `stockDelivery` (default `false`) makes it a service delivered from code stock, and the optional `ownCost` (0 to 1000000000, default `0`) is its own cost: the effective `cost` starts equal to it (decision 069). With `ownCost` sent, a `basePrice` under the floor it sets is `422` on `basePrice` with the code `below_floor`, as on a change. The values are in the audit row `created service`. An IMEI service is created with one custom field in the same transaction (decision 073): Name and label `IMEI`, type `imei`, required, the main input, first in the form, with the audit row `replaced custom fields of service`; staff may then change or remove it on the fields route.",
         "operationId": "postAdminServices",
         "parameters": [],
         "requestBody": {
@@ -154382,7 +154382,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "The service minimum profit, or the default policy `max(6 % of cost, 0.02)` when it has none.",
+                      "description": "Always `0.0000`: no minimum profit counts any more (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -154391,7 +154391,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "cost + minProfit.",
+                      "description": "The lowest price accepted: the effective cost (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -154688,8 +154688,8 @@
                   "cost": "0.0000",
                   "ownCost": "0.0000",
                   "costChangedFrom": null,
-                  "minProfit": "0.0200",
-                  "floorPrice": "0.0200",
+                  "minProfit": "0.0000",
+                  "floorPrice": "0.0001",
                   "marginPct": "100.0000",
                   "belowFloor": false,
                   "stockDelivery": false,
@@ -155708,7 +155708,7 @@
                       "code": "IMEI-ATT-USA",
                       "oldPrice": "17.2800",
                       "newPrice": "18.1400",
-                      "floorPrice": "14.3100",
+                      "floorPrice": "13.5000",
                       "belowFloor": false
                     }
                   ],
@@ -156713,7 +156713,7 @@
                         "type": "string",
                         "pattern": "^\\d{1,14}\\.\\d{4}$",
                         "x-gsm-alias": "Money",
-                        "description": "The cost plus the minimum profit, the lowest price a merchant is charged.",
+                        "description": "The effective cost, the lowest price a merchant is charged (decision 081); 0.0001 when the service costs nothing.",
                         "examples": [
                           "12.4900"
                         ]
@@ -156878,7 +156878,7 @@
                     "costChangedFrom": null,
                     "basePrice": "17.2800",
                     "baseMargin": "3.7800",
-                    "floorPrice": "14.3100",
+                    "floorPrice": "13.5000",
                     "belowFloor": false,
                     "retailPrice": "25.9900",
                     "retailPriceSource": "manual",
@@ -157355,7 +157355,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "The service minimum profit, or the default policy `max(6 % of cost, 0.02)` when it has none.",
+                      "description": "Always `0.0000`: no minimum profit counts any more (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -157364,7 +157364,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "cost + minProfit.",
+                      "description": "The lowest price accepted: the effective cost (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -157848,8 +157848,8 @@
                   "cost": "13.5000",
                   "ownCost": "0.0000",
                   "costChangedFrom": null,
-                  "minProfit": "0.8100",
-                  "floorPrice": "14.3100",
+                  "minProfit": "0.0000",
+                  "floorPrice": "13.5000",
                   "marginPct": "21.8750",
                   "belowFloor": false,
                   "stockDelivery": false,
@@ -158203,7 +158203,7 @@
         "x-gsm-surface": "admin"
       },
       "patch": {
-        "description": "Only the keys sent change. Saving `basePrice` clears `costChangedFrom`; a `minProfit`-only change does not; `minProfit: null` goes back to the default policy. A `basePrice` under the floor (effective cost plus the minimum profit being saved) or not above zero is `422` on `basePrice`. The category and type must agree (`422` on `categoryId`, or on `type` when only the type was sent). A code another live service has is `409 CODE_TAKEN`. `allowCancel`, `allowVerify` and `verifyWindowH` (0 to 720 hours, `0` = no window) set what a merchant may do with this service's orders. `minQty`, `maxQty` and `qtyOptions` set what one order may buy; a key left out keeps its stored value, and when any of them is sent the whole rule is checked again (the same refusals as on create: `below_min`, `above_max`, `invalid_pack`, `duplicate_pack`, `packs_set`, all `422`). Packs are stored ascending and set `minQty` and `maxQty` to the smallest and largest pack. `qtyOptions: []` clears the packs; the service then sells the range `minQty..maxQty`, so send both in the same request (left out, the stored ones, the former smallest and largest pack, stay). Example body: `{ \"qtyOptions\": [5, 10, 25] }`. The audit row `edited service` holds the three values before and after. Decision 069: `stockDelivery` turns \"Delivered from code stock\" on or off; `false` while the service has available codes is `422` on `stockDelivery` with the code `codes_in_stock` (\"Void the N codes in stock first.\"). `ownCost` (0 to 1000000000) sets the service's own cost: the effective `cost` is worked out again and moves like a supplier cost change (`costChangedFrom` when it rose, the floor, cached price lists, a following shop price); a `basePrice` sent with it is judged against the new floor. The audit row holds `ownCost` and `stockDelivery` before and after. Sending `basePrice`, `minProfit` or `ownCost` also needs `pricing:update` (`403 FORBIDDEN`, decisions 046 and 069).",
+        "description": "Only the keys sent change. Saving `basePrice` clears `costChangedFrom`. `minProfit` is accepted and counts for nothing (decision 081). A `basePrice` under the effective cost or not above zero is `422` on `basePrice`. The category and type must agree (`422` on `categoryId`, or on `type` when only the type was sent). A code another live service has is `409 CODE_TAKEN`. `allowCancel`, `allowVerify` and `verifyWindowH` (0 to 720 hours, `0` = no window) set what a merchant may do with this service's orders. `minQty`, `maxQty` and `qtyOptions` set what one order may buy; a key left out keeps its stored value, and when any of them is sent the whole rule is checked again (the same refusals as on create: `below_min`, `above_max`, `invalid_pack`, `duplicate_pack`, `packs_set`, all `422`). Packs are stored ascending and set `minQty` and `maxQty` to the smallest and largest pack. `qtyOptions: []` clears the packs; the service then sells the range `minQty..maxQty`, so send both in the same request (left out, the stored ones, the former smallest and largest pack, stay). Example body: `{ \"qtyOptions\": [5, 10, 25] }`. The audit row `edited service` holds the three values before and after. Decision 069: `stockDelivery` turns \"Delivered from code stock\" on or off; `false` while the service has available codes is `422` on `stockDelivery` with the code `codes_in_stock` (\"Void the N codes in stock first.\"). `ownCost` (0 to 1000000000) sets the service's own cost: the effective `cost` is worked out again and moves like a supplier cost change (`costChangedFrom` when it rose, the floor, cached price lists, a following shop price); a `basePrice` sent with it is judged against the new floor. The audit row holds `ownCost` and `stockDelivery` before and after. Sending `basePrice`, `minProfit` or `ownCost` also needs `pricing:update` (`403 FORBIDDEN`, decisions 046 and 069).",
         "operationId": "patchAdminServicesById",
         "parameters": [
           {
@@ -158489,7 +158489,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "The service minimum profit, or the default policy `max(6 % of cost, 0.02)` when it has none.",
+                      "description": "Always `0.0000`: no minimum profit counts any more (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -158498,7 +158498,7 @@
                       "type": "string",
                       "pattern": "^\\d{1,14}\\.\\d{4}$",
                       "x-gsm-alias": "Money",
-                      "description": "cost + minProfit.",
+                      "description": "The lowest price accepted: the effective cost (decision 081).",
                       "examples": [
                         "12.4900"
                       ]
@@ -158795,8 +158795,8 @@
                   "cost": "13.5000",
                   "ownCost": "0.0000",
                   "costChangedFrom": null,
-                  "minProfit": "0.8100",
-                  "floorPrice": "14.3100",
+                  "minProfit": "0.0000",
+                  "floorPrice": "13.5000",
                   "marginPct": "21.8750",
                   "belowFloor": false,
                   "stockDelivery": false,
@@ -160259,7 +160259,7 @@
     },
     "/admin/services/{id}/group-prices": {
       "put": {
-        "description": "The whole set, including the storefront retail group (`b2c_retail`); a group left out loses its fixed price (it then pays the base price less its discount). One transaction, answers the saved prices by group id. Every row must be at or above its floor, rows kept unchanged included: a merchant group row at the effective cost plus the minimum profit for that group (`422` on `prices.N.price`, \"Below the floor of $X (cost $Y plus $Z minimum profit).\"), the retail row at the storefront floor `max(round(base price x 1.10, 2), floor)` (\"Below the storefront floor of $X.\"). A group listed twice is `422` on `prices.N.groupId` (\"Listed twice\", the later row); an unknown group is `422` on `prices.N.groupId`; a price not above zero is `422` on `prices.N.price`. An unknown or archived service is `404`. `retailPriceSeen` is the retail price the form loaded (`null`: it loaded none): when the retail row sent is that same figure (or absent, for `null`), nobody changed it, so the retail price stored now stays as it is and keeps following its rule, even if it moved since the form opened, and the row sent is neither written nor held to the floor. Without the key every row counts as sent.",
+        "description": "The whole set, including the storefront retail group (`b2c_retail`); a group left out loses its fixed price (it then pays the base price less its discount). One transaction, answers the saved prices by group id. Every row, the retail row too, must be at or above the effective cost (decision 081), rows kept unchanged included: `422` on `prices.N.price`, \"Below the cost of $X. Enter the cost or more.\". A group listed twice is `422` on `prices.N.groupId` (\"Listed twice\", the later row); an unknown group is `422` on `prices.N.groupId`; a price not above zero is `422` on `prices.N.price`. An unknown or archived service is `404`. `retailPriceSeen` is the retail price the form loaded (`null`: it loaded none): when the retail row sent is that same figure (or absent, for `null`), nobody changed it, so the retail price stored now stays as it is and keeps following its rule, even if it moved since the form opened, and the row sent is neither written nor held to the floor. Without the key every row counts as sent.",
         "operationId": "putAdminServicesByIdGroupPrices",
         "parameters": [
           {
@@ -174997,7 +174997,7 @@
     },
     "/admin/suppliers/{id}/import/preview": {
       "post": {
-        "description": "For each picked service of this supplier: `new` (no service links it), `matching` (linked, and the service cost equals `credit x credit_rate`) or `changed` (linked, the cost differs: `previousCost` is the service's current cost). `suggestedPrice` (new and changed) is the cost plus the default minimum profit. `minQty`, `maxQty` and `qtyOptions` are the supplier's quantity rule as the import reads it (a Dhru supplier's QNT, MINQNT, MAXQNT and QNTOPTIONS; unreadable values mean one per order): for a `new` item, what the service will get. `quantityDiffers` is true when the item is linked to a live service whose own rule is another one; the service keeps its own rule, and staff edit it to follow the supplier. Changes nothing, so it writes no audit row. With `status` or `categoryId` (decision 063, the keys of the import) every item also says the `status` and the `category` a `new` item would get: `status` is `active` unless asked, `category` the picked one, else the category the import finds for the supplier's group, else the name it makes one under with `id` `null`; both are `null` for an item the import would not create. A `categoryId` of another type than a new item answers the import's `422` on `categoryId`. Without either key the items carry neither.",
+        "description": "For each picked service of this supplier: `new` (no service links it), `matching` (linked, and the service cost equals `credit x credit_rate`) or `changed` (linked, the cost differs: `previousCost` is the service's current cost). `suggestedPrice` (new and changed) is the cost plus the suggested profit (6 % of the cost, at least 0.02; a suggestion only, staff may price anything from the cost up). `minQty`, `maxQty` and `qtyOptions` are the supplier's quantity rule as the import reads it (a Dhru supplier's QNT, MINQNT, MAXQNT and QNTOPTIONS; unreadable values mean one per order): for a `new` item, what the service will get. `quantityDiffers` is true when the item is linked to a live service whose own rule is another one; the service keeps its own rule, and staff edit it to follow the supplier. Changes nothing, so it writes no audit row. With `status` or `categoryId` (decision 063, the keys of the import) every item also says the `status` and the `category` a `new` item would get: `status` is `active` unless asked, `category` the picked one, else the category the import finds for the supplier's group, else the name it makes one under with `id` `null`; both are `null` for an item the import would not create. A `categoryId` of another type than a new item answers the import's `422` on `categoryId`. Without either key the items carry neither.",
         "operationId": "postAdminSuppliersByIdImportPreview",
         "parameters": [
           {

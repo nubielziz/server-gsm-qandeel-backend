@@ -101,8 +101,8 @@ const snapshot = (rule: PricingRule) => ({
  * Manages pricing rules.
  *
  * Why: staff add margins, discounts and promos for a service, a category or everything, optionally for one merchant group and
- * inside a window (user rule 8, RESOLUTIONS catalog-4). The resolver applies at most one rule per price and takes the minimum profit
- * from the first rule that sets one, so a rule must be well formed before it is saved: a target that exists, a group that exists,
+ * inside a window (user rule 8, RESOLUTIONS catalog-4). The resolver applies at most one rule per price (a rule's `minProfit` is kept
+ * and counts for nothing, decision 081), so a rule must be well formed before it is saved: a target that exists, a group that exists,
  * amounts that are never negative with at least one above zero, and a window that runs forwards. Rules change the price of new
  * orders only; orders keep their snapshot.
  *

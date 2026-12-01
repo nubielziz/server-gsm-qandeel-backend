@@ -1,5 +1,5 @@
 // The legal documents read and the retail price provider other modules use (features 14a and 15): the version in force a consent
-// references (the very version the console's Legal page shows as current), and the retail price and storefront floor of a service.
+// references (the very version the console's Legal page shows as current), and the retail price and storefront floor (the effective cost) of a service.
 // English only (decision 039): one version is in force per type, and it is English.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
@@ -115,8 +115,10 @@ describe('RetailPrices', () => {
     expect([...quotes.keys()].sort()).toEqual([world.att, world.check].sort());
     expect(quotes.get(world.att)).toMatchObject({ name: 'AT&T USA Premier Unlock' });
     expect(quotes.get(world.att)?.cost.toWire()).toBe('13.5000');
-    expect(quotes.get(world.att)?.minProfit.toWire()).toBe('0.8100');
-    expect(quotes.get(world.att)?.floor.toWire()).toBe('19.0100');
+    // The floor is the effective cost (decision 081): no minimum profit, no 1.10 x base price.
+    expect(quotes.get(world.att)).not.toHaveProperty('minProfit');
+    expect(quotes.get(world.att)?.floor.toWire()).toBe('13.5000');
+    expect(quotes.get(world.check)?.floor.toWire()).toBe('0.0800');
     expect(quotes.get(world.att)?.retailPrice?.toWire()).toBe('25.9900');
     expect(quotes.get(world.check)?.retailPrice).toBeNull();
     expect(await retail.quotes(db, [])).toEqual(new Map());

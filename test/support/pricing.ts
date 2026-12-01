@@ -27,7 +27,7 @@ export async function insertDemoGroups(db: Database) {
   return { standard: standard!.id, wholesale: wholesale!.id, vip: vip!.id, retail };
 }
 
-/** The demo's AT&T unlock: cost 13.50, price 17.28, own minimum profit 0.81 (floor 14.31), in a new Carrier unlock category. */
+/** The demo's AT&T unlock: cost 13.50, price 17.28 (floor 13.50, the cost: decision 081), in a new Carrier unlock category. */
 export async function insertAtt(db: Database, values: Partial<typeof s.services.$inferInsert> = {}) {
   const categoryId = await insertCategory(db, { name: 'Carrier unlock' });
   const serviceId = await insertService(db, categoryId, {
@@ -36,7 +36,6 @@ export async function insertAtt(db: Database, values: Partial<typeof s.services.
     cost: '13.5000',
     effectiveCost: '13.5000',
     basePrice: '17.2800',
-    minProfit: '0.8100',
     slaMinutes: 1440,
     ...values,
   });

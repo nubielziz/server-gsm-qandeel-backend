@@ -1,6 +1,6 @@
 // Unit tests of the price resolver, step by step with the demo's worked examples (reference/gsm-admin 10-data.js resolveWith,
 // RULES services 3, RESOLUTIONS catalog-4): fixed prices, the rule step and its order, the group discount, both roundings and
-// the floor clamp.
+// the floor clamp. The floor is the effective cost and nothing else (decision 081).
 import { describe, expect, it } from 'bun:test';
 import { Decimal } from 'decimal.js';
 import { Money } from '@src/common/money';
@@ -9,20 +9,18 @@ import {
   type PricedService,
   type PricingRuleInput,
   applyRounding,
-  belowFloorMessage,
-  floorFor,
+  belowCostMessage,
   orderedRules,
   resolveServicePrice,
   ruleMatches,
-  ruleMinProfit,
-  storefrontFloor,
 } from '@src/modules/catalog/domain/price-resolution';
+import { floorPrice } from '@src/modules/catalog/domain/service-figures';
 
 const AT = new Date('2026-11-07T12:00:00.000Z');
 const m = (text: string) => Money.of(text);
 
 const CARRIER = 4;
-/** The demo's AT&T unlock: cost 13.50, price 17.28, own minimum profit 0.81 (floor 14.31). */
+/** The demo's AT&T unlock: cost 13.50, price 17.28 (floor 13.50, the cost). */
 const att: PricedService = {
   id: 5,
   name: 'AT&T USA Premier Unlock',
@@ -30,9 +28,8 @@ const att: PricedService = {
   categoryName: 'Carrier unlock',
   basePrice: m('17.28'),
   effectiveCost: m('13.5'),
-  minProfit: m('0.81'),
 };
-/** The demo's iCloud check: cost 0.08, price 0.13, default minimum profit 0.02 (floor 0.10). */
+/** The demo's iCloud check: cost 0.08, price 0.13 (floor 0.08, the cost). */
 const icloud: PricedService = {
   id: 1,
   name: 'iCloud Clean / Lost Check',
@@ -40,7 +37,6 @@ const icloud: PricedService = {
   categoryName: 'Apple',
   basePrice: m('0.13'),
   effectiveCost: m('0.08'),
-  minProfit: null,
 };
 const standard: PricedGroup = { id: 1, name: 'Standard', discountPercent: '0.0000' };
 const wholesale: PricedGroup = { id: 2, name: 'Wholesale', discountPercent: '4.0000' };
@@ -57,7 +53,6 @@ const rule = (overrides: Partial<PricingRuleInput> = {}): PricingRuleInput => ({
   percent: '2.0000',
   fixed: '0.0000',
   rounding: 'none',
-  minProfit: '0.0000',
   priority: 100,
   isActive: true,
   startsAt: null,
@@ -86,11 +81,10 @@ describe('resolveServicePrice: the demo examples', () => {
     const result = resolve(att, standard);
     expect(result.price.toWire()).toBe('17.2800');
     expect(result.rawPrice.toWire()).toBe('17.2800');
-    expect(result.floor.toWire()).toBe('14.3100');
+    expect(result.floor.toWire()).toBe('13.5000');
     expect(result.clamped).toBe(false);
     expect(result.source).toBe('base');
     expect(result.cost.toWire()).toBe('13.5000');
-    expect(result.minProfit.toWire()).toBe('0.8100');
     expect(result.margin.toWire()).toBe('3.7800');
     expect(result.marginPct).toBe('21.8750');
     expect(result.steps.map((step) => [step.id, step.state])).toEqual([
@@ -171,23 +165,28 @@ describe('resolveServicePrice: the demo examples', () => {
     expect(result.rawPrice.toWire()).toBe('15.1234');
   });
 
-  it('raises a price under the floor to the floor and says so (iCloud check for VIP: 0.13 x 0.92 = 0.1196 is 0.12)', () => {
+  it('raises a price under the cost to the cost and says so (iCloud check for VIP: 0.13 x 0.92 = 0.1196 is 0.12)', () => {
     const rounded = resolve(icloud, vip);
     expect(rounded.price.toWire()).toBe('0.1200');
     expect(rounded.clamped).toBe(false);
     const clamped = resolve(icloud, vip, { groupPrice: '0.05' });
     expect(clamped.rawPrice.toWire()).toBe('0.0500');
-    expect(clamped.price.toWire()).toBe('0.1000');
-    expect(clamped.floor.toWire()).toBe('0.1000');
+    expect(clamped.price.toWire()).toBe('0.0800');
+    expect(clamped.floor.toWire()).toBe('0.0800');
     expect(clamped.clamped).toBe(true);
-    expect(clamped.margin.toWire()).toBe('0.0200');
-    expect(clamped.marginPct).toBe('20.0000');
+    // Sold at the cost: no profit, no loss.
+    expect(clamped.margin.toWire()).toBe('0.0000');
+    expect(clamped.marginPct).toBe('0.0000');
   });
 
-  it('a client price at the floor is not clamped (m1, iCloud check 0.10)', () => {
-    const result = resolve(icloud, standard, { clientPrice: '0.1' });
-    expect(result.price.toWire()).toBe('0.1000');
-    expect(result.clamped).toBe(false);
+  it('a client price at exactly the cost is not clamped (m1, iCloud check 0.08), one unit under is', () => {
+    const atCost = resolve(icloud, standard, { clientPrice: '0.08' });
+    expect(atCost.price.toWire()).toBe('0.0800');
+    expect(atCost.clamped).toBe(false);
+    const under = resolve(icloud, standard, { clientPrice: '0.0799' });
+    expect(under.rawPrice.toWire()).toBe('0.0799');
+    expect(under.price.toWire()).toBe('0.0800');
+    expect(under.clamped).toBe(true);
   });
 
   it('says "No cost on record" instead of a markup when the cost is zero', () => {
@@ -211,7 +210,7 @@ describe('the rule step', () => {
 
   it('takes a fixed amount off for a promo: p x (1 - pct) - fixed', () => {
     const result = resolve(att, standard, { rules: [rule({ kind: 'promo', percent: '10.0000', fixed: '1.0000' })] });
-    // 17.28 x 0.90 - 1 = 14.552, rounded to 14.55, which is the floor of 14.31 or more
+    // 17.28 x 0.90 - 1 = 14.552, rounded to 14.55, which is the floor of 13.50 or more
     expect(result.price.toWire()).toBe('14.5500');
     expect(result.steps[3]?.note).toBe('Carrier unlock promo -10% and -$1.00');
   });
@@ -308,16 +307,16 @@ describe('the rounding step', () => {
     expect(fixed.price.toWire()).toBe('15.2000');
   });
 
-  it('is clamped to the floor like any raw price', () => {
+  it('is clamped to the cost like any raw price', () => {
     const result = resolve(icloud, standard, {
       rules: [
-        rule({ scope: 'global', targetId: null, kind: 'discount', percent: '50.0000', rounding: 'nearest_0.10' }),
+        rule({ scope: 'global', targetId: null, kind: 'discount', percent: '50.0000', rounding: 'nearest_0.05' }),
       ],
     });
-    // 0.13 x 0.5 = 0.065, rounds to 0.07 in cents, to the nearest 0.10 is 0.10, which equals the floor
-    expect(result.rawPrice.toWire()).toBe('0.1000');
-    expect(result.price.toWire()).toBe('0.1000');
-    expect(result.clamped).toBe(false);
+    // 0.13 x 0.5 = 0.065, rounds to 0.07 in cents, to the nearest 0.05 is 0.05, which is under the cost 0.08
+    expect(result.rawPrice.toWire()).toBe('0.0500');
+    expect(result.price.toWire()).toBe('0.0800');
+    expect(result.clamped).toBe(true);
   });
 
   it('applyRounding follows the rules of the three styles', () => {
@@ -333,57 +332,66 @@ describe('the rounding step', () => {
   });
 });
 
-describe('the minimum profit and the floor', () => {
-  it("uses the service's own minimum profit first", () => {
-    const hungry = rule({ minProfit: '5.0000' });
-    const quote = floorFor(att, 1, [hungry], AT);
-    expect(quote.minProfit.toWire()).toBe('0.8100');
-    expect(quote.floor.toWire()).toBe('14.3100');
+describe('the floor is the effective cost (decision 081)', () => {
+  it('is the cost, whatever the group, the rules or the date', () => {
+    const rules = [rule({ scope: 'global', targetId: null }), rule({ scope: 'category', targetId: icloud.categoryId })];
+    for (const group of [null, standard, wholesale, vip]) {
+      expect(resolve(icloud, group, { rules }).floor.toWire()).toBe('0.0800');
+      expect(resolve(att, group, { rules }).floor.toWire()).toBe('13.5000');
+    }
+    expect(resolve(att, standard, { at: new Date('2030-01-01T00:00:00.000Z') }).floor.toWire()).toBe('13.5000');
   });
 
-  it('then the first matching rule in resolver order that sets one, skipping rules without', () => {
-    const noProfit = rule({ id: 401, scope: 'service', targetId: icloud.id, minProfit: '0.0000' });
-    const category = rule({ id: 402, scope: 'category', targetId: icloud.categoryId, minProfit: '0.0500' });
-    const global = rule({ id: 403, scope: 'global', targetId: null, minProfit: '0.2000' });
-    expect(floorFor(icloud, 1, [global, category, noProfit], AT).minProfit.toWire()).toBe('0.0500');
-    expect(floorFor(icloud, 1, [global], AT).minProfit.toWire()).toBe('0.2000');
-    expect(ruleMinProfit(orderedRules([global, category], icloud, 1, AT))?.toWire()).toBe('0.0500');
+  it('is what floorPrice gives: the cost itself, with no profit added', () => {
+    expect(floorPrice(m('13.5')).toWire()).toBe('13.5000');
+    expect(floorPrice(m('0.08')).toWire()).toBe('0.0800');
+    expect(resolve(att, standard).floor.toWire()).toBe(floorPrice(att.effectiveCost).toWire());
+    expect(resolve(icloud, standard).floor.toWire()).toBe(floorPrice(icloud.effectiveCost).toWire());
   });
 
-  it('then the default policy: max(round(6 % of the cost, 2), 0.02)', () => {
-    expect(floorFor(icloud, 1, [], AT).minProfit.toWire()).toBe('0.0200');
-    expect(floorFor({ ...icloud, effectiveCost: m('9.8') }, 1, [], AT).minProfit.toWire()).toBe('0.5900');
+  it('clamps the resolved price to the cost, not above it', () => {
+    // A promo of $0.06 takes 0.13 to 0.07, which is under the cost 0.08.
+    const under = resolve(icloud, standard, {
+      rules: [
+        rule({ scope: 'category', targetId: icloud.categoryId, kind: 'promo', percent: '0.0000', fixed: '0.0600' }),
+      ],
+    });
+    expect(under.rawPrice.toWire()).toBe('0.0700');
+    expect(under.price.toWire()).toBe('0.0800');
+    expect(under.clamped).toBe(true);
+    // 0.13 - 0.05 = 0.08 is exactly the cost: kept as it is.
+    const exact = resolve(icloud, standard, {
+      rules: [
+        rule({ scope: 'category', targetId: icloud.categoryId, kind: 'promo', percent: '0.0000', fixed: '0.0500' }),
+      ],
+    });
+    expect(exact.rawPrice.toWire()).toBe('0.0800');
+    expect(exact.price.toWire()).toBe('0.0800');
+    expect(exact.clamped).toBe(false);
   });
 
-  it('counts the rules of the merchant group only when there is a merchant group', () => {
-    const forGroup = rule({ scope: 'category', targetId: icloud.categoryId, groupId: 2, minProfit: '0.3000' });
-    expect(floorFor(icloud, null, [forGroup], AT).minProfit.toWire()).toBe('0.0200');
-    expect(floorFor(icloud, 1, [forGroup], AT).minProfit.toWire()).toBe('0.0200');
-    expect(floorFor(icloud, 2, [forGroup], AT).minProfit.toWire()).toBe('0.3000');
-  });
-
-  it('clamps the resolved price to the floor the rules set', () => {
-    const rich = rule({ scope: 'category', targetId: icloud.categoryId, minProfit: '0.1000' });
-    const result = resolve(icloud, standard, { rules: [rich] });
-    expect(result.floor.toWire()).toBe('0.1800');
-    expect(result.price.toWire()).toBe('0.1800');
+  it('is 0.0001 for a service that costs nothing, so a price never goes to zero', () => {
+    const free = { ...icloud, effectiveCost: m('0') };
+    expect(floorPrice(free.effectiveCost).toWire()).toBe('0.0001');
+    const result = resolve(free, standard, { groupPrice: '0' });
+    expect(result.floor.toWire()).toBe('0.0001');
+    expect(result.rawPrice.toWire()).toBe('0.0000');
+    expect(result.price.toWire()).toBe('0.0001');
     expect(result.clamped).toBe(true);
+    expect(result.margin.toWire()).toBe('0.0001');
+    // A discount rule that takes the shop price to zero is raised the same way.
+    const discounted = resolve(free, standard, {
+      rules: [rule({ scope: 'category', targetId: icloud.categoryId, kind: 'discount', percent: '100.0000' })],
+    });
+    expect(discounted.price.toWire()).toBe('0.0001');
+    expect(discounted.clamped).toBe(true);
   });
 });
 
-describe('floor messages and the storefront floor', () => {
-  it('words the refusal as the console shows it', () => {
-    expect(belowFloorMessage(m('13.5'), m('0.81'))).toBe(
-      'Below the floor of $14.31 (cost $13.50 plus $0.81 minimum profit).',
-    );
-    expect(belowFloorMessage(m('0.0825'), m('0.02'))).toBe(
-      'Below the floor of $0.1025 (cost $0.0825 plus $0.02 minimum profit).',
-    );
-  });
-
-  it('is max(round(base x 1.10, 2), floor)', () => {
-    expect(storefrontFloor(m('17.28'), m('14.31')).toWire()).toBe('19.0100');
-    expect(storefrontFloor(m('1.00'), m('2.50')).toWire()).toBe('2.5000');
-    expect(storefrontFloor(m('0.13'), m('0.10')).toWire()).toBe('0.1400');
+describe('belowCostMessage', () => {
+  it('words the refusal as the console shows it under the price field', () => {
+    expect(belowCostMessage(m('13.5'))).toBe('Below the cost of $13.50. Enter the cost or more.');
+    expect(belowCostMessage(m('0.0825'))).toBe('Below the cost of $0.0825. Enter the cost or more.');
+    expect(belowCostMessage(m('0'))).toBe('Below the cost of $0.00. Enter the cost or more.');
   });
 });

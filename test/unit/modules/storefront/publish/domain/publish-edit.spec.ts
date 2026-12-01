@@ -2,7 +2,7 @@
 // refusals with their field and code, the flags and the tick after an edit, a reset, and a bulk change of the facts.
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
-import { evaluateRetailRule } from '@src/modules/catalog';
+import { evaluateRetailRule, floorPrice } from '@src/modules/catalog';
 import {
   BLOCK_SENTENCES,
   type EditWorld,
@@ -19,9 +19,9 @@ import type { PriceNow, PublishFacts } from '@src/modules/storefront/publish/dom
 
 const m = (value: string) => Money.of(value);
 
-/** The service now: cost 10.0000, floor 11.66, no retail price, an IMEI +30 % rule (13.99). */
+/** The service now: cost 10.0000, floor 10.00 (the cost, decision 081), no retail price, an IMEI +30 % rule (13.99). */
 function price(overrides: Partial<PriceNow> = {}): PriceNow {
-  const quote = { cost: m('10'), floor: m('11.66') };
+  const quote = { cost: m('10'), floor: floorPrice(m('10')) };
   return {
     ...quote,
     stored: { price: null, following: false },
@@ -255,15 +255,17 @@ describe('editRow: the price keys', () => {
     expect(out.state).toBe('ready');
   });
 
-  it("refuses a typed price of zero or less, and one under the floor of now, on the field with the listing route's words", () => {
+  it("refuses a typed price of zero or less, and one under the cost of now, on the field with the listing route's words", () => {
     expect(refused(row(), { retailPrice: '0.0000' })).toEqual([
       { field: 'retailPrice', code: 'invalid', message: 'Enter a price greater than zero.' },
     ]);
     expect(refused(row(), { retailPrice: '-1.0000' })[0]).toMatchObject({ code: 'invalid' });
-    expect(refused(row(), { retailPrice: '11.0000' })).toEqual([
-      { field: 'retailPrice', code: 'below_floor', message: 'Below the storefront floor of $11.66.' },
+    expect(refused(row(), { retailPrice: '9.9900' })).toEqual([
+      { field: 'retailPrice', code: 'below_floor', message: 'Below the cost of $10.00. Enter the cost or more.' },
     ]);
-    expect(stored(row(), { retailPrice: '11.6600' }).priceMode).toBe('manual');
+    // The cost itself is accepted.
+    expect(stored(row(), { retailPrice: '10.0000' }).priceMode).toBe('manual');
+    expect(stored(row(), { retailPrice: '10.0100' }).priceMode).toBe('manual');
   });
 
   it('stores the rule over the typed price the service has now as the price to replace, and none when there is no typed price', () => {
@@ -310,8 +312,8 @@ describe('editRow: the price keys', () => {
     });
   });
 
-  it('blocks a typed price that fell under a floor that rose, and says nothing is changed for staff', () => {
-    const risen = world({ price: price({ floor: m('15') }) });
+  it('blocks a typed price that fell under a cost that rose, and says nothing is changed for staff', () => {
+    const risen = world({ price: price({ cost: m('15'), floor: m('15') }) });
     const out = stored(row({ priceMode: 'manual', priceOverride: '12.0000' }), { brand: 'Apple' }, risen);
     expect(out).toMatchObject({
       state: 'blocked',

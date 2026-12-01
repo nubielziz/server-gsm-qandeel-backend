@@ -74,7 +74,7 @@ afterAll(async () => {
 const db = async () => (await testDb()).db;
 const m = (value: string) => Money.of(value);
 
-/** IMEI +30 %, ends in .99 from $5, limit 25 %: cost 10.0000 (floor 11.66) gives 13.99. */
+/** IMEI +30 %, ends in .99 from $5, limit 25 %: cost 10.0000 (floor 10.00, the cost) gives 13.99. */
 const IMEI_30 = { scope: 'type', serviceType: 'imei', percent: '30', rounding: 'ends_99' } as const;
 const createRule = async (body: Record<string, unknown> = IMEI_30) => {
   const res = await admin.post('/admin/retail-price-rules', body);
@@ -96,7 +96,7 @@ async function world(): Promise<World> {
 }
 
 /**
- * A Quick add service: cost 10.0000 (or `cost`), base price cost + 6 %, no own minimum profit (storefront floor 11.66 at cost 10),
+ * A Quick add service: cost 10.0000 (or `cost`), base price cost + 6 % (the suggested price of an import), the storefront floor the cost,
  * fulfilled automatically through an active link to an active supplier. `importedCost` is `services.cost` (the effective cost
  * never falls under it).
  */
@@ -426,7 +426,7 @@ describe('ListingPublisher: one service', () => {
 });
 
 describe('ListingPublisher: the price table of apply', () => {
-  it('manual: writes the typed price over a following one and stops following; under the floor of now it refuses below_floor', async () => {
+  it('manual: writes the typed price over a following one and stops following; under the cost of now it refuses below_floor', async () => {
     const w = await world();
     const rule = await createRule();
     const one = await service(w);
@@ -437,14 +437,14 @@ describe('ListingPublisher: the price table of apply', () => {
     expect(await retailOf(w, one.id)).toBe('15.0000');
     expect(await followOf(one.id)).toBeUndefined();
 
-    // A typed price that fell under the floor since the preview: the cost rose to 12.50, the floor to 12.50 + 0.75 = 13.25.
+    // A typed price that fell under the floor since the preview: the cost rose to 12.50, and the floor with it (decision 081).
     const two = await service(w);
     const typed = await preparedInput(t, two.id, { price: { mode: 'manual', override: m('12') } });
     await syncCost(two.id, two.supplierServiceId, '12.5000');
     expect(await publishNothing(typed)).toEqual({
       result: 'refused',
       reason: 'below_floor',
-      detail: 'Below the storefront floor of $13.25.',
+      detail: 'Below the cost of $12.50. Enter the cost or more.',
     });
   });
 
@@ -537,7 +537,7 @@ describe('ListingPublisher: the publish limit', () => {
     const input = await preparedInput(t, one.id);
     await syncCost(one.id, one.supplierServiceId, '11.0000');
     const outcome = published(await publishOne(t, input));
-    // 11 x 1.30 = 14.30, then 14.99; the new floor is max(10.60 x 1.10, 11 + 0.66) = 11.66.
+    // 11 x 1.30 = 14.30, then 14.99; the new floor is the new cost, 11.
     expect(outcome.price.toWire()).toBe('14.9900');
     expect(outcome.detail).toBe('The price is $14.99, not the $13.99 of the preview.');
     const quote = (await t.app.get(RetailPrices).quotes(await db(), [one.id])).get(one.id)!;
@@ -1334,10 +1334,10 @@ describe('ListingPublisher: concurrency', () => {
     for (const [index, id] of ids.entries()) {
       const outcome = published(outcomes[index] as PublishOutcome);
       const follow = await followOf(id);
-      // The price and the cost it was worked out from agree: 13.99 at 10.00, 14.99 at 11.00 (the floor is 11.66 at both).
+      // The price and the cost it was worked out from agree: 13.99 at 10.00, 14.99 at 11.00 (the floor is the cost, 10.00 or 11.00).
       expect(['10.0000', '11.0000']).toContain(follow!.appliedCost);
       expect(outcome.price.toWire()).toBe(follow!.appliedCost === '10.0000' ? '13.9900' : '14.9900');
-      expect(outcome.price.cmp(m('11.66'))).toBeGreaterThanOrEqual(0);
+      expect(outcome.price.cmp(m(follow!.appliedCost))).toBeGreaterThanOrEqual(0);
     }
   });
 });

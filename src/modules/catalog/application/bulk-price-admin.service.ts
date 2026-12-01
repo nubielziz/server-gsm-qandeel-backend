@@ -1,8 +1,7 @@
 // BulkPriceAdminService: the use cases of the bulk price change (POST /admin/services/bulk-price/preview and /apply, map domain
 // B, stage 4): the new base price of every service in a category or a ticked set, shown first and then written.
-import { Inject, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { CLOCK, type Clock } from '../../../common/clock';
 import { AppError } from '../../../common/errors';
 import { Money } from '../../../common/money';
 import { type DbExecutor, DbService, schema as s } from '../../../infra/db';
@@ -72,7 +71,6 @@ export class BulkPriceAdminService {
     private readonly db: DbService,
     private readonly audit: AuditService,
     private readonly priceVersion: CatalogPriceVersion,
-    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   /**
@@ -148,7 +146,7 @@ export class BulkPriceAdminService {
   private async plan(db: DbExecutor, scope: Scope, input: BulkPriceInput): Promise<{ lines: BulkPriceLine[] }> {
     const amount = readBulkAmount(input.change.value);
     if ('problem' in amount) throw invalid('amount', amount.problem);
-    const rows: ServiceRow[] = await findServiceRowsInScope(db, scope, this.clock.now());
+    const rows: ServiceRow[] = await findServiceRowsInScope(db, scope);
     const lines = rows.map((row): BulkPriceLine => {
       const next = bulkNewPrice(Money.of(row.service.basePrice), input.change.type, amount.value);
       if (!next.isPositive()) throw invalid('amount', `The change would make ${row.service.name} free.`);

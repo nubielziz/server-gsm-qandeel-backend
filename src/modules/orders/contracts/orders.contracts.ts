@@ -35,7 +35,7 @@ const SNAPSHOT = {
   source: 'base',
   price: '16.2600',
   rawPrice: '16.2600',
-  floor: '14.3100',
+  floor: '13.5000',
   clamped: false,
   ruleId: null,
   fx: 1,

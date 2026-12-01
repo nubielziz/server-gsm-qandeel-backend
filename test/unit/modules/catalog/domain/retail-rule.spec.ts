@@ -6,7 +6,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Money } from '@src/common/money';
 import { RETAIL_ROUNDINGS, type RetailRounding } from '@src/modules/catalog/db/schema';
-import { storefrontFloor } from '@src/modules/catalog/domain/price-resolution';
 import {
   type PickableRetailRule,
   type RetailRuleFigures,
@@ -16,15 +15,9 @@ import {
   retailRuleTargetProblems,
   ruleLabel,
 } from '@src/modules/catalog/domain/retail-rule';
-import { defaultMinProfit } from '@src/modules/catalog/domain/service-figures';
+import { floorPrice } from '@src/modules/catalog/domain/service-figures';
 
 const m = (value: string) => Money.of(value);
-
-/** The storefront floor of a Quick add service under the default policy: base = cost + 6 % (at least 0.02), floor of both. */
-function defaultFloor(cost: Money): Money {
-  const minProfit = defaultMinProfit(cost);
-  return storefrontFloor(cost.add(minProfit), cost.add(minProfit));
-}
 
 const rule = (
   percent: string,
@@ -38,26 +31,38 @@ const rule = (
   ...extra,
 });
 
-/** The price a rule gives a cost under the default floor, as wire text (or `no_cost`). */
+/** The price a rule gives a cost under the real floor (the cost itself, decision 081) or the floor given, as wire text (or `no_cost`). */
 function priceOf(cost: string, figures: RetailRuleFigures, floor?: string): string {
-  const quote = { cost: m(cost), floor: floor === undefined ? defaultFloor(m(cost)) : m(floor) };
+  const quote = { cost: m(cost), floor: floor === undefined ? floorPrice(m(cost)) : m(floor) };
   const result = evaluateRetailRule(figures, quote);
   return result.kind === 'price' ? result.price.toWire() : result.kind;
 }
 
 describe('evaluateRetailRule: the worked numbers of plan 31 section 3.3', () => {
-  it('reads the default floors the plan names', () => {
-    expect(defaultFloor(m('10')).toWire()).toBe('11.6600');
-    expect(defaultFloor(m('0.50')).toWire()).toBe('0.5800');
-    expect(defaultFloor(m('0.0030')).toWire()).toBe('0.0300');
+  it('reads the floors: the cost itself, and 0.0001 for a cost of 0 (decision 081, no 1.10 x base price)', () => {
+    expect(floorPrice(m('10')).toWire()).toBe('10.0000');
+    expect(floorPrice(m('0.50')).toWire()).toBe('0.5000');
+    expect(floorPrice(m('0.0030')).toWire()).toBe('0.0030');
+    expect(floorPrice(m('0')).toWire()).toBe('0.0001');
   });
 
   it('cost 10.0000, +30 %, ends_99: 13.00, then 13.99', () => {
-    const result = evaluateRetailRule(rule('30', 'ends_99'), { cost: m('10'), floor: m('11.66') });
+    const result = evaluateRetailRule(rule('30', 'ends_99'), { cost: m('10'), floor: floorPrice(m('10')) });
     expect(result).toEqual({ kind: 'price', price: m('13.99'), raw: m('13'), atFloor: false });
   });
 
-  it('cost 10.0000, +10 %: 11.00 is lifted to the floor 11.66, then 11.99 (atFloor)', () => {
+  it('cost 10.0000, +10 %: 11.00 is above the floor (the cost), so it is not lifted: 11.99', () => {
+    const result = evaluateRetailRule(rule('10', 'ends_99'), { cost: m('10'), floor: floorPrice(m('10')) });
+    expect(result).toEqual({ kind: 'price', price: m('11.99'), raw: m('11'), atFloor: false });
+  });
+
+  it('cost 10.0000, +0 %: the raw price is the floor itself, so it is kept (at the cost is accepted, not lifted)', () => {
+    const result = evaluateRetailRule(rule('0', 'cent'), { cost: m('10'), floor: floorPrice(m('10')) });
+    expect(result).toEqual({ kind: 'price', price: m('10'), raw: m('10'), atFloor: false });
+    expect(priceOf('10', rule('0', 'ends_99'))).toBe('10.9900');
+  });
+
+  it('a floor above the raw price still lifts it: the evaluator honours the floor it is given (here 11.66)', () => {
     const result = evaluateRetailRule(rule('10', 'ends_99'), { cost: m('10'), floor: m('11.66') });
     expect(result).toEqual({ kind: 'price', price: m('11.99'), raw: m('11'), atFloor: true });
   });
@@ -75,25 +80,27 @@ describe('evaluateRetailRule: the worked numbers of plan 31 section 3.3', () => 
     expect(priceOf('10', rule('0', 'ends_99', { fixed: m('7.995') }), '1')).toBe('18.9900');
   });
 
-  it('cost 0.50 (floor 0.58), +30 %: 0.65, under roundFrom so no .99', () => {
+  it('cost 0.50 (floor 0.50), +30 %: 0.65, under roundFrom so no .99', () => {
     expect(priceOf('0.50', rule('30', 'ends_99'))).toBe('0.6500');
   });
 
-  it('cost 0.0030 (floor 0.03), +30 %: 0.0039 is lifted to 0.03', () => {
-    const result = evaluateRetailRule(rule('30', 'ends_99'), { cost: m('0.003'), floor: m('0.03') });
-    expect(result).toEqual({ kind: 'price', price: m('0.03'), raw: m('0.0039'), atFloor: true });
+  it('cost 0.0030 (floor 0.0030), +30 %: 0.0039 is above the floor, and rounded up to the cent 0.01', () => {
+    const result = evaluateRetailRule(rule('30', 'ends_99'), { cost: m('0.003'), floor: floorPrice(m('0.003')) });
+    expect(result).toEqual({ kind: 'price', price: m('0.01'), raw: m('0.0039'), atFloor: false });
   });
 
   it('cost 0.011, +30 % and fixed 0.50: 0.5143, then 0.52 (rounded up to the cent)', () => {
     const result = evaluateRetailRule(rule('30', 'ends_99', { fixed: m('0.5') }), {
       cost: m('0.011'),
-      floor: defaultFloor(m('0.011')),
+      floor: floorPrice(m('0.011')),
     });
     expect(result).toEqual({ kind: 'price', price: m('0.52'), raw: m('0.5143'), atFloor: false });
   });
 
   it('cost 0 gives no price', () => {
-    expect(evaluateRetailRule(rule('30', 'ends_99'), { cost: m('0'), floor: m('0.02') })).toEqual({ kind: 'no_cost' });
+    expect(evaluateRetailRule(rule('30', 'ends_99'), { cost: m('0'), floor: floorPrice(m('0')) })).toEqual({
+      kind: 'no_cost',
+    });
   });
 
   it('refuses a negative cost', () => {
@@ -149,8 +156,8 @@ describe('evaluateRetailRule: roundFrom, fixed alone and the limits', () => {
 
   it('a fixed amount alone (0 %) is added to the cost', () => {
     expect(priceOf('20', rule('0', 'cent', { fixed: m('2.5') }), '1')).toBe('22.5000');
-    // Under the default policy the floor (23.32) wins over cost 20 + 2.50.
-    expect(priceOf('20', rule('0', 'cent', { fixed: m('2.5') }))).toBe('23.3200');
+    // With the real floor (the cost, 20) it is the same: the floor is under cost 20 + 2.50.
+    expect(priceOf('20', rule('0', 'cent', { fixed: m('2.5') }))).toBe('22.5000');
   });
 
   it('works at the limits: +1000 % and the largest fixed amount, exactly', () => {
@@ -187,7 +194,7 @@ describe('evaluateRetailRule: properties over the 1157 costs of the fixture (mad
       it(`${rounding}, +${percent} %: at or above the floor and raw, whole cents, never lower for a higher cost`, () => {
         let previous: Money | undefined;
         for (const cost of costs) {
-          const floor = defaultFloor(cost);
+          const floor = floorPrice(cost);
           const result = evaluateRetailRule(rule(percent, rounding), { cost, floor });
           if (result.kind !== 'price') throw new Error(`no price for ${cost.toWire()}`);
           expect(result.price.cmp(floor)).toBeGreaterThanOrEqual(0);

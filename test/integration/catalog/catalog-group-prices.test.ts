@@ -1,5 +1,6 @@
-// Integration tests of PUT /admin/services/:id/group-prices (feature 4b): replace-all, the floors (merchant group rows and the
-// storefront row, unchanged rows included), repeated and unknown groups, 404, permissions, audit and the price version.
+// Integration tests of PUT /admin/services/:id/group-prices (feature 4b): replace-all, the floor (the effective cost, decision 081, for
+// merchant group rows and the storefront row alike, unchanged rows included), repeated and unknown groups, 404, permissions, audit and
+// the price version.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { schema as s } from '@src/infra/db';
@@ -80,7 +81,7 @@ describe('PUT /admin/services/:id/group-prices', () => {
     expect(await stored(serviceId)).toEqual([]);
   });
 
-  it('refuses a merchant group price under its floor with the demo wording on prices.N.price, and saves nothing', async () => {
+  it('refuses a merchant group price under the cost with the one wording on prices.N.price, and saves nothing', async () => {
     const { db } = await testDb();
     const groups = await insertDemoGroups(db);
     const { serviceId } = await insertAtt(db);
@@ -88,7 +89,7 @@ describe('PUT /admin/services/:id/group-prices', () => {
 
     const res = await put(serviceId, [
       { groupId: groups.standard, price: '17.0000' },
-      { groupId: groups.wholesale, price: '14.3000' },
+      { groupId: groups.wholesale, price: '13.4900' },
     ]);
     expect(res.status).toBe(422);
     expect(res.body.code).toBe('VALIDATION_FAILED');
@@ -96,49 +97,62 @@ describe('PUT /admin/services/:id/group-prices', () => {
       {
         field: 'prices.1.price',
         code: 'invalid',
-        message: 'Below the floor of $14.31 (cost $13.50 plus $0.81 minimum profit).',
+        message: 'Below the cost of $13.50. Enter the cost or more.',
       },
     ]);
     expect(await stored(serviceId)).toEqual([{ groupId: groups.vip, price: '15.9000' }]);
     expect(await auditRows()).toHaveLength(0);
   });
 
-  it('holds a group to its own floor: a rule that asks for a minimum profit for that group only', async () => {
+  it('holds every group to the cost alone: the minimum profit of the service or of a rule counts for nothing', async () => {
     const { db } = await testDb();
     const groups = await insertDemoGroups(db);
-    const { categoryId, serviceId } = await insertAtt(db, { minProfit: null });
+    const { categoryId, serviceId } = await insertAtt(db, { minProfit: '2.0000' });
     await insertRule(db, { scope: 'category', targetId: categoryId, groupId: groups.vip, minProfit: '3' });
 
-    const res = await put(serviceId, [
-      { groupId: groups.standard, price: '14.3000' },
-      { groupId: groups.vip, price: '15.0000' },
+    // At the cost (13.50) every group is accepted, whatever the old figures stored say.
+    const accepted = await put(serviceId, [
+      { groupId: groups.standard, price: '13.5000' },
+      { groupId: groups.vip, price: '13.5000' },
     ]);
-    // Standard: default policy 6 % of 13.50 = 0.81, floor 14.31 (14.30 is under it); VIP: 13.50 + 3.00 = 16.50.
+    expect(accepted.status).toBe(200);
+    expect(await stored(serviceId)).toEqual([
+      { groupId: groups.standard, price: '13.5000' },
+      { groupId: groups.vip, price: '13.5000' },
+    ]);
+
+    // One cent under, every group is refused with the same sentence.
+    const res = await put(serviceId, [
+      { groupId: groups.standard, price: '13.4900' },
+      { groupId: groups.vip, price: '13.4900' },
+    ]);
     expect(res.status).toBe(422);
     expect(res.body.errors.map((error: { field: string; message: string }) => [error.field, error.message])).toEqual([
-      ['prices.0.price', 'Below the floor of $14.31 (cost $13.50 plus $0.81 minimum profit).'],
-      ['prices.1.price', 'Below the floor of $16.50 (cost $13.50 plus $3.00 minimum profit).'],
+      ['prices.0.price', 'Below the cost of $13.50. Enter the cost or more.'],
+      ['prices.1.price', 'Below the cost of $13.50. Enter the cost or more.'],
     ]);
   });
 
-  it('holds the storefront row to max(round(base x 1.10, 2), floor) and checks unchanged rows too', async () => {
+  it('holds the storefront row to the cost like any group (no 1.10 x base price), and checks unchanged rows too', async () => {
     const { db } = await testDb();
     const groups = await insertDemoGroups(db);
     const { serviceId } = await insertAtt(db);
-    // Stored before, under today's storefront floor of 19.01: re-sending it unchanged is refused.
-    await insertGroupPrice(db, serviceId, groups.retail, '18.0000');
+    // Stored before, under today's cost of 13.50: re-sending it unchanged is refused.
+    await insertGroupPrice(db, serviceId, groups.retail, '13.0000');
 
-    const refused = await put(serviceId, [{ groupId: groups.retail, price: '18.0000' }]);
+    const refused = await put(serviceId, [{ groupId: groups.retail, price: '13.0000' }]);
     expect(refused.status).toBe(422);
     expect(refused.body.errors).toEqual([
-      { field: 'prices.0.price', code: 'invalid', message: 'Below the storefront floor of $19.01.' },
+      { field: 'prices.0.price', code: 'invalid', message: 'Below the cost of $13.50. Enter the cost or more.' },
     ]);
 
-    const accepted = await put(serviceId, [{ groupId: groups.retail, price: '19.0100' }]);
+    // The cost itself is accepted, far under the old 1.10 x base price of 19.01.
+    const accepted = await put(serviceId, [{ groupId: groups.retail, price: '13.5000' }]);
     expect(accepted.status).toBe(200);
+    expect(await stored(serviceId)).toEqual([{ groupId: groups.retail, price: '13.5000' }]);
   });
 
-  it('names the later occurrence of a repeated group and an unknown group, together with floor problems', async () => {
+  it('names the later occurrence of a repeated group and an unknown group, together with cost problems', async () => {
     const { db } = await testDb();
     const groups = await insertDemoGroups(db);
     const { serviceId } = await insertAtt(db);
@@ -150,7 +164,7 @@ describe('PUT /admin/services/:id/group-prices', () => {
     ]);
     expect(res.status).toBe(422);
     expect(res.body.errors.map((error: { field: string; message: string }) => [error.field, error.message])).toEqual([
-      ['prices.1.price', 'Below the floor of $14.31 (cost $13.50 plus $0.81 minimum profit).'],
+      ['prices.1.price', 'Below the cost of $13.50. Enter the cost or more.'],
       ['prices.2.groupId', 'Listed twice'],
       ['prices.3.groupId', 'This group does not exist.'],
     ]);

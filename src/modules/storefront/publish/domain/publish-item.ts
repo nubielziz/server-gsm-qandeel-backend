@@ -362,7 +362,7 @@ export interface PriceRow extends PriceChoice {
 export interface PriceNow {
   /** The effective cost of now. */
   readonly cost: Money;
-  /** The storefront floor of now. */
+  /** The storefront floor of now: the effective cost (decision 081). */
   readonly floor: Money;
   /** The stored retail price and whether it follows a rule. */
   readonly stored: StoredRetailPrice;

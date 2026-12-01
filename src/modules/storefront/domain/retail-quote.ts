@@ -17,8 +17,8 @@ export interface Amounts {
 /**
  * The retail price the shop charges for one unit: the larger of the staff retail price and the storefront floor, in whole cents.
  *
- * Why: RESOLUTIONS b2c-7 and catalog-12: a retail price is never under the floor, and the floor of the storefront group is
- * `max(round(base price x 1.10, 2), effective cost + minimum profit)`. The floor comes from catalog's `RetailPrices.quotes`
+ * Why: RESOLUTIONS b2c-7 and catalog-12, decision 081: a retail price is never under the floor, and the floor of the storefront
+ * group is the effective cost (no 1.10 x base price and no minimum profit above it). The floor comes from catalog's `RetailPrices.quotes`
  * (the function the console's listing admin uses), so a cost rise or a later edit can never sell under it and the console and
  * the checkout always agree. A floor-clamped price can carry four decimals and a buyer is charged cents, so the price is
  * rounded UP to the cent (MISMATCHES B169's open point, closed by feature 16): what is shown and charged is never below it.

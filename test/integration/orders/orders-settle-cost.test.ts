@@ -72,7 +72,6 @@ async function route(credit = '13.5000') {
     cost: credit,
     effectiveCost: credit,
     basePrice: '17.2800',
-    minProfit: '0.8100',
   });
   await linkService(world.db, serviceId, supplierId, { credit });
   return { supplierId, serviceId };

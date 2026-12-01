@@ -54,7 +54,7 @@ export class ServicePriceGridService {
     const db = this.db.db;
     const at = this.clock.now();
     // No attention reasons: the grid has no `needsAttention` filter, so none is read.
-    const { rows, total } = await listServiceRows(db, query, at, []);
+    const { rows, total } = await listServiceRows(db, query, []);
     const ids = rows.map((row) => row.service.id);
     const [context, chains, sources] = await Promise.all([
       this.resolver.context(db, { serviceIds: ids, at }),

@@ -16,6 +16,7 @@ export interface ResolutionView {
   readonly clamped: boolean;
   readonly source: 'client' | 'group' | 'base';
   readonly cost: string;
+  /** Always `0.0000`: no minimum profit counts any more (decision 081); the field stays for the console's shape. */
   readonly minProfit: string;
   readonly margin: string;
   readonly marginPct: string;
@@ -86,7 +87,7 @@ export class PricingResolveService {
       clamped: own.clamped,
       source: own.source,
       cost: own.cost.toWire(),
-      minProfit: own.minProfit.toWire(),
+      minProfit: '0.0000',
       margin: own.margin.toWire(),
       marginPct: own.marginPct,
       steps: [...own.steps],

@@ -8,9 +8,9 @@ import {
   type PriceResolution,
   type PricedGroup,
   type PricedService,
-  floorFor,
   resolveServicePrice,
 } from '../domain/price-resolution';
+import { floorPrice } from '../domain/service-figures';
 import { type LoadedPricing, type PricedGroupRow, loadPricing } from '../infra/pricing-data.repository';
 import type { Money } from '../../../common/money';
 
@@ -32,16 +32,15 @@ export interface ContextOptions {
   readonly at?: Date;
 }
 
-/** The floor of a service for a group. */
+/** The cost of a service and the lowest price it may be sold at (decision 081: the same for every group). */
 export interface FloorQuote {
   readonly cost: Money;
-  readonly minProfit: Money;
   readonly floor: Money;
 }
 
 /**
  * Loaded pricing data with the resolution functions on top, so one load answers many questions (the price for a merchant and
- * for every other group; the floors of the rows of a group-price save).
+ * for every other group; the floor of a group-price save).
  *
  * Why: the admin resolve page, the client price list and the catalog lists ask several questions about the same services;
  * loading once keeps them to a fixed number of queries.
@@ -127,19 +126,15 @@ export class PricingContext {
   }
 
   /**
-   * The floor of a service for a group: effective cost plus the minimum profit that counts for that group.
+   * The floor of a service: its effective cost, whatever the group (decision 081).
    *
    * @param serviceId the service
-   * @param groupId the merchant group, or `null` without a merchant
-   * @param ownMinProfit the service's own minimum profit to use instead of the stored one (`null` = none, so rules and the
-   *   default policy decide); leave it out to use the stored one. A service edit that changes `minProfit` asks with the new value.
-   * @returns the cost, minimum profit and floor, or `undefined` when the service is unknown or archived
+   * @returns the cost and the floor, or `undefined` when the service is unknown or archived
    */
-  floor(serviceId: number, groupId: number | null, ownMinProfit?: Money | null): FloorQuote | undefined {
+  floor(serviceId: number): FloorQuote | undefined {
     const service = this.data.services.get(serviceId);
     if (!service) return undefined;
-    const subject = ownMinProfit === undefined ? service : { ...service, minProfit: ownMinProfit };
-    return { cost: service.effectiveCost, ...floorFor(subject, groupId, this.data.rules, this.at) };
+    return { cost: service.effectiveCost, floor: floorPrice(service.effectiveCost) };
   }
 }
 
@@ -207,19 +202,13 @@ export class PriceResolver {
   }
 
   /**
-   * The floor of a service for a group (and the storefront's b2c_retail group), the same function checkout and the listing
-   * edits use.
+   * The floor of a service.
    *
    * @param db the database or the caller's transaction
    * @param serviceId the service
-   * @param groupId the merchant group, or `null` without a merchant
-   * @param at the moment rule windows are judged at (default: the clock's now)
-   * @returns the cost, minimum profit and floor, or `undefined` when the service is unknown or archived
+   * @returns the cost and the floor, or `undefined` when the service is unknown or archived
    */
-  async floor(db: DbExecutor, serviceId: number, groupId: number | null, at?: Date): Promise<FloorQuote | undefined> {
-    return (await this.context(db, { serviceIds: [serviceId], ...(at === undefined ? {} : { at }) })).floor(
-      serviceId,
-      groupId,
-    );
+  async floor(db: DbExecutor, serviceId: number): Promise<FloorQuote | undefined> {
+    return (await this.context(db, { serviceIds: [serviceId] })).floor(serviceId);
   }
 }

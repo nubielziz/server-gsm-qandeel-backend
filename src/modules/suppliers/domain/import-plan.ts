@@ -1,5 +1,5 @@
 // The rules of the supplier import (resolutions orders-suppliers-10, catalog-9, decisions 042 and 071): what a picked supplier service becomes in our
-// catalog, how its custom fields map to ours and what the item costs. Pure (the suggested price needs the catalog's default minimum profit: the use case computes it).
+// catalog, how its custom fields map to ours and what the item costs. Pure (the suggested price needs the catalog's suggested profit: the use case computes it).
 import { supplierFieldName } from '../../../common/dhru';
 import {
   fieldKeyBase,

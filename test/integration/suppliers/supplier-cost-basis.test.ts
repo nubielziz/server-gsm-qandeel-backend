@@ -163,7 +163,7 @@ describe('the effective cost follows the first link an order can use', () => {
     expect(await effectiveOf(serviceId)).toBe('8.0000');
     expect(await catalogVersionOf(t)).not.toBe(before);
 
-    // Cost 8.00 plus the default minimum profit (6 %, 0.48): every price is held to 8.48.
+    // Cost 8.00 is the floor (decision 081): every price is held to it.
     const groupPrice = await admin.put(`/admin/services/${serviceId}/group-prices`, {
       prices: [{ groupId: groups.standard, price: '2.0000' }],
     });
@@ -173,8 +173,8 @@ describe('the effective cost follows the first link an order can use', () => {
     expect(basePrice.status).toBe(422);
     expect(basePrice.body.errors[0]).toMatchObject({ field: 'basePrice', code: 'below_floor' });
     const resolved = await t.app.get(PriceResolver).resolve(db, { serviceId, groupId: groups.standard });
-    expect(resolved!.floor.toWire()).toBe('8.4800');
-    expect(resolved!.price.toWire()).toBe('8.4800');
+    expect(resolved!.floor.toWire()).toBe('8.0000');
+    expect(resolved!.price.toWire()).toBe('8.0000');
     const quote = (await t.app.get(RetailPrices).quotes(db, [serviceId])).get(serviceId)!;
     expect(quote.cost.toWire()).toBe('8.0000');
 

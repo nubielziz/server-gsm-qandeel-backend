@@ -245,16 +245,18 @@ describe('GET /store/v1/services', () => {
     expect(body(res).map((row: { slug: string }) => row.slug)).toEqual([world.icloud.slug, world.att.slug]);
   });
 
-  it('never sells under the storefront floor: a retail price below 110 % of the base price is lifted to it', async () => {
+  it('never sells under the storefront floor: a retail price below the cost is lifted to it, one at or above it is kept', async () => {
     const { db } = await testDb();
     const world = await storefrontWorld(db);
-    // base 17.28: the floor is 19.01 whatever the stored retail price says.
-    await db
-      .update(s.serviceGroupPrices)
-      .set({ price: '18.0000' })
-      .where(eq(s.serviceGroupPrices.serviceId, world.att.serviceId));
-    const rows = body(await get('/store/v1/services?q=AT%26T'));
-    expect(rows[0].price.net).toBe('19.0100');
+    // cost 13.50: the floor is 13.50 whatever the stored retail price says (no 1.10 x base price, decision 081).
+    const setPrice = (price: string) =>
+      db.update(s.serviceGroupPrices).set({ price }).where(eq(s.serviceGroupPrices.serviceId, world.att.serviceId));
+    await setPrice('13.0000');
+    expect(body(await get('/store/v1/services?q=AT%26T'))[0].price.net).toBe('13.5000');
+    await setPrice('13.5000');
+    expect(body(await get('/store/v1/services?q=AT%26T'))[0].price.net).toBe('13.5000');
+    await setPrice('18.0000');
+    expect(body(await get('/store/v1/services?q=AT%26T'))[0].price.net).toBe('18.0000');
   });
 
   it('filters by brand, network and country case-insensitively, by featured and by search, and counts exactly', async () => {

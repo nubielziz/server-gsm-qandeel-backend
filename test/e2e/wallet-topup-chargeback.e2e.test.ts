@@ -206,7 +206,6 @@ describe('a merchant wallet top-up charged back before any of it was spent', () 
       cost: '3.0000',
       effectiveCost: '3.0000',
       basePrice: '5.0000',
-      minProfit: '0.5000',
       slaMinutes: 120,
     });
     firstJournal = (await journalKinds()).length;

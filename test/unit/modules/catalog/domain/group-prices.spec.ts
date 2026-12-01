@@ -1,68 +1,54 @@
-// Unit tests of the group price set check: unknown and repeated groups, the floor of a merchant group row and the storefront
-// floor of the retail row, reported together with their dotted paths.
+// Unit tests of the group price set check: unknown and repeated groups, and every row (the retail row included) against the
+// effective cost, reported together with their dotted paths (decision 081).
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
-import {
-  type GroupFloor,
-  groupPriceProblems,
-  keepStoredRetailRow,
-  retailRowUntouched,
-} from '@src/modules/catalog/domain/group-prices';
+import { groupPriceProblems, keepStoredRetailRow, retailRowUntouched } from '@src/modules/catalog/domain/group-prices';
 
 const m = (text: string) => Money.of(text);
-const floor = (cost: string, minProfit: string): GroupFloor => ({
-  cost: m(cost),
-  minProfit: m(minProfit),
-  floor: m(cost).add(m(minProfit)),
-});
 
-const GROUPS = new Map([
-  [1, { isRetail: false }],
-  [2, { isRetail: false }],
-  [9, { isRetail: true }],
-]);
-const FLOORS = new Map([
-  [1, floor('13.5', '0.81')],
-  [2, floor('13.5', '1.00')],
-  [9, floor('13.5', '0.81')],
-]);
-const BASE = m('17.28');
+/** Two merchant groups and the storefront's retail group (9): the check treats them alike. */
+const GROUPS = new Set([1, 2, 9]);
+/** The effective cost of the demo's AT&T unlock: the floor of every row. */
+const COST = m('13.5');
 const check = (rows: Array<[number, string]>) =>
   groupPriceProblems(
     rows.map(([groupId, price]) => ({ groupId, price: m(price) })),
     GROUPS,
-    FLOORS,
-    BASE,
+    COST,
   );
 
 describe('groupPriceProblems', () => {
-  it('accepts a set at or above every floor, the retail row at the storefront floor', () => {
-    // storefront floor: max(round(17.28 x 1.10, 2) = 19.01, 14.31) = 19.01
+  it('accepts a set at or above the cost: the cost itself is enough, for a merchant group and for the retail row', () => {
+    expect(
+      check([
+        [1, '13.50'],
+        [2, '13.51'],
+        [9, '13.50'],
+      ]),
+    ).toEqual([]);
+    // Above the cost by any margin is fine, the retail row too: there is no 1.10 x base price rule any more.
     expect(
       check([
         [1, '14.31'],
         [2, '15'],
-        [9, '19.01'],
+        [9, '17.28'],
       ]),
     ).toEqual([]);
     expect(check([])).toEqual([]);
   });
 
-  it('refuses a merchant group row under its own floor, with the demo wording', () => {
+  it('refuses a row one cent under the cost, with the same words for a merchant group and for the retail row', () => {
+    const message = 'Below the cost of $13.50. Enter the cost or more.';
     expect(
       check([
-        [1, '14.30'],
-        [2, '14.49'],
+        [1, '13.49'],
+        [2, '13.4999'],
+        [9, '13.49'],
       ]),
     ).toEqual([
-      { field: 'prices.0.price', message: 'Below the floor of $14.31 (cost $13.50 plus $0.81 minimum profit).' },
-      { field: 'prices.1.price', message: 'Below the floor of $14.50 (cost $13.50 plus $1.00 minimum profit).' },
-    ]);
-  });
-
-  it('refuses the retail row under the storefront floor', () => {
-    expect(check([[9, '19.00']])).toEqual([
-      { field: 'prices.0.price', message: 'Below the storefront floor of $19.01.' },
+      { field: 'prices.0.price', message },
+      { field: 'prices.1.price', message },
+      { field: 'prices.2.price', message },
     ]);
   });
 
@@ -95,16 +81,24 @@ describe('groupPriceProblems', () => {
       'prices.3.groupId',
     ]);
   });
+
+  it('holds a service that costs nothing to 0.0001, the least price above zero', () => {
+    const free = (price: string) => groupPriceProblems([{ groupId: 1, price: m(price) }], GROUPS, m('0'));
+    expect(free('0.0001')).toEqual([]);
+    expect(free('0')).toEqual([
+      { field: 'prices.0.price', message: 'Below the cost of $0.00. Enter the cost or more.' },
+    ]);
+  });
 });
 
 describe('groupPriceProblems with a kept group', () => {
-  it('does not hold the row of the group whose stored price stays to its floor', () => {
+  it('does not hold the row of the group whose stored price stays to the cost', () => {
     const rows = [
       { groupId: 9, price: m('1.00') },
       { groupId: 1, price: m('1.00') },
     ];
-    expect(groupPriceProblems(rows, GROUPS, FLOORS, BASE, 9)).toEqual([
-      { field: 'prices.1.price', message: expect.stringContaining('Below the floor') },
+    expect(groupPriceProblems(rows, GROUPS, COST, 9)).toEqual([
+      { field: 'prices.1.price', message: expect.stringContaining('Below the cost') },
     ]);
   });
 
@@ -113,9 +107,7 @@ describe('groupPriceProblems with a kept group', () => {
       { groupId: 9, price: m('30.00') },
       { groupId: 9, price: m('30.00') },
     ];
-    expect(groupPriceProblems(rows, GROUPS, FLOORS, BASE, 9)).toEqual([
-      { field: 'prices.1.groupId', message: 'Listed twice' },
-    ]);
+    expect(groupPriceProblems(rows, GROUPS, COST, 9)).toEqual([{ field: 'prices.1.groupId', message: 'Listed twice' }]);
   });
 });
 

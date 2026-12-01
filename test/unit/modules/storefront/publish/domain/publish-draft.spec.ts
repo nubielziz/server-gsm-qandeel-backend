@@ -3,7 +3,7 @@
 // for an edited copy and for a row blocked by the facts of now.
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
-import { evaluateRetailRule } from '@src/modules/catalog';
+import { evaluateRetailRule, floorPrice } from '@src/modules/catalog';
 import { nameAll } from '@src/modules/storefront/publish/domain/naming';
 import {
   type CopiedRow,
@@ -18,9 +18,9 @@ import type { PriceNow, PublishFacts } from '@src/modules/storefront/publish/dom
 
 const m = (value: string) => Money.of(value);
 
-/** The service now: cost 10.0000, floor 11.66, no retail price, an IMEI +30 % rule (13.99). */
+/** The service now: cost 10.0000, floor 10.00 (the cost, decision 081), no retail price, an IMEI +30 % rule (13.99). */
 function price(overrides: Partial<PriceNow> = {}): PriceNow {
-  const quote = { cost: m('10'), floor: m('11.66') };
+  const quote = { cost: m('10'), floor: floorPrice(m('10')) };
   return {
     ...quote,
     stored: { price: null, following: false },
@@ -144,7 +144,7 @@ describe('draftPrice: the choice, the decision and the rule price of a draft row
   });
 
   it('judges with the cost of now as the row cost, so a draft is never cost_moved', () => {
-    const out = draftPrice(null, price({ cost: m('100'), floor: m('120') }));
+    const out = draftPrice(null, price({ cost: m('100'), floor: m('100') }));
     expect(out.decision.kind).not.toBe('refuse');
   });
 
@@ -154,7 +154,7 @@ describe('draftPrice: the choice, the decision and the rule price of a draft row
       reason: 'price_missing',
       missing: 'no_rule',
     });
-    const free = price({ cost: m('0'), floor: m('0.03') });
+    const free = price({ cost: m('0'), floor: floorPrice(m('0')) });
     expect(draftPrice(null, { ...free, rulePrice: { kind: 'no_cost' } }).decision).toMatchObject({
       kind: 'refuse',
       reason: 'price_missing',
@@ -179,7 +179,7 @@ describe('buildDraftRow: a new row', () => {
       replacesPrice: null,
       existingPrice: null,
       cost: '10.0000',
-      floorPrice: '11.6600',
+      floorPrice: '10.0000',
       ruleId: 7,
       rulePrice: '13.9900',
       state: 'ready',
@@ -295,13 +295,13 @@ describe('buildDraftRow: a copied row', () => {
     });
   });
 
-  it('blocks a typed price that is under the floor of now (below_floor) and keeps the typed price', () => {
-    const row = buildDraftRow(input({ copy: copy({ priceMode: 'manual', priceOverride: m('11') }) }));
+  it('blocks a typed price that is under the cost of now (below_floor) and keeps the typed price', () => {
+    const row = buildDraftRow(input({ copy: copy({ priceMode: 'manual', priceOverride: m('9.99') }) }));
     expect(row).toMatchObject({
       state: 'blocked',
       blockedReason: 'below_floor',
       priceMode: 'manual',
-      priceOverride: '11.0000',
+      priceOverride: '9.9900',
       included: false,
     });
   });

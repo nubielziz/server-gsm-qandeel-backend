@@ -135,7 +135,6 @@ export async function ordersWorld(db: Database): Promise<OrdersWorld> {
     cost: '13.5000',
     effectiveCost: '13.5000',
     basePrice: '17.2800',
-    minProfit: '0.8100',
     slaMinutes: 60,
   });
   const link = await insertSupplierLink(db, autoId);
@@ -146,7 +145,6 @@ export async function ordersWorld(db: Database): Promise<OrdersWorld> {
     cost: '3.0000',
     effectiveCost: '3.0000',
     basePrice: '5.0000',
-    minProfit: '0.5000',
     slaMinutes: 120,
   });
   const serverCategory = await insertCategory(db, { name: 'Server credits', type: 'server' });
@@ -157,7 +155,6 @@ export async function ordersWorld(db: Database): Promise<OrdersWorld> {
     cost: '6.0000',
     effectiveCost: '6.0000',
     basePrice: '8.0000',
-    minProfit: '0.5000',
     slaMinutes: 30,
   });
   await db.insert(s.serviceFields).values({

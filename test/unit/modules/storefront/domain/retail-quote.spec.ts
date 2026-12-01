@@ -1,5 +1,5 @@
-// Unit tests of the storefront price arithmetic (feature 14a): the retail floor, the tax in cents, the locked rate and the
-// conversion into the buyer's currency.
+// Unit tests of the storefront price arithmetic (feature 14a): the retail floor (the effective cost, decision 081), the tax in
+// cents, the locked rate and the conversion into the buyer's currency.
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
 import {
@@ -14,23 +14,25 @@ import {
 const m = (text: string) => Money.of(text);
 
 describe('retailNet', () => {
-  // The storefront floor is catalog's: for base 17.28 and cost + minimum profit 14.31 it is max(19.01, 14.31) = 19.01.
+  // The storefront floor is catalog's: the effective cost (decision 081); for the demo's AT&T unlock it is 13.50.
   it('keeps the staff price when it is above the storefront floor', () => {
-    expect(retailNet(m('25.99'), m('19.01')).toWire()).toBe('25.9900');
+    expect(retailNet(m('25.99'), m('13.50')).toWire()).toBe('25.9900');
+    expect(retailNet(m('13.51'), m('13.50')).toWire()).toBe('13.5100');
   });
 
-  it('lifts a price that is under the storefront floor, even when it is above cost plus minimum profit', () => {
-    expect(retailNet(m('18.00'), m('19.01')).toWire()).toBe('19.0100');
+  it('lifts a price that is under the storefront floor (the cost), however little', () => {
+    expect(retailNet(m('13.00'), m('13.50')).toWire()).toBe('13.5000');
+    expect(retailNet(m('13.49'), m('13.50')).toWire()).toBe('13.5000');
   });
 
   it('keeps a price exactly at the floor', () => {
-    expect(retailNet(m('19.01'), m('19.01')).toWire()).toBe('19.0100');
+    expect(retailNet(m('13.50'), m('13.50')).toWire()).toBe('13.5000');
   });
 
   it('rounds a price with more than two decimals up to the next cent, never down (B169)', () => {
-    // A floor-clamped price: effective cost 4.2831 plus a minimum profit of 0.50 is 4.7831 -> 4.79, not 4.78.
-    expect(retailNet(m('4.7831'), m('4.7831')).toWire()).toBe('4.7900');
-    expect(retailNet(m('3.00'), m('4.7831')).toWire()).toBe('4.7900');
+    // A floor-clamped price: an effective cost of 4.2831 is the floor, and 4.2831 -> 4.29, not 4.28.
+    expect(retailNet(m('4.2831'), m('4.2831')).toWire()).toBe('4.2900');
+    expect(retailNet(m('3.00'), m('4.2831')).toWire()).toBe('4.2900');
     expect(retailNet(m('5.0001'), m('4.00')).toWire()).toBe('5.0100');
     expect(retailNet(m('5.0000'), m('4.00')).toWire()).toBe('5.0000');
   });

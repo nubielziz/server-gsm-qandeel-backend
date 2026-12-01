@@ -128,7 +128,7 @@ export const createRetailPriceRule = defineRoute({
   key: 'POST /admin/retail-price-rules',
   summary: 'Create a retail price rule',
   description:
-    'The price of a rule is `effective cost x (1 + percent / 100) + fixed`, never under the storefront floor, rounded up to the ' +
+    'The price of a rule is `effective cost x (1 + percent / 100) + fixed`, never under the storefront floor (the effective cost, decision 081), rounded up to the ' +
     'cent and, from `roundFrom` on, to the rounding style (always upwards). `global` has neither target, `type` names ' +
     '`serviceType`, `category` names `categoryId`; a target field that does not fit the scope is `422` with the code `invalid` ' +
     'on that field, an unknown category is `422` on `categoryId`. A second rule for the same target is `422` on `scope` with the ' +
@@ -190,7 +190,7 @@ const PreviewLine = z.object({
   name: z.string(),
   code: z.string(),
   cost: zMoney.describe('The effective cost of now.'),
-  floorPrice: zMoney.describe('The storefront floor of now.'),
+  floorPrice: zMoney.describe('The storefront floor of now: the effective cost (decision 081).'),
   currentPrice: zMoney.describe('The stored retail price.'),
   newPrice: zMoney.nullable().describe('The price after the change; `null` when no rule would price the service.'),
   atFloor: z.boolean().describe('The new price was lifted to the floor.'),
@@ -248,7 +248,7 @@ export const previewRetailPriceRule = defineRoute({
           name: 'Samsung FRP Remove',
           code: 'IMP-1042',
           cost: '20.0000',
-          floorPrice: '23.3200',
+          floorPrice: '20.0000',
           currentPrice: '26.9900',
           newPrice: '27.9900',
           atFloor: false,

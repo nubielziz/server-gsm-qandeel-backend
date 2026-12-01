@@ -124,7 +124,7 @@ async function insertAttempt(
     title: 'A title',
     result,
     resultReason: reason,
-    resultDetail: result === 'refused' ? 'Below the storefront floor of $5.50.' : null,
+    resultDetail: result === 'refused' ? 'Below the cost of $5.50. Enter the cost or more.' : null,
     finishedAt: result === null ? null : at,
     ...values,
   });
@@ -148,6 +148,7 @@ describe('the Catalog page facts of a service row (decision 060)', () => {
       cost: '10.0000',
       effectiveCost: '10.0000',
       basePrice: '15.0000',
+      // Stored, and counting for nothing since decision 081: the floor is the cost and `minProfit` is always 0.0000.
       minProfit: '1.0000',
       slaMinutes: 60,
     });
@@ -168,8 +169,8 @@ describe('the Catalog page facts of a service row (decision 060)', () => {
       cost: '10.0000',
       ownCost: '10.0000',
       costChangedFrom: null,
-      minProfit: '1.0000',
-      floorPrice: '11.0000',
+      minProfit: '0.0000',
+      floorPrice: '10.0000',
       marginPct: '33.3333',
       belowFloor: false,
       stockDelivery: false,
@@ -250,8 +251,9 @@ describe('the Catalog page facts of a service row (decision 060)', () => {
         cost: '0.0000',
         ownCost: '0.0000',
         costChangedFrom: null,
-        minProfit: '0.0200',
-        floorPrice: '0.0200',
+        minProfit: '0.0000',
+        // A service with no cost yet: the floor is the least amount above zero.
+        floorPrice: '0.0001',
         marginPct: '100.0000',
         belowFloor: false,
         stockDelivery: false,
@@ -363,15 +365,17 @@ describe('the Catalog page facts of a service row (decision 060)', () => {
     await insertSupplierLink(db, offLink, { isActive: false });
     await linked('D linked');
     await serviceIn(db, category, 'E unlinked, disabled', { status: 'disabled' });
-    await linked('F below floor', { basePrice: '1.0000' });
-    await linked('G below floor, disabled', { basePrice: '1.0000', status: 'disabled' });
+    // The cost is 1.00: a price of 0.99 is under it, a price of 1.00 is at it and is fine.
+    await linked('F below floor', { basePrice: '0.9900' });
+    await linked('G below floor, disabled', { basePrice: '0.9900', status: 'disabled' });
+    await linked('F2 at the cost', { basePrice: '1.0000' });
     const proposal = await linked('H proposal');
     await insertProposal(db, proposal);
     const resolved = await linked('I resolved proposal');
     await insertProposal(db, resolved, { resolution: 'kept', resolvedAt: clock.now() });
     const disabledProposal = await linked('J proposal, disabled', { status: 'disabled' });
     await insertProposal(db, disabledProposal);
-    await serviceIn(db, category, 'K everything', { basePrice: '1.0000' }).then((id) => insertProposal(db, id));
+    await serviceIn(db, category, 'K everything', { basePrice: '0.9900' }).then((id) => insertProposal(db, id));
 
     const reasons = Object.fromEntries((await all(owner)).rows.map((row) => [row.name, row.attention]));
     expect(reasons).toEqual({
@@ -381,6 +385,7 @@ describe('the Catalog page facts of a service row (decision 060)', () => {
       'D linked': [],
       'E unlinked, disabled': [],
       'F below floor': ['below_floor'],
+      'F2 at the cost': [],
       'G below floor, disabled': [],
       'H proposal': ['price_proposal'],
       'I resolved proposal': [],
@@ -465,7 +470,7 @@ describe('the Catalog page facts of a service row (decision 060)', () => {
     expect(detail.body.publishFailure).toEqual({
       runId,
       reason: 'below_floor',
-      detail: 'Below the storefront floor of $5.50.',
+      detail: 'Below the cost of $5.50. Enter the cost or more.',
       at: at.toISOString(),
     });
     expect((await shopReader.get(`/admin/services/${clean}`)).body.publishFailure).toBeNull();
@@ -527,7 +532,7 @@ describe('the filters and the sort of decision 060 on GET /admin/services', () =
     const off = await insertSupplierLink(db, primary, { supplier: 'Switched off', priority: 1, isActive: false });
     const p = await insertSupplierLink(db, primary, { supplier: 'Primary', priority: 1 });
     const q = await insertSupplierLink(db, primary, { supplier: 'Fallback', priority: 2 });
-    const low = await make('C below floor', { basePrice: '1.0000', fulfillment: 'manual' });
+    const low = await make('C below floor', { basePrice: '0.9900', fulfillment: 'manual' });
     const proposal = await make('D proposal', { fulfillment: 'manual' });
     await insertProposal(db, proposal);
     const refused = await make('E refused', { fulfillment: 'manual' });

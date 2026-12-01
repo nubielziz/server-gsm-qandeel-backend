@@ -76,6 +76,7 @@ describe.skipIf(!frontendPresent)('the catalog seed', () => {
       basePrice: '17.2800',
       cost: '13.5000',
       effectiveCost: '13.5000',
+      // The demo's stored minimum profit is kept as data and counts for nothing (decision 081).
       minProfit: '0.8100',
       status: 'active',
       fulfillment: 'auto',
@@ -97,10 +98,10 @@ describe.skipIf(!frontendPresent)('the catalog seed', () => {
     const admin = await adminWith(t, ['catalog:*', 'inventory:*', 'groups:*', 'pricing:*'], { name: 'Rami K.' });
     const list = await admin.get('/admin/services?_start=0&_end=200&_sort=name&_order=asc');
     expect(list.total).toBe(27);
-    // The one service whose price is under its floor is the Chrome licence (19.50 against 19.80 + 1.19).
+    // The one service whose price is under its floor (the cost) is the Chrome licence (19.50 against 19.80).
     const below = await admin.get('/admin/services?belowFloor=true&status=active');
     expect(below.body.map((row: { code: string }) => row.code)).toEqual(['SRV-CHM-1M']);
-    expect(below.body[0]).toMatchObject({ floorPrice: '20.9900', costChangedFrom: '17.0000' });
+    expect(below.body[0]).toMatchObject({ floorPrice: '19.8000', minProfit: '0.0000', costChangedFrom: '17.0000' });
     const att = await admin.get('/admin/services/5');
     expect(att.body.options).toHaveLength(3);
     expect(att.body.groupPrices).toEqual([{ groupId: 3, price: '15.9000' }]);

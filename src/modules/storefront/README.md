@@ -46,8 +46,8 @@ tables).
   bought by guessing its id. The search asks the same `listedServiceIds`, so what it shows and what can be bought agree. The list's total is exact (the sellable ids go into the SQL). Nothing staff-only is ever sent: no cost, supplier, floor,
   `locked` flag or supplier field name.
 - **The price** (`application/storefront-quotes.ts`, `domain/retail-quote.ts`): the retail price staff set for the `b2c_retail` group,
-  lifted to the storefront floor, as net USD. The floor is the one catalog's `RetailPrices.quotes` works out,
-  `max(round(base x 1.10, 2), effective cost + minimum profit)` (catalog-12, b2c-7): the same function the console's listing admin
+  lifted to the storefront floor, as net USD. The floor is the one catalog's `RetailPrices.quotes` works out, the effective
+  cost (catalog-12, b2c-7, decision 081: no 1.10 x base price and no minimum profit): the same function the console's listing admin
   shows, so the console, the public list, the service page and the checkout never disagree. Tax is the window of the buyer's country
   at the moment (`StorefrontMoney.taxInForce`, rounded half up to cents like the demo's `taxFor`; no country or no window means no
   tax); the buyer's currency is converted with the currency's `rate_to_base` and its markup, `rate x (1 + markup / 100)` with 8
@@ -160,8 +160,7 @@ Only this module reads and writes these tables (`scripts/module-map.mjs`); other
 
 ## Rules built
 
-- **Retail price and floor** (b2c-7, catalog-12): `floorPrice` = `max(round(base x 1.10, 2), effective cost + minimum profit for the
-  b2c_retail group)` from `RetailPrices.quotes`, the same function the group-price page uses for its retail row; `service.cost` is
+- **Retail price and floor** (b2c-7, catalog-12): `floorPrice` = the effective cost (decision 081) from `RetailPrices.quotes`, the same function the group-price page uses for its retail row; `service.cost` is
   the effective cost, so cost, `marginPct` and `floorPrice` agree. `retailPrice` is the retail group row of `service_group_prices`
   (it belongs to the service and its one listing). A price of zero or less, or under the floor, is 422 on `retailPrice`.
 - **Typed or following** (feature 31, decision 040, B229): every write goes through catalog's `RetailPrices.set` with its origin: a

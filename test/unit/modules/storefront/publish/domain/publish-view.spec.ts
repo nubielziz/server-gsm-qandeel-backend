@@ -21,7 +21,7 @@ function stored(overrides: Partial<ListingPublishItem> = {}): ListingPublishItem
     replacesPrice: null,
     existingPrice: null,
     cost: '10.0000',
-    floorPrice: '11.6600',
+    floorPrice: '10.0000',
     ruleId: 2,
     rulePrice: '13.9900',
     state: 'ready',

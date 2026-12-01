@@ -4,6 +4,12 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**The price floor is the cost; no minimum profit (2026-12-01, decision 081): merged and pushed on the owner's order.** The owner's ruling: any price
+from the cost up may be saved; only selling at a loss is refused. One floor (`floorPrice`, `floorPriceSql`) for base, group, client and shop price;
+the 6 % minimum profit and the shop's base x 1.10 no longer count (columns and wire fields stay; no migration). The 6 % survives as the suggested
+profit of an imported service. Source by the lead (Opus 5.5), tests and wording by a Sonnet implementer. Driven in a browser on the preview database
+(cost 24.00: 23.99 refused in every box, 24.10 saved in every box). **Release order:** any.
+
 **Home banners (2026-12-01, decision 080): merged and pushed on the owner's order.** The pictures that slide in the hero of the shop's home page are
 uploaded from the console: table `home_banners` (migration `0075_home_banners`), six admin routes (`/admin/home-banners*`, multipart create and replace, one
 call to order them, at most 12, link rule in `domain/home-banner.ts`) and the public `GET /store/v1/home-banners`. Pictures go through `PublicImages`; the

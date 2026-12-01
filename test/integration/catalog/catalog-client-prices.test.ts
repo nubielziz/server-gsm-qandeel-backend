@@ -1,5 +1,5 @@
 // Integration tests of the client price routes (feature 4b): list with the service join, floor and groupPrice (catalog-16),
-// create (floor of the merchant's group, PRICE_EXISTS, unknown service, merchant, turned-off service), change, delete, audit with
+// create (the cost as the floor, decision 081, PRICE_EXISTS, unknown service, merchant, turned-off service), change, delete, audit with
 // the demo's verbs, permissions and the price version.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
@@ -82,7 +82,7 @@ describe('GET /admin/client-prices', () => {
           name: 'AT&T USA Premier Unlock',
           type: 'imei',
           basePrice: '17.2800',
-          floorPrice: '14.3100',
+          floorPrice: '13.5000',
         },
         // VIP group price 15.90 (fixed, no rule or discount), not the client price.
         groupPrice: '15.9000',
@@ -161,7 +161,7 @@ describe('POST /admin/client-prices', () => {
       clientId: erbil,
       price: '15.2000',
       note: 'Agreed on the call',
-      service: { id: serviceId, basePrice: '17.2800', floorPrice: '14.3100' },
+      service: { id: serviceId, basePrice: '17.2800', floorPrice: '13.5000' },
       groupPrice: '16.9300',
     });
     expect((await priceRow(res.body.id))?.createdBy).toBe(admin.staffId);
@@ -175,37 +175,43 @@ describe('POST /admin/client-prices', () => {
     expect(audit?.after).toEqual({ price: '15.2000', note: 'Agreed on the call' });
   });
 
-  it('allows a price at the floor and omits an empty note', async () => {
+  it('allows a price at the cost, and omits an empty note', async () => {
     const { serviceId, erbil } = await world();
-    const res = await admin.post('/admin/client-prices', { clientId: erbil, serviceId, price: '14.3100' });
+    const res = await admin.post('/admin/client-prices', { clientId: erbil, serviceId, price: '13.5000' });
     expect(res.status).toBe(201);
     expect(res.body.note).toBe('');
   });
 
-  it("refuses a price under the floor of the merchant's group with the demo wording on price", async () => {
+  it('refuses a price one cent under the cost with the same words for every group, and writes nothing', async () => {
+    const { db, serviceId, erbil, cairo } = await world();
+    const refusal = {
+      field: 'price',
+      code: 'below_floor',
+      message: 'Below the cost of $13.50. Enter the cost or more.',
+    };
+    for (const clientId of [erbil, cairo]) {
+      const res = await admin.post('/admin/client-prices', { clientId, serviceId, price: '13.4900' });
+      expect(res.status).toBe(422);
+      expect(res.body.errors).toEqual([refusal]);
+    }
+    expect(await db.select().from(s.serviceClientPrices)).toHaveLength(0);
+    expect(await auditRows()).toHaveLength(0);
+  });
+
+  it('counts the minimum profit of the service and of a rule for nothing: the cost itself is accepted for every group', async () => {
     const { db, serviceId, erbil, cairo, categoryId } = await world();
-    // A rule that asks for a bigger minimum profit for VIP only; the service's own 0.81 still wins, so clear it first.
-    await db.update(s.services).set({ minProfit: null }).where(eq(s.services.id, serviceId));
+    // Decision 081: what is stored in the old minimum profit columns no longer matters.
+    await db.update(s.services).set({ minProfit: '5.0000' }).where(eq(s.services.id, serviceId));
     await insertRule(db, {
       scope: 'category',
       targetId: categoryId,
       groupId: (await db.select().from(s.clients).where(eq(s.clients.id, cairo)))[0]!.groupId,
       minProfit: '4',
     });
-
-    const standard = await admin.post('/admin/client-prices', { clientId: erbil, serviceId, price: '14.3000' });
-    expect(standard.status).toBe(422);
-    expect(standard.body.errors).toEqual([
-      {
-        field: 'price',
-        code: 'below_floor',
-        message: 'Below the floor of $14.31 (cost $13.50 plus $0.81 minimum profit).',
-      },
-    ]);
-    const vip = await admin.post('/admin/client-prices', { clientId: cairo, serviceId, price: '15.9000' });
-    expect(vip.status).toBe(422);
-    expect(vip.body.errors[0].message).toBe('Below the floor of $17.50 (cost $13.50 plus $4.00 minimum profit).');
-    expect(await auditRows()).toHaveLength(0);
+    for (const clientId of [erbil, cairo]) {
+      const res = await admin.post('/admin/client-prices', { clientId, serviceId, price: '13.5000' });
+      expect(res.status).toBe(201);
+    }
   });
 
   it('answers 409 PRICE_EXISTS for a second price for the same merchant and service', async () => {
@@ -288,14 +294,22 @@ describe('PATCH /admin/client-prices/:id', () => {
     expect(audits[0]?.after).toEqual({ price: '15.5000', note: 'Old note' });
   });
 
-  it('applies the same floor check as create, and leaves a note-only change alone', async () => {
+  it('applies the same cost check as create, and leaves a note-only change alone', async () => {
     const { db, serviceId, erbil } = await world();
     const id = await insertClientPriceRow(db, serviceId, erbil, '15.0000');
-    const res = await admin.patch(`/admin/client-prices/${id}`, { price: '14.0000' });
+    const res = await admin.patch(`/admin/client-prices/${id}`, { price: '13.4900' });
     expect(res.status).toBe(422);
-    expect(res.body.errors[0]).toMatchObject({ field: 'price' });
+    expect(res.body.errors[0]).toEqual({
+      field: 'price',
+      code: 'below_floor',
+      message: 'Below the cost of $13.50. Enter the cost or more.',
+    });
     expect((await priceRow(id))?.price).toBe('15.0000');
-    // A price that sits under a floor that rose since is still editable by note.
+    // The cost itself is accepted.
+    const atCost = await admin.patch(`/admin/client-prices/${id}`, { price: '13.5000' });
+    expect(atCost.status).toBe(200);
+    expect((await priceRow(id))?.price).toBe('13.5000');
+    // A price that sits under a cost that rose since is still editable by note.
     await db.update(s.services).set({ effectiveCost: '16.0000', cost: '16.0000' }).where(eq(s.services.id, serviceId));
     expect((await admin.patch(`/admin/client-prices/${id}`, { note: 'still fine' })).status).toBe(200);
   });

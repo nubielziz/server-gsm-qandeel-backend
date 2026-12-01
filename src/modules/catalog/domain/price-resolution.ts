@@ -4,7 +4,7 @@
 import { Decimal } from 'decimal.js';
 import { Money } from '../../../common/money';
 import type { PricingRounding, PricingRuleKind, PricingScope } from '../db/schema';
-import { defaultMinProfit, dollars } from './service-figures';
+import { dollars, floorPrice } from './service-figures';
 
 /** Exact decimals with half-up rounding, whatever the global Decimal settings are. */
 const D = Decimal.clone({ precision: 40, rounding: Decimal.ROUND_HALF_UP });
@@ -16,10 +16,8 @@ export interface PricedService {
   readonly categoryId: number;
   readonly categoryName: string;
   readonly basePrice: Money;
-  /** The effective cost (RESOLUTIONS catalog-1): the floor starts from it. */
+  /** The effective cost (RESOLUTIONS catalog-1): no price goes under it (decision 081). */
   readonly effectiveCost: Money;
-  /** The service's own minimum profit; `null` follows the rules and then the default policy. */
-  readonly minProfit: Money | null;
 }
 
 /** What the resolver needs to know about a merchant group. */
@@ -43,7 +41,6 @@ export interface PricingRuleInput {
   readonly percent: string;
   readonly fixed: string;
   readonly rounding: PricingRounding;
-  readonly minProfit: string;
   readonly priority: number;
   readonly isActive: boolean;
   readonly startsAt: Date | null;
@@ -75,10 +72,7 @@ export interface PriceResolution {
   readonly floor: Money;
   readonly clamped: boolean;
   readonly source: PriceSource;
-  /** The effective cost (so `cost + minProfit = floor`). */
   readonly cost: Money;
-  /** The minimum profit that counts: the service's, else the first rule's with one, else the default policy. */
-  readonly minProfit: Money;
   /** `price - cost`. */
   readonly margin: Money;
   /** `margin / price x 100`, four decimals. */
@@ -154,7 +148,7 @@ export function ruleMatches(
  * Lists the rules that match, in the resolver's order: scope (service, category, global), then priority ascending, then the
  * rules of one group before the rules for every group, then id.
  *
- * Why: catalog-4: the first rule decides the price step and the rounding; the first rule with a minimum profit sets the floor.
+ * Why: catalog-4: the first rule decides the price step and the rounding.
  *
  * @param rules every rule that might matter
  * @param service the service (its id and category)
@@ -180,67 +174,16 @@ export function orderedRules(
 }
 
 /**
- * Picks the minimum profit a matching rule asks for: the first rule in resolver order with one above zero.
+ * Writes the sentence a price under the cost is refused with.
  *
- * @param ordered the matching rules from {@link orderedRules}
- * @returns the rule's minimum profit, or `null` when none of them sets one
- */
-export function ruleMinProfit(ordered: readonly PricingRuleInput[]): Money | null {
-  const rule = ordered.find((candidate) => dec(candidate.minProfit).gt(0));
-  return rule ? Money.of(rule.minProfit) : null;
-}
-
-/**
- * Works out the minimum profit that counts and the floor for a service and a group.
- *
- * Why: catalog-1 and catalog-4: `services.min_profit` when set, else the first matching rule's `min_profit` above zero (rules
- * for every group only when there is no merchant group), else the default policy. The floor is the effective cost plus it.
- *
- * @param service the service
- * @param groupId the merchant group, or `null` for a context without a merchant
- * @param rules every rule that might matter
- * @param at the moment to judge the rule windows at
- * @returns the minimum profit and the floor price
- */
-export function floorFor(
-  service: PricedService,
-  groupId: number | null,
-  rules: readonly PricingRuleInput[],
-  at: Date,
-): { readonly minProfit: Money; readonly floor: Money } {
-  const minProfit =
-    service.minProfit ??
-    ruleMinProfit(orderedRules(rules, service, groupId, at)) ??
-    defaultMinProfit(service.effectiveCost);
-  return { minProfit, floor: service.effectiveCost.add(minProfit) };
-}
-
-/**
- * Writes the sentence a price under its floor is refused with.
- *
- * Why: RESOLUTIONS catalog-12 and the console's client price dialog show this exact wording under the price field.
+ * Why: decision 081: selling at a loss is the only price staff cannot save. The base price, the group and client prices and the
+ * shop price are refused with the same words.
  *
  * @param cost the effective cost
- * @param minProfit the minimum profit that counts
- * @returns `Below the floor of $X (cost $Y plus $Z minimum profit).`
+ * @returns `Below the cost of $X. Enter the cost or more.`
  */
-export function belowFloorMessage(cost: Money, minProfit: Money): string {
-  return `Below the floor of ${dollars(cost.add(minProfit))} (cost ${dollars(cost)} plus ${dollars(minProfit)} minimum profit).`;
-}
-
-/**
- * The lowest retail price the storefront accepts: `max(round(base_price x 1.10, 2), floor)`.
- *
- * Why: RESOLUTIONS catalog-12 and b2c-7: the b2c_retail row of the group prices and `PATCH /admin/service-listings` use the
- * same function, so the two routes never disagree.
- *
- * @param basePrice the service's base price
- * @param floor the floor of the b2c_retail group (effective cost plus its minimum profit)
- * @returns the storefront floor
- */
-export function storefrontFloor(basePrice: Money, floor: Money): Money {
-  const markup = Money.of(dec(basePrice).mul('1.1').toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2));
-  return markup.cmp(floor) >= 0 ? markup : floor;
+export function belowCostMessage(cost: Money): string {
+  return `Below the cost of ${dollars(cost)}. Enter the cost or more.`;
 }
 
 /**
@@ -289,7 +232,7 @@ function ruleNote(rule: PricingRuleInput): string {
  *
  * Why: user rule 8 and RESOLUTIONS catalog-4, step by step: a client price wins, else a group price, else the base price; one
  * pricing rule (margin adds, discount and promo subtract) and the group discount adjust a price that no fixed price decided;
- * the result is rounded half-up to cents; the rule's own rounding follows; then the floor (effective cost plus minimum profit)
+ * the result is rounded half-up to cents; the rule's own rounding follows; then the floor (the effective cost, decision 081)
  * clamps it. Fixed prices skip the rule, the discount and both roundings. Every step is reported in the order and with the
  * ids the console's trace draws.
  *
@@ -417,7 +360,7 @@ export function resolveServicePrice(input: ResolveInput): PriceResolution {
   }
 
   const rawPrice = Money.of(raw.toFixed(4));
-  const { minProfit, floor } = floorFor(service, groupId, input.rules, at);
+  const floor = floorPrice(service.effectiveCost);
   const clamped = rawPrice.cmp(floor) < 0;
   const price = clamped ? floor : rawPrice;
   const margin = price.sub(service.effectiveCost);
@@ -432,7 +375,6 @@ export function resolveServicePrice(input: ResolveInput): PriceResolution {
     clamped,
     source: clientPrice ? 'client' : groupPrice ? 'group' : 'base',
     cost: service.effectiveCost,
-    minProfit,
     margin,
     marginPct,
     steps,

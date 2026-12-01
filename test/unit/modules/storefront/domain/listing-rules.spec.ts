@@ -1,4 +1,4 @@
-// Tests of the listing rules: the lock reasons of B53 and the retail price against its floor (catalog-12, b2c-7).
+// Tests of the listing rules: the lock reasons of B53 and the retail price against its floor, the effective cost (decision 081).
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
 import { dollars } from '@src/modules/catalog';
@@ -47,15 +47,18 @@ describe('lockedDetail', () => {
 });
 
 describe('retailPriceProblem', () => {
-  const floor = Money.of('19.0100');
+  // The floor is the effective cost (decision 081): the demo's AT&T unlock costs 13.50.
+  const floor = Money.of('13.5000');
 
-  it('accepts a price at or above the floor', () => {
-    expect(retailPriceProblem(Money.of('19.0100'), floor)).toBeNull();
+  it('accepts a price at or above the floor, the cost itself included', () => {
+    expect(retailPriceProblem(Money.of('13.5000'), floor)).toBeNull();
+    expect(retailPriceProblem(Money.of('13.5100'), floor)).toBeNull();
     expect(retailPriceProblem(Money.of('25.9900'), floor)).toBeNull();
   });
 
-  it('refuses a price under the floor and names it', () => {
-    expect(retailPriceProblem(Money.of('19.0099'), floor)).toBe('Below the storefront floor of $19.01.');
+  it('refuses a price under the cost and names it', () => {
+    expect(retailPriceProblem(Money.of('13.4999'), floor)).toBe('Below the cost of $13.50. Enter the cost or more.');
+    expect(retailPriceProblem(Money.of('12.9900'), floor)).toBe('Below the cost of $13.50. Enter the cost or more.');
   });
 
   it('refuses a price that is not above zero before looking at the floor', () => {
@@ -63,14 +66,14 @@ describe('retailPriceProblem', () => {
   });
 
   it('writes the floor with at least two and at most four decimals', () => {
-    expect(belowStorefrontFloorMessage(Money.of('2.5000'))).toBe('Below the storefront floor of $2.50.');
-    expect(belowStorefrontFloorMessage(Money.of('0.1425'))).toBe('Below the storefront floor of $0.1425.');
+    expect(belowStorefrontFloorMessage(Money.of('2.5000'))).toBe('Below the cost of $2.50. Enter the cost or more.');
+    expect(belowStorefrontFloorMessage(Money.of('0.1425'))).toBe('Below the cost of $0.1425. Enter the cost or more.');
   });
 
   it("uses catalog's dollars() for the amount, as the group-prices route does", () => {
-    for (const text of ['19.0100', '0.1400', '1234.5000', '0.0825']) {
+    for (const text of ['13.5000', '0.1400', '1234.5000', '0.0825']) {
       const floor = Money.of(text);
-      expect(belowStorefrontFloorMessage(floor)).toBe(`Below the storefront floor of ${dollars(floor)}.`);
+      expect(belowStorefrontFloorMessage(floor)).toBe(`Below the cost of ${dollars(floor)}. Enter the cost or more.`);
     }
   });
 });

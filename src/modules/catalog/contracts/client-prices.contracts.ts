@@ -21,9 +21,7 @@ const ClientPriceRow = z.object({
     basePrice: zMoney.nullable(),
     floorPrice: zMoney
       .nullable()
-      .describe(
-        'The lowest price accepted for this merchant: the effective cost plus the minimum profit of its group.',
-      ),
+      .describe('The lowest price accepted for this merchant: the effective cost (decision 081).'),
   }),
   groupPrice: zMoney
     .nullable()
@@ -40,7 +38,7 @@ const PRICE_EXAMPLE = {
   price: '15.2000',
   note: 'Agreed on the call',
   createdAt: '2026-10-18T09:30:00.000Z',
-  service: { id: 5, name: 'AT&T USA Unlock', type: 'imei', basePrice: '17.2800', floorPrice: '14.3100' },
+  service: { id: 5, name: 'AT&T USA Unlock', type: 'imei', basePrice: '17.2800', floorPrice: '13.5000' },
   groupPrice: '16.9300',
 } as const;
 
@@ -75,8 +73,8 @@ export const createClientPrice = defineRoute({
   summary: 'Set a client price',
   description:
     'A fixed price one merchant pays for one service, from its next order: it beats the group price, the pricing rules and every ' +
-    "discount. The price must be above zero and at or above the floor of the merchant's group (effective cost plus minimum " +
-    'profit): `422` on `price` with "Below the floor of $X (cost $Y plus $Z minimum profit).". An unknown or archived service, ' +
+    'discount. The price must be above zero and at or above the effective cost (decision 081, the same for every group): ' +
+    '`422` on `price` with "Below the cost of $X. Enter the cost or more.". An unknown or archived service, ' +
     'or one that is turned off, is `422` on `serviceId`; an unknown account is `422` on `clientId`, and so is an account of the ' +
     'retail rank (code `retail_rank`: it pays the shop price, so only a merchant rank has fixed prices); a second price for the same ' +
     'merchant and service is `409 PRICE_EXISTS`. `note` is optional.',

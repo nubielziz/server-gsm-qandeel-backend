@@ -51,7 +51,9 @@ const GridRow = z.object({
     .describe('The previous cost when it rose since the base price was set; else `null`.'),
   basePrice: zMoney,
   baseMargin: zSignedMoney.nullable().describe('`basePrice` minus the cost; `null` when the cost is not on record.'),
-  floorPrice: zMoney.describe('The cost plus the minimum profit, the lowest price a merchant is charged.'),
+  floorPrice: zMoney.describe(
+    'The effective cost, the lowest price a merchant is charged (decision 081); 0.0001 when the service costs nothing.',
+  ),
   belowFloor: z.boolean(),
   retailPrice: zMoney.nullable().describe('The shop price (net USD before VAT); `null` when the service has none.'),
   retailPriceSource: z
@@ -81,7 +83,7 @@ const GRID_ROW_EXAMPLE = {
   costChangedFrom: null,
   basePrice: '17.2800',
   baseMargin: '3.7800',
-  floorPrice: '14.3100',
+  floorPrice: '13.5000',
   belowFloor: false,
   retailPrice: '25.9900',
   retailPriceSource: 'manual',

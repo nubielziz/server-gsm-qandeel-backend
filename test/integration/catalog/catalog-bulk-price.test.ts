@@ -1,5 +1,6 @@
 // Integration tests of the bulk price change (feature 4b): preview saves nothing, apply recomputes inside its transaction,
-// saves prices under the floor and counts them, clears cost_was, audits once, and refuses a bad scope or amount.
+// saves prices under the floor (the effective cost, decision 081) and counts them, clears cost_was, audits once, and refuses a bad
+// scope or amount.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { schema as s } from '@src/infra/db';
@@ -77,7 +78,7 @@ describe('POST /admin/services/bulk-price/preview', () => {
         code: 'SRV-Z3X-10',
         oldPrice: '9.3500',
         newPrice: '10.3500',
-        floorPrice: '9.0100',
+        floorPrice: '8.5000',
         belowFloor: false,
       },
       {
@@ -86,7 +87,7 @@ describe('POST /admin/services/bulk-price/preview', () => {
         code: 'SRV-NCK-50',
         oldPrice: '15.3700',
         newPrice: '16.3700',
-        floorPrice: '13.3600',
+        floorPrice: '12.6000',
         belowFloor: false,
       },
       {
@@ -95,7 +96,7 @@ describe('POST /admin/services/bulk-price/preview', () => {
         code: 'SRV-MBX-20',
         oldPrice: '7.6900',
         newPrice: '8.6900',
-        floorPrice: '6.4700',
+        floorPrice: '6.1000',
         belowFloor: false,
       },
     ]);
@@ -108,7 +109,7 @@ describe('POST /admin/services/bulk-price/preview', () => {
     const { z3x, nck } = await world();
     const res = await preview({ serviceIds: [z3x, nck], change: { type: 'percent', value: '-30' } });
     expect(res.status).toBe(200);
-    // 9.35 x 0.70 = 6.545 -> 6.55 (floor 9.01), 15.37 x 0.70 = 10.759 -> 10.76 (floor 13.36)
+    // 9.35 x 0.70 = 6.545 -> 6.55 (floor 8.50, the cost), 15.37 x 0.70 = 10.759 -> 10.76 (floor 12.60)
     expect(
       res.body.lines.map((line: { newPrice: string; belowFloor: boolean }) => [line.newPrice, line.belowFloor]),
     ).toEqual([
@@ -118,11 +119,29 @@ describe('POST /admin/services/bulk-price/preview', () => {
     expect(res.body.belowFloor).toBe(2);
   });
 
-  it('takes the floor of the rules that apply to every group and leaves group rules out', async () => {
+  it('takes the effective cost as the floor: the minimum profit of a rule or of the service counts for nothing (decision 081)', async () => {
     const { db, credits, z3x } = await world();
     await insertRule(db, { scope: 'service', targetId: z3x, kind: 'margin', minProfit: '3' });
+    await db.update(s.services).set({ minProfit: '4.0000' }).where(eq(s.services.id, z3x));
     const res = await preview({ categoryId: credits, change: { type: 'fixed', value: '0.5' } });
-    expect(res.body.lines[0]).toMatchObject({ serviceId: z3x, floorPrice: '11.5000', belowFloor: true });
+    expect(res.body.lines[0]).toMatchObject({
+      serviceId: z3x,
+      newPrice: '9.8500',
+      floorPrice: '8.5000',
+      belowFloor: false,
+    });
+    expect(res.body.belowFloor).toBe(0);
+  });
+
+  it('flags a new price one cent under the cost and not one at the cost', async () => {
+    const { z3x } = await world();
+    // 9.35 - 0.85 = 8.50, the cost of the Z3X service: not below. One cent less is.
+    const atCost = await preview({ serviceIds: [z3x], change: { type: 'fixed', value: '-0.85' } });
+    expect(atCost.body.lines[0]).toMatchObject({ newPrice: '8.5000', floorPrice: '8.5000', belowFloor: false });
+    expect(atCost.body.belowFloor).toBe(0);
+    const under = await preview({ serviceIds: [z3x], change: { type: 'fixed', value: '-0.86' } });
+    expect(under.body.lines[0]).toMatchObject({ newPrice: '8.4900', floorPrice: '8.5000', belowFloor: true });
+    expect(under.body.belowFloor).toBe(1);
   });
 
   it('lets ticked services win over a category, skips archived and unknown services, and answers an empty plan', async () => {

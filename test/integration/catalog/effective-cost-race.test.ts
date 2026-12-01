@@ -78,17 +78,13 @@ async function waitingOrDone(work: Promise<unknown>, count: number): Promise<voi
   });
 }
 
-/**
- * A service at a base price of 20.00 with its own minimum profit of 0.50 (so the floor is the effective cost + 0.50) and one supplier
- * link at 10.00.
- */
+/** A service at a base price of 20.00 (the floor is the effective cost, decision 081) and one supplier link at 10.00. */
 async function serviceAt(ownCost: string): Promise<{ id: number; supplierServiceId: number }> {
   const categoryId = await insertCategory(db, { name: 'Gift cards', type: 'server' });
   const effective = Number(ownCost) > 10 ? ownCost : '10.0000';
   const id = await insertService(db, categoryId, {
     type: 'server',
     basePrice: '20.0000',
-    minProfit: '0.5000',
     cost: ownCost,
     effectiveCost: effective,
   });
@@ -190,7 +186,7 @@ describe('an own cost raised while a supplier sync raises the supplier price (ow
       ownCost: '15.0000',
       cost: '15.0000',
       costChangedFrom: '10.0000',
-      floorPrice: '15.5000',
+      floorPrice: '15.0000',
       stored: { cost: '15.0000', effectiveCost: '15.0000', costWas: '10.0000' },
     });
   });
@@ -204,7 +200,7 @@ describe('an own cost raised while a supplier sync raises the supplier price (ow
       ownCost: '15.0000',
       cost: '15.0000',
       costChangedFrom: '10.0000',
-      floorPrice: '15.5000',
+      floorPrice: '15.0000',
       stored: { cost: '15.0000', effectiveCost: '15.0000', costWas: '10.0000' },
     });
   });
@@ -222,7 +218,7 @@ describe('an own cost lowered while a supplier sync raises the supplier price (o
       ownCost: '5.0000',
       cost: '12.0000',
       costChangedFrom: '10.0000',
-      floorPrice: '12.5000',
+      floorPrice: '12.0000',
       stored: { cost: '5.0000', effectiveCost: '12.0000', costWas: '10.0000' },
     });
   });
@@ -237,7 +233,7 @@ describe('an own cost lowered while a supplier sync raises the supplier price (o
       ownCost: '5.0000',
       cost: '12.0000',
       costChangedFrom: null,
-      floorPrice: '12.5000',
+      floorPrice: '12.0000',
       stored: { cost: '5.0000', effectiveCost: '12.0000', costWas: null },
     });
   });

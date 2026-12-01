@@ -471,7 +471,6 @@ describe('POST /store/v1/checkout-sessions', () => {
       basePrice: '8.0000',
       cost: '6.0000',
       effectiveCost: '6.0000',
-      minProfit: '0.5000',
     });
     await db.insert(s.serviceGroupPrices).values({ serviceId: server, groupId: world.groups.retail, price: '12.0000' });
     await insertListing(db, server, { slug: 'server-credits', publicTitle: 'Server credits' });

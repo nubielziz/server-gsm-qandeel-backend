@@ -41,19 +41,18 @@ const b2bOnlySql = sql`(exists (
  *
  * Why: decision 060: `no_supplier` is an automatic service with no active supplier link (a manual one needs none) and, decision 069,
  * not supplied by its code stock (a service delivered from code stock with an available code needs no supplier); `below_floor`
- * is `belowFloorSql` at the clock's now, the dashboard's figure; `price_proposal` a waiting proposal of the shop price;
+ * is `belowFloorSql`, the dashboard's figure (the price is under the effective cost, decision 081); `price_proposal` a waiting proposal of the shop price;
  * `publish_failed` a refused last publish attempt of a service that has no listing at all. Each needs an enabled service.
  *
  * @param reason the reason
- * @param at the clock's now: the pricing rules in force at it set the floor (decision 031)
  * @returns the SQL condition
  */
-export function attentionReasonSql(reason: AttentionReason, at: Date): SQL<boolean> {
+export function attentionReasonSql(reason: AttentionReason): SQL<boolean> {
   switch (reason) {
     case 'no_supplier':
       return sql`(${ACTIVE} and "services"."fulfillment" = 'auto' and not ${hasActiveSupplierLinkSql} and not ${suppliedFromStockSql})`;
     case 'below_floor':
-      return sql`(${ACTIVE} and ${belowFloorSql(at)})`;
+      return sql`(${ACTIVE} and ${belowFloorSql})`;
     case 'price_proposal':
       return sql`(${ACTIVE} and ${waitingProposalSql})`;
     case 'publish_failed':
@@ -65,13 +64,12 @@ export function attentionReasonSql(reason: AttentionReason, at: Date): SQL<boole
  * The filter `needsAttention`: any of the reasons the caller may see.
  *
  * @param reasons the reasons the caller may see (decision 060); none gives `false`
- * @param at the clock's now
  * @returns the SQL condition
  */
-export function needsAttentionSql(reasons: readonly AttentionReason[], at: Date): SQL<boolean> {
+export function needsAttentionSql(reasons: readonly AttentionReason[]): SQL<boolean> {
   if (reasons.length === 0) return sql`(false)`;
   return sql`(${sql.join(
-    reasons.map((reason) => attentionReasonSql(reason, at)),
+    reasons.map((reason) => attentionReasonSql(reason)),
     sql` or `,
   )})`;
 }
@@ -118,23 +116,21 @@ export interface AttentionFlags {
  *
  * @param db the database or a transaction
  * @param serviceIds the services of a page
- * @param at the clock's now
  * @returns the flags by service id; an unknown id is absent
  */
 export async function attentionFlagsOf(
   db: DbExecutor,
   serviceIds: readonly number[],
-  at: Date,
 ): Promise<Map<number, AttentionFlags>> {
   const ids = [...new Set(serviceIds)];
   if (ids.length === 0) return new Map();
   const rows = await db
     .select({
       id: services.id,
-      noSupplier: attentionReasonSql('no_supplier', at),
-      belowFloor: attentionReasonSql('below_floor', at),
-      priceProposal: attentionReasonSql('price_proposal', at),
-      publishFailed: attentionReasonSql('publish_failed', at),
+      noSupplier: attentionReasonSql('no_supplier'),
+      belowFloor: attentionReasonSql('below_floor'),
+      priceProposal: attentionReasonSql('price_proposal'),
+      publishFailed: attentionReasonSql('publish_failed'),
       shopBlocked: shopBlockedSql,
     })
     .from(services)

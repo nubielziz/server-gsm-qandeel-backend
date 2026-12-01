@@ -1,8 +1,10 @@
 // Integration tests of GET /admin/pricing/resolve and the resolver's loader (feature 4b): the demo's examples against real
-// rows, the rule window on the clock's time, the floor with rules and groups, otherGroups, 404s and permissions. Decision 049: the price
-// before the floor is signed money on the wire.
+// rows, the rule window on the clock's time, the floor (the effective cost, whatever the rules, the groups or a stored minimum profit:
+// decision 081), otherGroups, 404s and permissions. Decision 049: the price before the floor is signed money on the wire.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { PriceResolver } from '@src/modules/catalog';
+import { Money } from '@src/common/money';
+import { schema as s } from '@src/infra/db';
+import { PriceResolver, floorPrice } from '@src/modules/catalog';
 import { type AdminApi, adminWith } from '../../support/admin-api';
 import { type TestApp, createTestApp } from '../../support/app';
 import { clearIdentityCaches } from '../../support/auth';
@@ -58,11 +60,11 @@ describe('GET /admin/pricing/resolve', () => {
     expect(forCairo.body).toMatchObject({
       price: '15.2000',
       rawPrice: '15.2000',
-      floor: '14.3100',
+      floor: '13.5000',
       clamped: false,
       source: 'client',
       cost: '13.5000',
-      minProfit: '0.8100',
+      minProfit: '0.0000',
       margin: '1.7000',
       marginPct: '11.1842',
     });
@@ -131,10 +133,10 @@ describe('GET /admin/pricing/resolve', () => {
     expect(res.body.clamped).toBe(true);
   });
 
-  it('adds the rounding step and takes the minimum profit of the first matching rule', async () => {
+  it('adds the rounding step and counts the minimum profit of the matching rule for nothing', async () => {
     const { db } = await testDb();
     const groups = await insertDemoGroups(db);
-    const { categoryId, serviceId } = await insertAtt(db, { minProfit: null });
+    const { categoryId, serviceId } = await insertAtt(db);
     const merchant = await insertMerchantIn(db, groups.standard);
     await insertRule(db, {
       scope: 'category',
@@ -147,8 +149,8 @@ describe('GET /admin/pricing/resolve', () => {
     });
 
     const res = await resolve(serviceId, merchant);
-    // 17.28 + 0.50 = 17.78, ends in .99 gives 17.99; floor = 13.50 + 2.50 = 16.00
-    expect(res.body).toMatchObject({ price: '17.9900', rawPrice: '17.9900', floor: '16.0000', minProfit: '2.5000' });
+    // 17.28 + 0.50 = 17.78, ends in .99 gives 17.99; the floor is the cost 13.50, whatever the rule's 2.50 says
+    expect(res.body).toMatchObject({ price: '17.9900', rawPrice: '17.9900', floor: '13.5000', minProfit: '0.0000' });
     expect(res.body.steps.at(-1)).toEqual({
       id: 'rounding',
       label: 'Rounding',
@@ -159,7 +161,7 @@ describe('GET /admin/pricing/resolve', () => {
     });
   });
 
-  it('clamps to the floor with the cost raised by a supplier (effective cost, not services.cost)', async () => {
+  it('clamps to the cost raised by a supplier (effective cost, not services.cost), and a stored minimum profit changes nothing', async () => {
     const { db } = await testDb();
     const groups = await insertDemoGroups(db);
     const { serviceId } = await insertAtt(db, { effectiveCost: '17.0000', minProfit: '0.5000' });
@@ -168,12 +170,51 @@ describe('GET /admin/pricing/resolve', () => {
 
     const res = await resolve(serviceId, merchant);
     expect(res.body).toMatchObject({
-      price: '17.5000',
+      price: '17.0000',
       rawPrice: '15.0000',
-      floor: '17.5000',
+      floor: '17.0000',
       clamped: true,
       cost: '17.0000',
+      minProfit: '0.0000',
+      margin: '0.0000',
+      marginPct: '0.0000',
       source: 'group',
+    });
+  });
+
+  it('charges a group price at exactly the cost as typed, and one cent under it at the cost', async () => {
+    const { db } = await testDb();
+    const groups = await insertDemoGroups(db);
+    const { serviceId } = await insertAtt(db);
+    const merchant = await insertMerchantIn(db, groups.standard);
+    await insertGroupPrice(db, serviceId, groups.standard, '13.5000');
+    expect((await resolve(serviceId, merchant)).body).toMatchObject({
+      price: '13.5000',
+      rawPrice: '13.5000',
+      clamped: false,
+    });
+    await db.update(s.serviceGroupPrices).set({ price: '13.4900' });
+    expect((await resolve(serviceId, merchant)).body).toMatchObject({
+      price: '13.5000',
+      rawPrice: '13.4900',
+      clamped: true,
+    });
+  });
+
+  it('floors a service that costs nothing at 0.0001 and says minProfit 0.0000', async () => {
+    const { db } = await testDb();
+    const groups = await insertDemoGroups(db);
+    const { serviceId } = await insertAtt(db, { cost: '0.0000', effectiveCost: '0.0000' });
+    const merchant = await insertMerchantIn(db, groups.standard);
+    await insertRule(db, { scope: 'service', targetId: serviceId, kind: 'discount', percent: '100' });
+    const res = await resolve(serviceId, merchant);
+    expect(res.body).toMatchObject({
+      price: '0.0001',
+      rawPrice: '0.0000',
+      floor: '0.0001',
+      clamped: true,
+      cost: '0.0000',
+      minProfit: '0.0000',
     });
   });
 
@@ -212,7 +253,7 @@ describe('GET /admin/pricing/resolve', () => {
 });
 
 describe('the SQL figures of the service list and the resolver agree', () => {
-  it('gives the same minimum profit and floor for every mix of own value, rules and default policy', async () => {
+  it('gives the same floor, the effective cost, whatever the own value, the rules and the cost (decision 081)', async () => {
     const { db } = await testDb();
     const groups = await insertDemoGroups(db);
     const categoryId = await insertCategory(db, { name: 'Mixed' });
@@ -223,6 +264,9 @@ describe('the SQL figures of the service list and the resolver agree', () => {
     const byDefault = await make('DEFAULT', '9.8000', null);
     const byRule = await make('RULE', '10.0000', null);
     const bySpecific = await make('SPECIFIC', '10.0000', null);
+    const free = await make('FREE', '0.0000', '3.0000');
+    const tiny = await make('TINY', '0.0001', null);
+    const fraction = await make('FRACTION', '0.4159', null);
     const elsewhere = await insertCategory(db, { name: 'Elsewhere' });
     const byGlobal = await insertService(db, elsewhere, {
       name: 'GLOBAL',
@@ -243,33 +287,30 @@ describe('the SQL figures of the service list and the resolver agree', () => {
       minProfit: '6.0000',
       priority: 0,
     });
-    await insertRule(db, {
-      scope: 'category',
-      targetId: categoryId,
-      minProfit: '3.0000',
-      priority: 0,
-      isActive: false,
-    });
-    await insertRule(db, {
-      scope: 'category',
-      targetId: categoryId,
-      minProfit: '4.0000',
-      priority: 0,
-      endsAt: new Date(clock.now().getTime() - 1),
-    });
 
-    for (const id of [own, byDefault, byRule, bySpecific, byGlobal]) {
+    const costs = new Map([
+      [own, '10.0000'],
+      [byDefault, '9.8000'],
+      [byRule, '10.0000'],
+      [bySpecific, '10.0000'],
+      [free, '0.0000'],
+      [tiny, '0.0001'],
+      [fraction, '0.4159'],
+      [byGlobal, '0.5000'],
+    ]);
+    for (const [id, cost] of costs) {
       const listed = (await admin.get(`/admin/services/${id}`)).body;
       const resolved = (await resolve(id, merchant)).body;
-      expect(listed.minProfit, listed.name).toBe(resolved.minProfit);
-      expect(listed.floorPrice, listed.name).toBe(resolved.floor);
+      // The SQL of the list, the resolver and the domain function are one figure: the cost, or 0.0001 for a cost of 0.
+      const expected = floorPrice(Money.of(cost)).toWire();
+      expect(listed.floorPrice, listed.name).toBe(expected);
+      expect(resolved.floor, listed.name).toBe(expected);
+      expect(listed.minProfit, listed.name).toBe('0.0000');
+      expect(resolved.minProfit, listed.name).toBe('0.0000');
     }
-    // Scope order decides, not size: the category rule (0.75) beats the bigger global one (9.00), the service rule beats both,
-    // and a service outside the category falls to the global rule.
-    expect((await admin.get(`/admin/services/${byRule}`)).body.minProfit).toBe('0.7500');
-    expect((await admin.get(`/admin/services/${byGlobal}`)).body.minProfit).toBe('9.0000');
-    expect((await admin.get(`/admin/services/${bySpecific}`)).body.minProfit).toBe('1.5000');
-    expect((await admin.get(`/admin/services/${byDefault}`)).body.minProfit).toBe('0.7500');
+    expect((await admin.get(`/admin/services/${free}`)).body.floorPrice).toBe('0.0001');
+    expect((await admin.get(`/admin/services/${tiny}`)).body.floorPrice).toBe('0.0001');
+    expect((await admin.get(`/admin/services/${fraction}`)).body.floorPrice).toBe('0.4159');
   });
 });
 
@@ -294,8 +335,10 @@ describe('PriceResolver', () => {
     expect(gone).toBeUndefined();
     // No merchant group: no discount and no group price.
     expect(noGroup?.price.toWire()).toBe('17.2800');
-    expect(await resolver.floor(db, serviceId, groups.standard)).toMatchObject({ cost: expect.anything() });
-    expect(await resolver.floor(db, 424242, groups.standard)).toBeUndefined();
+    // The floor is the cost whatever the group, and a stored minimum profit of 0.81 changes nothing.
+    const quote = await resolver.floor(db, serviceId);
+    expect([quote?.cost.toWire(), quote?.floor.toWire()]).toEqual(['13.5000', '13.5000']);
+    expect(await resolver.floor(db, 424242)).toBeUndefined();
   });
 
   it('judges rule windows at the time it is given', async () => {
@@ -316,7 +359,9 @@ describe('PriceResolver', () => {
       new Date('2027-02-01T00:00:00.000Z'),
     );
     expect(now?.price.toWire()).toBe('17.2800');
-    expect(later?.price.toWire()).toBe('14.3100');
+    // 17.28 x 0.5 = 8.64 is under the cost: the price is raised to 13.50.
+    expect(later?.rawPrice.toWire()).toBe('8.6400');
+    expect(later?.price.toWire()).toBe('13.5000');
     expect(later?.clamped).toBe(true);
   });
 });

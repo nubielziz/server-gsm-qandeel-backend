@@ -112,7 +112,7 @@ export class DashboardService {
       supplierRows(db, now),
       pastSlaDetail(db, now, scope),
       b2b ? reviewQueues(db) : Promise.resolve(new Map<string, number>()),
-      servicesBelowFloor(db, now),
+      servicesBelowFloor(db),
       moneyFacts(db, now, scope),
       ordersByType(db, now, scope),
       scope === 'all' ? revenueByChannel(db, now) : Promise.resolve(null),

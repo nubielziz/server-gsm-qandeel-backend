@@ -124,7 +124,7 @@ interface ServiceOptions {
   readonly cost?: string;
   /** `services.cost`: the effective cost never falls under it (default: the cost). */
   readonly importedCost?: string;
-  /** Base 5.00 keeps the floor (cost + 6 %) under the rule's prices, so they read plainly. */
+  /** The floor is the cost (decision 081), far under the rule's prices, so they read plainly; the base price counts for nothing. */
   readonly basePrice?: string;
   readonly categoryId?: number;
 }
@@ -181,6 +181,17 @@ const retailOf = async (w: World, serviceId: number) =>
       .from(s.serviceGroupPrices)
       .where(sql`${s.serviceGroupPrices.serviceId} = ${serviceId} and ${s.serviceGroupPrices.groupId} = ${w.retail}`)
   )[0]?.price ?? null;
+/** As a price stood before decision 081: lifted to the old floor (base x 1.10) and recorded as written, with the cost and rule unchanged. */
+const liftToOldFloor = async (w: World, serviceId: number, price: string) => {
+  await db
+    .update(s.serviceGroupPrices)
+    .set({ price })
+    .where(sql`${s.serviceGroupPrices.serviceId} = ${serviceId} and ${s.serviceGroupPrices.groupId} = ${w.retail}`);
+  await db
+    .update(s.retailPriceFollows)
+    .set({ appliedPrice: price })
+    .where(eq(s.retailPriceFollows.serviceId, serviceId));
+};
 const followOf = async (serviceId: number) =>
   (await db.select().from(s.retailPriceFollows).where(eq(s.retailPriceFollows.serviceId, serviceId)))[0];
 const changes = (serviceId?: number) =>
@@ -307,19 +318,15 @@ describe('the table of plan 31 section 3.4', () => {
     expect((await changes()).map((row) => row.reason)).toEqual(['rule_changed', 'rule_changed']);
   });
 
-  it('moves a price when a base price edit moves the floor', async () => {
+  it('moves nothing when a base price edit is saved: the floor is the cost, not a share of the base price (decision 081)', async () => {
     const w = await world();
     const service = await follower(w);
     clock.advance(MINUTE);
     expect((await admin.patch(`/admin/services/${service.id}`, { basePrice: '20.0000' })).status).toBe(200);
-    expect((await pass()).followed).toBe(1);
-    // 20.00 x 1.10 = 22.00 is the floor now; the rule's 13.00 is lifted to it, then ends in .99.
-    expect(await retailOf(w, service.id)).toBe('22.9900');
-    expect((await changes(service.id))[0]).toMatchObject({
-      reason: 'floor_changed',
-      oldCost: '10.0000',
-      newCost: '10.0000',
-    });
+    expect((await pass()).followed).toBe(0);
+    // Before decision 081 a base price of 20.00 lifted the floor to 22.00 and the price to 22.99; now the rule's 13.99 stays.
+    expect(await retailOf(w, service.id)).toBe('13.9900');
+    expect(await changes(service.id)).toEqual([]);
   });
 
   it('falls back by precedence when a rule is switched off or deleted, and with no rule the price stays', async () => {
@@ -463,20 +470,42 @@ describe('the table of plan 31 section 3.4', () => {
     expect((await changes(service.id))[0]).toMatchObject({ resolution: 'superseded', resolvedBy: null });
   });
 
-  it('names rule_changed for a rule edited since and floor_changed when only the floor can have moved', async () => {
+  it('moves a price an older floor had lifted back to the rule price and names floor_changed (decision 081)', async () => {
+    const w = await world();
+    const service = await follower(w);
+    await liftToOldFloor(w, service.id, '22.9900');
+    clock.advance(MINUTE);
+    expect((await pass()).followed).toBe(1);
+    // Cost 10.00 and the rule are the same: the price is the rule's 13.99, never under the cost.
+    expect(await retailOf(w, service.id)).toBe('13.9900');
+    expect((await changes(service.id))[0]).toMatchObject({
+      kind: 'followed',
+      reason: 'floor_changed',
+      oldPrice: '22.9900',
+      newPrice: '13.9900',
+      oldCost: '10.0000',
+      newCost: '10.0000',
+    });
+  });
+
+  it('names rule_changed for a rule edited since, floor_changed for a price an older floor lifted and cost_changed for a cost that moved', async () => {
     const w = await world();
     const service = await follower(w);
     clock.advance(MINUTE);
     await admin.patch(`/admin/retail-price-rules/${w.ruleId}`, { percent: '40' });
     await pass();
     clock.advance(MINUTE);
-    await db.update(s.services).set({ basePrice: '30.0000' }).where(eq(s.services.id, service.id));
+    await liftToOldFloor(w, service.id, '33.9900');
+    await pass();
+    // +20 % on the cost is inside the limit: 12 x 1.40 = 16.80, then 16.99.
+    await syncCost(service, '12.0000');
     await pass();
     await syncCost(service, '33.0000');
     await pass();
     expect((await changes(service.id)).map((row) => [row.kind, row.reason, row.newPrice])).toEqual([
       ['followed', 'rule_changed', '14.9900'],
-      ['followed', 'floor_changed', '33.9900'],
+      ['followed', 'floor_changed', '14.9900'],
+      ['followed', 'cost_changed', '16.9900'],
       ['proposed', 'cost_jump', '46.9900'],
     ]);
   });
@@ -792,26 +821,27 @@ describe('a proposal', () => {
     expect(await listed(listingId)).toMatchObject({ retailPriceWaiting: true, retailPriceSource: 'rule' });
   });
 
-  it('is sold at the floor meanwhile: the shop never charges under the new cost plus the minimum profit', async () => {
+  it('is sold at the floor meanwhile: the shop never charges under the new cost', async () => {
     const store = await storefrontWorld(db);
     const { att } = store;
     await createRule(IMEI_30);
     const staffPrice = await admin.patch(`/admin/service-listings/${att.listingId}`, { retailPricing: 'rule' });
-    expect(staffPrice.body).toMatchObject({ retailPrice: '19.9900', retailPriceSource: 'rule' });
+    // Cost 13.50 + 30 % = 17.55, then 17.99: no 1.10 x base price lifts it any more.
+    expect(staffPrice.body).toMatchObject({ retailPrice: '17.9900', retailPriceSource: 'rule' });
     const page = async () =>
       json(
         await t.app.inject({ method: 'GET', url: `/store/v1/services/${att.slug}`, remoteAddress: freshClientIp() }),
       );
-    expect((await page()).price.net).toBe('19.9900');
+    expect((await page()).price.net).toBe('17.9900');
 
     await db
       .update(s.services)
       .set({ cost: '40.0000', effectiveCost: '40.0000' })
       .where(eq(s.services.id, att.serviceId));
     expect((await pass()).proposed).toBe(1);
-    expect((await changes(att.serviceId))[0]).toMatchObject({ newPrice: '52.9900', oldPrice: '19.9900' });
-    // The stored 19.99 stays; the floor is 40.00 + 0.81.
-    expect((await page()).price.net).toBe('40.8100');
+    expect((await changes(att.serviceId))[0]).toMatchObject({ newPrice: '52.9900', oldPrice: '17.9900' });
+    // The stored 17.99 stays; the floor is the cost, 40.00.
+    expect((await page()).price.net).toBe('40.0000');
   });
 
   it('is not written again by a pass that finds the same figures, and keeps notified_at when it is', async () => {
@@ -1741,10 +1771,10 @@ describe('the pass beside everything else', () => {
     const store = await b2cWorld(t, db, gateway);
     const { ruleId } = { ruleId: (await createRule(IMEI_30)).id };
     const staffPrice = await admin.patch(`/admin/service-listings/${store.att.listingId}`, { retailPricing: 'rule' });
-    expect(staffPrice.body.retailPrice).toBe('19.9900');
+    expect(staffPrice.body.retailPrice).toBe('17.9900');
     const { token, session } = await openCheckout(t, store, { serviceId: store.att.serviceId });
     const locked = session.amounts;
-    expect(locked.usd.net).toBe('19.9900');
+    expect(locked.usd.net).toBe('17.9900');
 
     clock.advance(MINUTE);
     await admin.patch(`/admin/retail-price-rules/${ruleId}`, { percent: '100' });

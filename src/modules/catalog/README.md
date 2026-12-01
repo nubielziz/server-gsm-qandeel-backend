@@ -33,8 +33,8 @@ feature 6.
   `ON UPDATE CASCADE`); delete only without any service row (`CATEGORY_IN_USE`, two details), deleting the category's pricing
   rules with it.
 - **Services** (`service-admin.service.ts`, `infra/service.repository.ts`, `infra/service-figures.sql.ts`): `cost` on the wire is
-  the effective cost, `minProfit` the service's own or the default policy `max(round(6 % of cost, 2), 0.02)`, `floorPrice` =
-  cost + minProfit, `marginPct`, `belowFloor`; all worked out in SQL so the list can filter and sort on them
+  the effective cost, `minProfit` always `0.0000` (no minimum profit counts since decision 081; the column is kept), `floorPrice` = the
+  effective cost (`0.0001` when the service costs nothing), `marginPct`, `belowFloor`; all worked out in SQL so the list can filter and sort on them
   (`domain/service-figures.ts` is the same rule in code; a test compares the two). Decision 069: a row also carries `ownCost`
   (`services.cost`), `stockDelivery` and `stockAvailable` (available codes, counted in SQL: `availableCodeCountSql`). Create sets the
   server defaults (`active`, `auto`, `fixed`, `block_open`, own cost 0 or the `ownCost` sent, effective cost equal to it, no code stock
@@ -44,7 +44,7 @@ feature 6.
   taken from the sequence first (`reserveServiceId`) so the row is inserted once with its final code (`insertServiceRowWithId`); when a live
   service holds it already (ignoring case) the next free `-2`, `-3`, ... is taken (`firstFreeServiceCode`, shared with the supplier import's
   `IMP-<id>`). The row, the answer and the audit row `created service` carry it; `PATCH` still accepts `code`. Change refuses a `basePrice` under the
-  floor (the minimum profit being saved counts), clears `cost_was` when a base price is saved, keeps category and type in
+  effective cost (decision 081; a `minProfit` sent is accepted and counts for nothing), clears `cost_was` when a base price is saved, keeps category and type in
   agreement (composite FK), maps a code clash to `409 CODE_TAKEN`; a `basePrice` or `minProfit` change also needs `pricing:update` (decision 046); delete archives (`archived_at`, status `disabled`, service
   pricing rules off) when anything refers to the service and hard deletes otherwise. Archived services are hidden from every
   read here and their code is free again.
@@ -139,24 +139,23 @@ No migration, no queue or cache key change.
   rule (active, inside its window on the clock's time, for every group or the merchant's group, scope service > category > global,
   then priority ascending, then group-specific first, then id) applies margin (+) or discount and promo (-) as
   `p x (1 + s x percent / 100) + s x fixed`; then the group discount; then round half-up to cents; then the winning rule's
-  `rounding` (`nearest_0.05`, `nearest_0.10`, `ends_99`); then the floor clamp `max(rawPrice, effective cost + minProfit)`. Fixed
-  (client or group) prices skip the rule, the discount and both roundings and are never rounded. The minimum profit is the
-  service's own, else the first matching rule's above zero (rules for every group only without a merchant group), else
-  `max(round(6 % x cost, 2), 0.02)`. Steps carry the ids and labels the console's trace draws (`category` is labelled "Service
+  `rounding` (`nearest_0.05`, `nearest_0.10`, `ends_99`); then the floor clamp `max(rawPrice, floor)`, where the floor is the effective cost
+  (decision 081; `0.0001` for a cost of 0) for every group. Fixed (client or group) prices skip the rule, the discount and both
+  roundings and are never rounded. A rule's `minProfit` and the service's own are stored and returned but count for nothing
+  (`resolve.minProfit` is `0.0000`). Steps carry the ids and labels the console's trace draws (`category` is labelled "Service
   rule", "Category rule" or "Global rule"; `rounding` carries the rounded price; money values are 4-decimal text, `category` and
   `discount` values are signed fractions as numbers). `PricingContext` answers many questions after one load (the price for a
-  merchant and for every group, the floors of a group-price save); `PriceResolver.floor` is the one floor function checkout and the
-  storefront listings use, with `storefrontFloor(base, floor)` = `max(round(base x 1.10, 2), floor)` (catalog-12, b2c-7). The SQL of
-  the service list (`infra/service-figures.sql.ts`) is the same minimum-profit rule for merchant-less contexts; a test keeps the two
-  equal.
+  merchant and for every group, the floor of a group-price save); `PriceResolver.floor` is the one floor function checkout and the
+  storefront listings use: `floorPrice(effectiveCost)` (catalog-12, b2c-7, decision 081). The SQL of
+  the service list (`infra/service-figures.sql.ts`) is the same rule; a test keeps the two equal.
 - **Group prices** (`group-price-admin.service.ts`, `domain/group-prices.ts`): replace-all under a lock on the service row and a
-  shared lock on the groups; every submitted row is held to its floor (a merchant group at the effective cost plus the minimum
-  profit for that group; `b2c_retail` at the storefront floor), rows kept unchanged included; repeated groups are `422
+  shared lock on the groups; every submitted row, the `b2c_retail` row too, is held to the effective cost (decision 081), rows kept unchanged
+  included ("Below the cost of $X. Enter the cost or more."); repeated groups are `422
   prices.N.groupId` "Listed twice". A form that saves every group also sends `retailPriceSeen`, the retail price it loaded (`null`:
   none): a retail row left at that figure is not written and not held to the floor, so the price stored now stays and keeps following,
   also when a follow pass moved it or a publish set one after the form opened (feature 31).
 - **Client prices** (`client-price-admin.service.ts`): one per account of a merchant rank and service (`409 PRICE_EXISTS`), above zero and at or above
-  the floor of the account's group; `groupPrice` on each row is the resolver result for the account's group without the client
+  the effective cost (the same floor for every group); `groupPrice` on each row is the resolver result for the account's group without the client
   price (catalog-16). **Fixed client prices exist for merchant ranks only** (decision 064): a create or a change for an account of the retail rank
   (a guest included) is `422` on `clientId` (code `retail_rank`), and so is `GET /admin/pricing/resolve`; the rows of an account that was lowered to the
   retail rank stay, can be deleted (`DELETE` is still allowed), and apply again after a raise. The shop always prices from the one retail rank.
@@ -290,7 +289,7 @@ No migration, no queue or cache key change.
 ### Retail price rules (feature 31, decision 040, B229)
 
 - **The rules** (`retail_price_rules`; `domain/retail-rule.ts` pure, `application/retail-pricing.ts`, `infra/retail-price-rule.repository.ts`):
-  the shop's price as `effective cost x (1 + percent / 100) + fixed`, never under the storefront floor, rounded up to the cent and,
+  the shop's price as `effective cost x (1 + percent / 100) + fixed`, never under the storefront floor (the effective cost), rounded up to the cent and,
   from `roundFrom` (default 5.00) on, to the style (`cent`, `step_0.05`, `step_0.10`, `ends_99`: always upwards, never the
   `applyRounding` trap of `ends_99` rounding 17.995 down). A cost of 0 gives no price (`no_cost`). One rule per target among the rules
   not deleted: a general one, one per service type, one per category; `pickRetailRule` takes the active rule of the category, else of
@@ -354,7 +353,7 @@ Exports `CatalogModule` (global) and `CatalogAdminModule` (the routes; a databas
 `ClientGroupDirectory` (`find(db, id, { lock: 'share' }?)` (the target rank row `FOR SHARE` while a rank change reads it), `findDefault`, `findRetail` (the storefront's `b2c_retail` group, feature 14a), `refsOf`; a `ClientGroupRef` has id,
 name, kind, discountPercent, isDefault, overdraftAllowed, depositLimit (use `rankKindOf(ref.kind)` for the rank kind); identity uses it for the group a new
 account joins and the group inside an account row), `recomputeEffectiveCost(tx, serviceIds)` (feature 6
-calls it from sync, import and link changes), the figure rules (`defaultMinProfit`, `effectiveMinProfit`, `floorPrice`,
+calls it from sync, import and link changes), the figure rules (`suggestedProfit`, `floorPrice`,
 `marginPercent`, `isBelowFloor`, `deliveryTimeText`), the closed vocabularies `SERVICE_PRICE_MODES`, `SERVICE_DUPLICATE_RULES` and
 `SERVICE_TYPES`, the inventory helpers the seed uses, and the storefront's read-only views (feature 14a): `StorefrontServices`
 (`sellable(db, ids, groupId)`: the merchant catalog's visibility rule for the retail group, no cost or supplier; `priced(db, groupId, filter?)`: the
@@ -369,14 +368,14 @@ some services with counts (a category has one name, English only since decision 
 
 Feature 4b adds, all global through `CatalogModule` (they take the caller's database handle, so they need only the clock) except
 the price version: `PriceResolver` (`context`, `resolveMany`, `resolve`, `floor`) and `PricingContext`, `ListedPrices` (`record`,
-`find`, `findMany`), `MerchantCatalog` (`page`, `find`, `all`), the pure `resolveServicePrice`, `floorFor`, `orderedRules`,
-`ruleMatches`, `ruleMinProfit`, `storefrontFloor`, `belowFloorMessage`, `applyRounding`, the price guard `checkPriceChange` with
+`find`, `findMany`), `MerchantCatalog` (`page`, `find`, `all`), the pure `resolveServicePrice`, `orderedRules`,
+`ruleMatches`, `belowCostMessage`, `applyRounding`, the price guard `checkPriceChange` with
 `PRICE_CHANGE_TOLERANCE_KEY`, `DEFAULT_PRICE_CHANGE_TOLERANCE_PERCENT` and `PRICE_CHANGE_TOLERANCE_BOUNDS`, and `CatalogPriceVersion`
 (`CatalogPricesModule`, global, needs the cache; a test app without the infrastructure leaves it out like `CatalogAdminModule`).
 
 Feature 15 adds `RetailPrices` (global through `CatalogModule`, takes the caller's database handle): the storefront's door into the
-catalog. `retailGroupId`, `quotes(db, serviceIds, at?)` (per live service: effective cost, minimum profit for the retail group, the
-storefront floor `storefrontFloor(base, floor)` and the retail price), `lockLiveService(db, id, 'update' | 'share')` and `set(db,
+catalog. `retailGroupId`, `quotes(db, serviceIds, at?)` (per live service: effective cost, the storefront floor, which is the effective cost
+`floorPrice(cost)` (decision 081), and the retail price), `lockLiveService(db, id, 'update' | 'share')` and `set(db,
 serviceId, price, { origin, quote })` (the one writer of the retail row of `service_group_prices` outside the group-price route; the caller moves the
 price version after its commit). `PATCH /admin/service-listings/:id` uses it, so the listing page and the group-price page hold
 the retail price to the same floor. Feature 31 (decision 040) adds the origin (`manual` or `rule`), the floor refusal

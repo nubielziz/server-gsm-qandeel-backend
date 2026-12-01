@@ -7,7 +7,6 @@ import { CLOCK, type Clock } from '../../../common/clock';
 import { Money } from '../../../common/money';
 import type { DbExecutor } from '../../../infra/db';
 import { clientGroups, serviceGroupPrices, services } from '../db/schema';
-import { storefrontFloor } from '../domain/price-resolution';
 import { supersedeWaitingProposal, waitingProposalsOf } from '../infra/retail-price-change.repository';
 import { deleteRetailFollow, followsOf, ruleRowsOf, upsertRetailFollow } from '../infra/retail-price-rule.repository';
 import { RETAIL_GROUP_KIND } from './client-group-directory';
@@ -30,9 +29,7 @@ export interface RetailQuote {
   readonly basePrice: Money;
   /** The effective cost (RESOLUTIONS catalog-1): cost, margin and floor agree on it. */
   readonly cost: Money;
-  /** The minimum profit that counts for the retail group. */
-  readonly minProfit: Money;
-  /** The lowest retail price accepted: `max(round(basePrice x 1.10, 2), cost + minProfit)` (catalog-12, b2c-7). */
+  /** The lowest retail price accepted: the effective cost (decision 081). */
   readonly floor: Money;
   /** The fixed retail price (net USD before VAT), or `null` when none is set. */
   readonly retailPrice: Money | null;
@@ -74,7 +71,7 @@ export interface RetailPriceSource {
 }
 
 /**
- * A retail price under the storefront floor reached the writer.
+ * A retail price under the storefront floor (the effective cost, decision 081) reached the writer.
  *
  * Why: decision 040: `RetailPrices.set` refuses a price under the floor itself, so no new writer can skip the invariant. The
  * callers' own `422` checks answer first; this error means a caller forgot one, so it is a server error, never a user's.
@@ -184,15 +181,14 @@ export class RetailPrices {
     const prices = await this.retailPrices(db, ids, groupId);
     for (const id of ids) {
       const service = context.service(id);
-      const floor = context.floor(id, groupId);
+      const floor = context.floor(id);
       if (!service || !floor) continue;
       quotes.set(id, {
         serviceId: id,
         name: service.name,
         basePrice: service.basePrice,
         cost: floor.cost,
-        minProfit: floor.minProfit,
-        floor: storefrontFloor(service.basePrice, floor.floor),
+        floor: floor.floor,
         retailPrice: prices.get(id) ?? null,
       });
     }

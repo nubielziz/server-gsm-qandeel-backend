@@ -1,46 +1,54 @@
-// Unit tests of the service figures: default minimum profit, floor, margin, below-floor and the delivery time text.
+// Unit tests of the service figures: the suggested profit of an import, the floor (the effective cost, decision 081), margin,
+// below-floor and the delivery time text.
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
 import {
-  defaultMinProfit,
   deliveryTimeText,
   dollars,
-  effectiveMinProfit,
   floorPrice,
   isBelowFloor,
   marginPercent,
+  suggestedProfit,
 } from '@src/modules/catalog/domain/service-figures';
 
-describe('defaultMinProfit', () => {
+describe('suggestedProfit', () => {
   it('is 6 % of the cost rounded half-up to cents, never below 0.02', () => {
-    expect(defaultMinProfit(Money.of('0')).toWire()).toBe('0.0200');
-    expect(defaultMinProfit(Money.of('0.08')).toWire()).toBe('0.0200');
-    expect(defaultMinProfit(Money.of('13.5')).toWire()).toBe('0.8100');
-    expect(defaultMinProfit(Money.of('9.8')).toWire()).toBe('0.5900');
-    expect(defaultMinProfit(Money.of('19.8')).toWire()).toBe('1.1900');
-    expect(defaultMinProfit(Money.of('100')).toWire()).toBe('6.0000');
+    expect(suggestedProfit(Money.of('0')).toWire()).toBe('0.0200');
+    expect(suggestedProfit(Money.of('0.08')).toWire()).toBe('0.0200');
+    expect(suggestedProfit(Money.of('13.5')).toWire()).toBe('0.8100');
+    expect(suggestedProfit(Money.of('9.8')).toWire()).toBe('0.5900');
+    expect(suggestedProfit(Money.of('19.8')).toWire()).toBe('1.1900');
+    expect(suggestedProfit(Money.of('100')).toWire()).toBe('6.0000');
   });
 
   it('rounds once, from the exact product (0.4159 x 6 % = 0.024954 is 0.02)', () => {
-    expect(defaultMinProfit(Money.of('0.4159')).toWire()).toBe('0.0200');
+    expect(suggestedProfit(Money.of('0.4159')).toWire()).toBe('0.0200');
     // The exact half goes up: 0.4167 x 6 % = 0.025002 is 0.03, and 8.25 x 6 % = 0.495 is 0.50.
-    expect(defaultMinProfit(Money.of('0.4167')).toWire()).toBe('0.0300');
-    expect(defaultMinProfit(Money.of('8.25')).toWire()).toBe('0.5000');
+    expect(suggestedProfit(Money.of('0.4167')).toWire()).toBe('0.0300');
+    expect(suggestedProfit(Money.of('8.25')).toWire()).toBe('0.5000');
   });
 
   it('refuses a negative cost', () => {
-    expect(() => defaultMinProfit(Money.of('-1'))).toThrow(RangeError);
+    expect(() => suggestedProfit(Money.of('-1'))).toThrow(RangeError);
   });
 });
 
 describe('floor, margin and below-floor', () => {
-  it('uses the own minimum profit when set, else the default', () => {
-    expect(effectiveMinProfit(Money.of('0.5'), Money.of('10')).toWire()).toBe('0.5000');
-    expect(effectiveMinProfit(null, Money.of('10')).toWire()).toBe('0.6000');
+  it('is the effective cost itself: no profit is added (decision 081)', () => {
+    expect(floorPrice(Money.of('13.5')).toWire()).toBe('13.5000');
+    expect(floorPrice(Money.of('0.08')).toWire()).toBe('0.0800');
+    expect(floorPrice(Money.of('0.0001')).toWire()).toBe('0.0001');
   });
 
-  it('adds the minimum profit to the cost', () => {
-    expect(floorPrice(Money.of('13.5'), Money.of('0.81')).toWire()).toBe('14.3100');
+  it('is the least amount above zero, 0.0001, when the service costs nothing', () => {
+    expect(floorPrice(Money.zero()).toWire()).toBe('0.0001');
+  });
+
+  it('is not the suggested profit: the suggestion is for imports only', () => {
+    // 6 % of 13.50 is 0.81, but staff may sell at 13.50 or at 13.51.
+    expect(suggestedProfit(Money.of('13.5')).toWire()).toBe('0.8100');
+    expect(isBelowFloor(Money.of('13.5'), floorPrice(Money.of('13.5')))).toBe(false);
+    expect(isBelowFloor(Money.of('13.51'), floorPrice(Money.of('13.5')))).toBe(false);
   });
 
   it('works out the margin on the price, half-up at four digits', () => {
@@ -51,8 +59,10 @@ describe('floor, margin and below-floor', () => {
   });
 
   it('is below the floor only when strictly under it', () => {
-    expect(isBelowFloor(Money.of('14.30'), Money.of('14.31'))).toBe(true);
-    expect(isBelowFloor(Money.of('14.31'), Money.of('14.31'))).toBe(false);
+    expect(isBelowFloor(Money.of('13.4999'), floorPrice(Money.of('13.5')))).toBe(true);
+    expect(isBelowFloor(Money.of('13.50'), floorPrice(Money.of('13.5')))).toBe(false);
+    expect(isBelowFloor(Money.of('0.0001'), floorPrice(Money.zero()))).toBe(false);
+    expect(isBelowFloor(Money.zero(), floorPrice(Money.zero()))).toBe(true);
   });
 });
 

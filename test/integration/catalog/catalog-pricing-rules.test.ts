@@ -361,8 +361,8 @@ describe('DELETE /admin/pricing-rules/:id', () => {
   });
 });
 
-describe('what a rule changes in the service list', () => {
-  it('sets the minimum profit and the floor of a service without its own, only inside the rule window', async () => {
+describe('what a rule changes in the service list (nothing: the floor is the cost, decision 081)', () => {
+  it('counts the minimum profit of a rule for nothing, inside the rule window or not', async () => {
     const { db, categoryId } = await world();
     const service = await insertService(db, categoryId, {
       name: 'Plain service',
@@ -380,14 +380,14 @@ describe('what a rule changes in the service list', () => {
       startsAt: new Date(clock.now().getTime() + MINUTE),
     });
     const row = async () => (await admin.get(`/admin/services/${service}`)).body;
-    expect(await row()).toMatchObject({ minProfit: '0.6000', floorPrice: '10.6000', belowFloor: true });
+    expect(await row()).toMatchObject({ minProfit: '0.0000', floorPrice: '10.0000', belowFloor: false });
     clock.advance(MINUTE);
-    expect(await row()).toMatchObject({ minProfit: '2.0000', floorPrice: '12.0000', belowFloor: true });
+    expect(await row()).toMatchObject({ minProfit: '0.0000', floorPrice: '10.0000', belowFloor: false });
     const list = await admin.get('/admin/services?belowFloor=true');
-    expect(list.body.map((entry: { id: number }) => entry.id)).toContain(service);
+    expect(list.body.map((entry: { id: number }) => entry.id)).not.toContain(service);
   });
 
-  it('does not let a rule for one group change the merchant-less floor of the list', async () => {
+  it('does not let a rule for one group change the floor of the list', async () => {
     const { db, groups, categoryId } = await world();
     const service = await insertService(db, categoryId, {
       name: 'Plain',
@@ -398,10 +398,13 @@ describe('what a rule changes in the service list', () => {
       minProfit: null,
     });
     await insertRule(db, { scope: 'category', targetId: categoryId, groupId: groups.vip, minProfit: '5' });
-    expect((await admin.get(`/admin/services/${service}`)).body).toMatchObject({ minProfit: '0.6000' });
+    expect((await admin.get(`/admin/services/${service}`)).body).toMatchObject({
+      minProfit: '0.0000',
+      floorPrice: '10.0000',
+    });
   });
 
-  it('makes PATCH basePrice refuse a price under the rule floor and accept one at it', async () => {
+  it('makes PATCH basePrice refuse a price under the cost whatever the rule asks, and accept one at the cost', async () => {
     const { db, categoryId } = await world();
     const service = await insertService(db, categoryId, {
       name: 'Rule floor',
@@ -412,19 +415,31 @@ describe('what a rule changes in the service list', () => {
       minProfit: null,
     });
     await insertRule(db, { scope: 'service', targetId: service, minProfit: '2' });
-    const refused = await admin.patch(`/admin/services/${service}`, { basePrice: '11.9900' });
+    const refused = await admin.patch(`/admin/services/${service}`, { basePrice: '9.9900' });
     expect(refused.status).toBe(403); // pricing admin has no catalog:update
     const catalogAdmin = await adminWith(t, ['catalog:*', 'pricing:update']);
-    const tooLow = await catalogAdmin.patch(`/admin/services/${service}`, { basePrice: '11.9900' });
+    const tooLow = await catalogAdmin.patch(`/admin/services/${service}`, { basePrice: '9.9900' });
     expect(tooLow.status).toBe(422);
     expect(tooLow.body.errors[0]).toMatchObject({
       field: 'basePrice',
-      message: 'Below the floor. Cost $10.00 plus minimum profit $2.00 is $12.00.',
+      code: 'below_floor',
+      message: 'Below the cost of $10.00. Enter the cost or more.',
     });
-    expect((await catalogAdmin.patch(`/admin/services/${service}`, { basePrice: '12.0000' })).status).toBe(200);
-    // Resetting the service's own minimum profit to the default policy uses the rule, not the stored own value.
-    await catalogAdmin.patch(`/admin/services/${service}`, { minProfit: '0.0500' });
-    const reset = await catalogAdmin.patch(`/admin/services/${service}`, { minProfit: null, basePrice: '11.9900' });
-    expect(reset.status).toBe(422);
+    // The rule asks for 2.00 of profit (12.00), and the old default was 6 %: neither counts.
+    const atCost = await catalogAdmin.patch(`/admin/services/${service}`, { basePrice: '10.0000' });
+    expect(atCost.status).toBe(200);
+    expect(atCost.body).toMatchObject({
+      basePrice: '10.0000',
+      minProfit: '0.0000',
+      floorPrice: '10.0000',
+      belowFloor: false,
+    });
+    // A minimum profit sent with the price is accepted and counts for nothing.
+    const withProfit = await catalogAdmin.patch(`/admin/services/${service}`, {
+      minProfit: '5.0000',
+      basePrice: '10.0100',
+    });
+    expect(withProfit.status).toBe(200);
+    expect(withProfit.body).toMatchObject({ basePrice: '10.0100', minProfit: '0.0000', floorPrice: '10.0000' });
   });
 });

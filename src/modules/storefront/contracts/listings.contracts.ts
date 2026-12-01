@@ -72,9 +72,7 @@ const ListingRow = z.object({
     .nullable()
     .describe('The rule a following price came from (its name stays after the rule is deleted); `null` otherwise.'),
   retailPriceWaiting: z.boolean().describe('A proposed change of the following price waits for staff approval.'),
-  floorPrice: zMoney.describe(
-    'The lowest retail price accepted: `max(round(basePrice x 1.10, 2), effective cost + minimum profit)` for the retail group.',
-  ),
+  floorPrice: zMoney.describe('The lowest retail price accepted: the effective cost (decision 081).'),
   marginPct: zDecimal
     .nullable()
     .describe('`(retail - cost) / retail x 100`, 4 decimals; `null` without a retail price.'),
@@ -113,7 +111,7 @@ const LISTING_EXAMPLE = {
   retailPriceSource: 'manual',
   retailPriceRule: null,
   retailPriceWaiting: false,
-  floorPrice: '19.0100',
+  floorPrice: '13.5000',
   marginPct: '48.0569',
   orders30d: 12,
   revenue30d: '311.8800',
@@ -232,8 +230,8 @@ export const updateListing = defineRoute({
   description:
     'Any of the fields below; at least one. `isListed` and `retailPrice` (4-decimal net USD before VAT) work as before: ' +
     '`retailPrice` writes the retail group price of the service, so it applies only to new storefront checkouts; a price of zero ' +
-    'or less, or under `floorPrice`, is `422` on `retailPrice` ("Below the storefront floor ' +
-    'of $X."); a typed price stops the price following a rule. `retailPricing: "rule"` writes the price the retail price rule ' +
+    'or less, or under `floorPrice`, is `422` on `retailPrice` ("Below the cost ' +
+    'of $X. Enter the cost or more."); a typed price stops the price following a rule. `retailPricing: "rule"` writes the price the retail price rule ' +
     'of the service gives now and makes it follow the rule from then on (decision 040); it is `422` on `retailPricing` with the ' +
     'code `conflict` when `retailPrice` is sent too, `no_rule` when no active rule covers the service, `no_cost` when the ' +
     'service has no cost, and `409 LISTING_LOCKED` as for a price. Switching a disabled service on is `409 SERVICE_DISABLED`; switching on or pricing a service that can never be ' +
