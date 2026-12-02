@@ -1,13 +1,20 @@
 // CategoryAdminService: the use cases of the service category routes (map domain B, stage 4): list, show, create, change and
-// delete. Rules: a name is unique within its type, a category with live services keeps its type, and a category is deleted only
-// when no service row (live or archived) belongs to it.
+// delete. Rules: a name is unique within its type, a category with live services keeps its type, and a category's delete takes its
+// services (decision 082): the ones nothing refers to are deleted, the others archived and taken out of the category.
 import { Injectable } from '@nestjs/common';
 import type { ParsedListQuery } from '../../../common/contract';
 import { AppError } from '../../../common/errors';
-import { DbService, type DbExecutor, isForeignKeyViolation, isUniqueViolation } from '../../../infra/db';
+import {
+  DbService,
+  type DbExecutor,
+  isForeignKeyViolation,
+  isRetryableClash,
+  isUniqueViolation,
+} from '../../../infra/db';
 import { AuditService } from '../../platform';
 import { CatalogPriceVersion } from './catalog-price-version';
 import { CatalogSignals } from './catalog-signals';
+import { ServiceRemoval } from './service-removal';
 import type { ServiceCategory, ServiceType } from '../db/schema';
 import {
   type CategoryRow,
@@ -24,6 +31,7 @@ import {
   updateCategoryRow,
 } from '../infra/category.repository';
 import { categoryRetailRuleId } from '../infra/retail-price-rule.repository';
+import { detachArchivedServices, lockLiveServicesOfCategory } from '../infra/service.repository';
 
 /** A category as the console reads it. */
 export interface CategoryView {
@@ -73,6 +81,9 @@ const toView = ({ category, serviceCount }: CategoryRow): CategoryView => ({
   serviceCount,
 });
 
+/** How many times a category delete runs when Postgres aborts it in a deadlock (decision 082): the first try and two more. */
+const DELETE_ATTEMPTS = 3;
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
@@ -83,8 +94,9 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
  * live services have moved; archived services follow the change by `ON UPDATE CASCADE`. A name is unique within its type,
  * checked before the write and again from the unique index, so a race answers 422 and never 500.
  *
- * Side effects: writes `service_categories` (and, on delete, the category's `pricing_rules` and, by the cascade, its
- * `retail_price_rules`) and `audit_logs` (entity `category`).
+ * Side effects: writes `service_categories` (and, on delete, the category's services through `ServiceRemoval`, the category's
+ * `pricing_rules` and, by the cascade, its `retail_price_rules`) and `audit_logs` (entity `category`, and `service` for each
+ * service a delete takes).
  *
  * @see docs/contract/endpoints/catalog.md (the `/admin/service-categories` sections)
  */
@@ -95,6 +107,7 @@ export class CategoryAdminService {
     private readonly audit: AuditService,
     private readonly priceVersion: CatalogPriceVersion,
     private readonly signals: CatalogSignals,
+    private readonly removal: ServiceRemoval,
   ) {}
 
   /**
@@ -223,35 +236,57 @@ export class CategoryAdminService {
   }
 
   /**
-   * Deletes a category that no service belongs to.
+   * Deletes a category with its services.
    *
-   * Why: RESOLUTIONS catalog-6: archived services keep their row for order history and block the delete too, with their own
-   * advice (turn the category off). The category's pricing rules go in the same transaction, and its retail price rule by the
-   * cascade (the audit row names it, `removedRetailRuleId`, feature 31).
+   * Why: the owner's order of 2026-12-02 (decision 082, replacing the refusal of RESOLUTIONS catalog-6): deleting a group deletes the
+   * services in it. Each service follows the service delete's rule (RESOLUTIONS catalog-3, `ServiceRemoval`): deleted when nothing
+   * refers to it, else archived for its orders' history. Archived services, the ones archived now and before, lose the category
+   * (`services.category_id` null), so the row can go. The category's pricing rules go in the same transaction, and its retail price
+   * rule by the cascade (the audit row names it, `removedRetailRuleId`, feature 31).
+   *
+   * Lock order: the category row `FOR UPDATE`, then its live services `FOR UPDATE` in id order: the order of the paths that write
+   * into a category (a service create, a supplier import, a retail or pricing rule of the category take the category first), so they
+   * wait for each other, and a create or move into the category after the delete finds it gone. A staff edit that sends the category
+   * or the type locks its service first and then the category; meeting this delete, Postgres aborts one of the two (a deadlock): when
+   * it is the delete, it runs again (`DELETE_ATTEMPTS`); when it is the edit, the edit answers 409 and nothing was written.
    *
    * @param id the category id
-   * @throws {AppError} `NOT_FOUND` (404); `CATEGORY_IN_USE` (409: live services, or only archived ones, still belong to it)
+   * @throws {AppError} `NOT_FOUND` (404); `CATEGORY_IN_USE` (409: a service was added to the category while it was being deleted)
    */
   async remove(id: number): Promise<void> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await this.removeOnce(id);
+        return;
+      } catch (error) {
+        // Postgres rolled the attempt back (outbox events and the price version bump included), so running it again is safe.
+        if (attempt >= DELETE_ATTEMPTS || !isRetryableClash(error)) throw error;
+      }
+    }
+  }
+
+  /** One attempt of {@link remove}, in one transaction. */
+  private async removeOnce(id: number): Promise<void> {
     await this.db.runInTransaction(async (work) => {
       const { tx } = work;
       const category = await lockCategoryRow(tx, id);
       if (!category) throw new AppError('NOT_FOUND', { detail: 'No category has this id.' });
+      const services = await lockLiveServicesOfCategory(tx, id);
       this.priceVersion.bumpAfterCommit(work);
       await this.signals.categoryChanged(tx, id);
-      const { live, archived } = await countServicesOfCategory(tx, id);
-      if (live > 0) throw inUseByLive(category.name, live);
-      if (archived > 0) throw inUseByArchived(category.name, archived);
+      const removed = await this.removal.removeLocked(tx, services, { id, name: category.name });
+      const detached = await detachArchivedServices(tx, id);
       const removedRuleIds = await deleteCategoryRules(tx, id);
       // The category's retail price rule goes with it by the cascade (deleted rules too); no service can be priced by it now.
       const removedRetailRuleId = await categoryRetailRuleId(tx, id);
       try {
         await deleteCategoryRow(tx, id);
       } catch (error) {
-        // A service was created in the category between the count and the delete: the foreign key says no.
-        if (isForeignKeyViolation(error)) throw inUseByLive(category.name, 1);
+        // A guard: the category lock keeps creates and moves out, so only a writer that skipped it could have added a service.
+        if (isForeignKeyViolation(error)) throw addedMeanwhile(category.name);
         throw error;
       }
+      const archivedNow = new Set(removed.archived);
       await this.audit.record(tx, {
         action: 'deleted category',
         entityType: 'category',
@@ -261,6 +296,10 @@ export class CategoryAdminService {
           ...snapshot(category),
           removedPricingRuleIds: removedRuleIds,
           ...(removedRetailRuleId === null ? {} : { removedRetailRuleId }),
+          deletedServiceIds: removed.deleted,
+          archivedServiceIds: removed.archived,
+          // Services archived before this delete, kept for their orders, that lost the category with it.
+          detachedArchivedServiceIds: detached.filter((serviceId) => !archivedNow.has(serviceId)),
         },
       });
     });
@@ -278,14 +317,8 @@ export class CategoryAdminService {
   }
 }
 
-function inUseByLive(name: string, live: number): AppError {
+function addedMeanwhile(name: string): AppError {
   return new AppError('CATEGORY_IN_USE', {
-    detail: `${name} still has ${plural(live, 'service')}. Move them to another category first.`,
-  });
-}
-
-function inUseByArchived(name: string, archived: number): AppError {
-  return new AppError('CATEGORY_IN_USE', {
-    detail: `${name} still has ${plural(archived, 'archived service')} kept for order history, so it cannot be deleted. Turn it off instead.`,
+    detail: `A service was added to ${name} while it was being deleted. Try again.`,
   });
 }

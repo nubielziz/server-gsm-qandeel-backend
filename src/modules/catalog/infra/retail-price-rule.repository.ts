@@ -15,6 +15,7 @@ import {
   serviceCategories,
   services,
 } from '../db/schema';
+import { liveCategoryId } from '../domain/live-category';
 
 /** The sorts of `GET /admin/retail-price-rules`. */
 export type RetailRuleSort = 'id' | 'scope';
@@ -265,7 +266,7 @@ export async function serviceRuleTargets(
     .select({ id: services.id, type: services.type, categoryId: services.categoryId })
     .from(services)
     .where(and(inArray(services.id, unique), isNull(services.archivedAt)));
-  return new Map(rows.map((row) => [row.id, { type: row.type, categoryId: row.categoryId }]));
+  return new Map(rows.map((row) => [row.id, { type: row.type, categoryId: liveCategoryId(row) }]));
 }
 
 /**

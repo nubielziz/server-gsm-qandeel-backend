@@ -30,8 +30,11 @@ feature 6.
   (`WalletService`) takes `FOR SHARE` on it, so these never interleave.
 - **Categories** (`category-admin.service.ts`): `serviceCount` counts live services; a name is unique per type (case-insensitive,
   also mapped from the unique index); a type change waits until the live services have moved (archived ones follow by
-  `ON UPDATE CASCADE`); delete only without any service row (`CATEGORY_IN_USE`, two details), deleting the category's pricing
-  rules with it.
+  `ON UPDATE CASCADE`). **Decision 082:** the delete takes the category's services (`ServiceRemoval`, the service delete's rule:
+  deleted when nothing refers to them, else archived), takes every archived service out of the category (`services.category_id`
+  null, allowed only on an archived row by `services_category_check`), and deletes the category's pricing rules and retail price rule
+  with it; locks the category, then its live services in id order, and runs again when Postgres aborts it in a deadlock with a staff
+  edit of one of its services (`isRetryableClash`, three tries in all).
 - **Services** (`service-admin.service.ts`, `infra/service.repository.ts`, `infra/service-figures.sql.ts`): `cost` on the wire is
   the effective cost, `minProfit` always `0.0000` (no minimum profit counts since decision 081; the column is kept), `floorPrice` = the
   effective cost (`0.0001` when the service costs nothing), `marginPct`, `belowFloor`; all worked out in SQL so the list can filter and sort on them
@@ -46,8 +49,9 @@ feature 6.
   `IMP-<id>`). The row, the answer and the audit row `created service` carry it; `PATCH` still accepts `code`. Change refuses a `basePrice` under the
   effective cost (decision 081; a `minProfit` sent is accepted and counts for nothing), clears `cost_was` when a base price is saved, keeps category and type in
   agreement (composite FK), maps a code clash to `409 CODE_TAKEN`; a `basePrice` or `minProfit` change also needs `pricing:update` (decision 046); delete archives (`archived_at`, status `disabled`, service
-  pricing rules off) when anything refers to the service and hard deletes otherwise. Archived services are hidden from every
-  read here and their code is free again.
+  pricing rules off) when anything refers to the service and hard deletes otherwise (`application/service-removal.ts`, shared with the
+  category delete). Archived services are hidden from every read here and their code is free again; a live service always has a
+  category (`domain/live-category.ts` says so loudly), an archived one may have none (decision 082).
 - **The Catalog page's reads** (decision 060; `application/service-read-access.ts`, `domain/service-attention.ts`,
   `infra/service-attention.sql.ts`): every answer of the list, show, create and change routes also carries `attention` (the
   reasons `no_supplier`, `below_floor`, `price_proposal`, `publish_failed`, enabled services only), the shop price

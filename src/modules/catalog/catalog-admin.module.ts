@@ -21,6 +21,7 @@ import { ServiceAdminService } from './application/service-admin.service';
 import { ServiceOrderService } from './application/service-order.service';
 import { ServicePartsService } from './application/service-parts.service';
 import { ServicePriceGridService } from './application/service-price-grid.service';
+import { ServiceRemoval } from './application/service-removal';
 import { CategoriesController } from './controllers/categories.controller';
 import { ClientCatalogController } from './controllers/client-catalog.controller';
 import { ClientGroupsController } from './controllers/client-groups.controller';
@@ -63,6 +64,7 @@ import { ServicesController } from './controllers/services.controller';
     CategoryAdminService,
     CategoryOrderService,
     ServiceAdminService,
+    ServiceRemoval,
     ServicePriceGridService,
     ServiceOrderService,
     ServicePartsService,

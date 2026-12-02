@@ -254,7 +254,7 @@ describe("the supplier's main box (CUSTOM)", () => {
     const serviceId = (await importRemote(supplierId, ['9101'])).get('9101')!;
     const service = await serviceOf(serviceId);
     expect(service.type).toBe('server');
-    expect(await categoryOf(service.categoryId)).toMatchObject({ name: 'Sample device reports', type: 'server' });
+    expect(await categoryOf(service.categoryId!)).toMatchObject({ name: 'Sample device reports', type: 'server' });
     expect(
       (await fieldsOf(serviceId)).map((field) => [
         field.key,
@@ -315,7 +315,7 @@ describe("the supplier's main box (CUSTOM)", () => {
       .where(eq(s.supplierServices.supplierId, supplierId));
     const service = await serviceOf(link!.serviceId);
     expect(service.type).toBe('server');
-    expect(await categoryOf(service.categoryId)).toMatchObject({ name: 'Sample serial tools', type: 'server' });
+    expect(await categoryOf(service.categoryId!)).toMatchObject({ name: 'Sample serial tools', type: 'server' });
     expect(
       (await fieldsOf(service.id)).map((field) => [field.key, field.supplierKey, field.isMainInput, field.regex]),
     ).toEqual([['serial_number', 'Serial Number', true, '^.{10,12}$']]);
@@ -579,7 +579,7 @@ describe("the sync adopts the supplier's main box on IMEI services made before",
 
     const after = await serviceOf(adoptable);
     expect(after.type).toBe('server');
-    const category = await categoryOf(after.categoryId);
+    const category = await categoryOf(after.categoryId!);
     expect(category).toMatchObject({ name: 'Legacy Reports', type: 'server', isActive: true, allowedGroupIds: [] });
     expect(after.categoryId).not.toBe(oldCategory);
     // Nothing else of the service changed.
@@ -857,7 +857,7 @@ describe('the adoption: categories, links and the guards of the shared rule', ()
     const { supplierId, serviceId } = await oldService('Copied Reports', { isActive: false, allowedGroupIds: [group] });
     expect(await sync.run(supplierId, { audit: false })).toMatchObject({ ok: true, result: { adopted: 1 } });
     const moved = await serviceOf(serviceId);
-    expect(await categoryOf(moved.categoryId)).toMatchObject({
+    expect(await categoryOf(moved.categoryId!)).toMatchObject({
       name: 'Copied Reports',
       type: 'server',
       isActive: false,

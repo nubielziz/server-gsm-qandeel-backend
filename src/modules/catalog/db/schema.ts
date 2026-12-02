@@ -325,8 +325,11 @@ export const services = pgTable(
   'services',
   {
     id: pk(),
-    /** with `type`, a composite foreign key to `service_categories (id, type)` (declared below) */
-    categoryId: bigId().notNull(),
+    /**
+     * with `type`, a composite foreign key to `service_categories (id, type)` (declared below). Null only on an archived service whose
+     * group was deleted (decision 082): the group goes, the archived row stays for its orders' history (`services_category_check`).
+     */
+    categoryId: bigId(),
     /** always the type of the category (RESOLUTIONS catalog-13) */
     type: text().$type<ServiceType>().notNull(),
     name: text().notNull(),
@@ -406,6 +409,8 @@ export const services = pgTable(
     check('services_prices_check', sql`${t.cost} >= 0 and ${t.basePrice} > 0`),
     check('services_effective_cost_check', sql`${t.effectiveCost} >= ${t.cost}`),
     check('services_archived_check', sql`${t.archivedAt} is null or ${t.status} = 'disabled'`),
+    // Decision 082: a live service always has a group; only an archived one may lose it, when its group is deleted.
+    check('services_category_check', sql`${t.categoryId} is not null or ${t.archivedAt} is not null`),
     check('services_sla_check', sql`${t.slaMinutes} > 0`),
     check('services_sort_check', sql`${t.sort} >= 0 and ${t.sort} <= 1000000`),
     foreignKey({

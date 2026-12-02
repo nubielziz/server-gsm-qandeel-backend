@@ -995,6 +995,22 @@ describe('reading runs', () => {
     }
   });
 
+  it('keeps the row of a service whose group was deleted after the run, with an empty group name (decision 082)', async () => {
+    const w = await world();
+    await makeRule();
+    const gone = await insertCategory(db, { name: 'Gone soon' });
+    const kept = await service(w, { name: 'Apple iPhone Activation Lock Remove' });
+    const detached = await service(w, { categoryId: gone, name: 'Samsung Galaxy KG Lock Remove' });
+    const id = await prepared({ scope: { kind: 'all' } });
+    // The service has a supplier link, so the group's delete archives it and takes it out of the group.
+    expect((await admin.delete(`/admin/service-categories/${gone}`)).status).toBe(204);
+    const all = await admin.get(`/admin/publish-runs/${id}/items`);
+    expect(all.total).toBe(2);
+    expect(all.body.map((row: { serviceId: number }) => row.serviceId)).toEqual([kept, detached]);
+    expect((await itemOf(id, detached)).service.categoryName).toBe('');
+    expect((await itemOf(id, kept)).service.categoryName).toBe('Carrier unlock');
+  });
+
   it('says on a row whether its listing is on the shop now, and keeps the name of a rule that was deleted', async () => {
     const w = await world();
     await makeRule();

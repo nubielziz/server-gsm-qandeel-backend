@@ -331,6 +331,9 @@ change or a user answer.
 
 ### catalog-6 · `DELETE /admin/service-categories/:id` · features 4a
 
+**Superseded** on 2026-12-02 by decision 082 (the owner's order): the delete takes the category's services and takes its archived services
+out of it; the text below is the old rule.
+
 **Decision.** Delete only when no service row (live or archived) references the category: in the same transaction delete pricing_rules where scope = 'category' and target_id = id, then the category; 204; audit entry. With live services: 409 CATEGORY_IN_USE as today ('<name> still has N services. Move them to another category first.'). With only archived services (FK RESTRICT): 409 CATEGORY_IN_USE, detail '<name> still has N archived services kept for order history, so it cannot be deleted. Turn it off instead.' serviceCount counts live services only. Service-side rules on service delete/archive are covered by catalog-3.
 
 **Basis.** pricing_rules.target_id is polymorphic with no FK; a dangling target would render as global in the console. Console handles 409 CATEGORY_IN_USE and shows the server detail.

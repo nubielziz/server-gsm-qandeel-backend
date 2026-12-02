@@ -471,9 +471,9 @@ describe('the run of a quick add by groups', () => {
 
     const categories = await db.select().from(s.serviceCategories);
     const byId = new Map(categories.map((row) => [row.id, row]));
-    expect(byId.get(first!.service.categoryId)).toMatchObject({ name: 'Apple', type: 'imei' });
+    expect(byId.get(first!.service.categoryId!)).toMatchObject({ name: 'Apple', type: 'imei' });
     expect(second!.service.categoryId).toBe(first!.service.categoryId);
-    expect(byId.get(third!.service.categoryId)).toMatchObject({ name: 'Imported', type: 'server' });
+    expect(byId.get(third!.service.categoryId!)).toMatchObject({ name: 'Imported', type: 'server' });
 
     const fields = await db
       .select()

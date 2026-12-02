@@ -21,7 +21,9 @@ import type {
 } from '../db/schema';
 import { CODES_IN_STOCK, codesInStockMessage } from '../domain/code-stock';
 import { type QuantityChange, type QuantityRule, resolveQuantityRule } from '../domain/quantity-rule';
+import { liveCategoryId } from '../domain/live-category';
 import { madeServiceCode } from '../domain/service-code';
+import { serviceSnapshot } from '../domain/service-snapshot';
 import { IMEI_DEFAULT_FIELD, auditedField, plannedFieldRows } from '../domain/service-parts';
 import type { AttentionReason, ShopBlock } from '../domain/service-attention';
 import { belowCostMessage } from '../domain/price-resolution';
@@ -31,7 +33,6 @@ import {
   type ListingRef,
   type SupplierChain,
   type SupplierRef,
-  isServiceReferenced,
   latestPublishAttemptsOf,
   listingsOf,
   supplierChainsOf,
@@ -41,9 +42,6 @@ import { type AttentionFlags, attentionFlagsOf } from '../infra/service-attentio
 import {
   type ServiceListSort,
   type ServiceRow,
-  deactivateServiceRules,
-  deleteServiceRow,
-  deleteServiceRules,
   findServiceByCode,
   findServiceRow,
   insertServiceRowWithId,
@@ -62,6 +60,7 @@ import { recomputeEffectiveCost, writeOwnCost } from './effective-cost';
 import { PriceResolver } from './price-resolver';
 import { type RetailPriceSource, RetailPrices } from './retail-prices';
 import { firstFreeServiceCode } from './service-code';
+import { ServiceRemoval } from './service-removal';
 import { type ServiceReadAccess, assertListFiltersAllowed, serviceReadAccess } from './service-read-access';
 
 /** A service as the console reads it. */
@@ -266,25 +265,7 @@ function codeTaken(code: string, owner: string | undefined): AppError {
   return new AppError('CODE_TAKEN', { detail: message, errors: [{ field: 'code', code: 'CODE_TAKEN', message }] });
 }
 
-const snapshot = (service: Service) => ({
-  name: service.name,
-  code: service.code,
-  type: service.type,
-  categoryId: service.categoryId,
-  status: service.status,
-  executionMode: service.fulfillment,
-  basePrice: service.basePrice,
-  minProfit: service.minProfit,
-  slaMinutes: service.slaMinutes,
-  allowCancel: service.allowCancel,
-  allowVerify: service.allowVerify,
-  verifyWindowH: service.verifyWindowH,
-  minQty: service.minQty,
-  maxQty: service.maxQty,
-  qtyOptions: service.qtyOptions,
-  ownCost: service.cost,
-  stockDelivery: service.stockDelivery,
-});
+const snapshot = serviceSnapshot;
 
 /** The Catalog page's facts of some services (decision 060), read with a fixed number of queries. */
 interface HubFacts {
@@ -311,8 +292,8 @@ function toView(
     type: service.type,
     status: service.status,
     executionMode: service.fulfillment,
-    categoryId: service.categoryId,
-    category: { id: service.categoryId, name: row.categoryName },
+    categoryId: liveCategoryId(service),
+    category: { id: liveCategoryId(service), name: row.categoryName },
     basePrice: service.basePrice,
     cost: service.effectiveCost,
     ownCost: service.cost,
@@ -382,6 +363,7 @@ export class ServiceAdminService {
     private readonly priceVersion: CatalogPriceVersion,
     private readonly signals: CatalogSignals,
     private readonly retail: RetailPrices,
+    private readonly removal: ServiceRemoval,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -580,7 +562,7 @@ export class ServiceAdminService {
       }
 
       if (changes.categoryId !== undefined || changes.type !== undefined) {
-        const categoryId = changes.categoryId ?? current.categoryId;
+        const categoryId = changes.categoryId ?? liveCategoryId(current);
         const type = changes.type ?? current.type;
         const category = await lockCategoryRow(tx, categoryId, 'share');
         if (!category) throw invalid('categoryId', 'This category does not exist.', 'unknown');
@@ -654,7 +636,8 @@ export class ServiceAdminService {
    * Why: RESOLUTIONS catalog-3 (user decision): a service that orders, supplier links, listings, inventory codes, checkout
    * sessions or help articles refer to is archived (disabled, hidden, its service pricing rules switched off, its
    * history kept); any other service is deleted with its service pricing rules (fields, options, prices and links go by
-   * cascade). The service row is locked first, so nothing can start to refer to it between the check and the write.
+   * cascade). The service row is locked first, so nothing can start to refer to it between the check and the write. The rule is
+   * `ServiceRemoval`'s, which the group delete uses too (decision 082).
    *
    * @param id the service id
    * @throws {AppError} `NOT_FOUND` (404: unknown or already archived)
@@ -665,30 +648,7 @@ export class ServiceAdminService {
       const service = await lockLiveService(tx, id);
       if (!service) throw notFound();
       this.priceVersion.bumpAfterCommit(work);
-      await this.signals.servicesChanged(tx, [id], 'service');
-      if (await isServiceReferenced(tx, id)) {
-        const deactivated = await deactivateServiceRules(tx, id);
-        const archivedAt = this.clock.now();
-        await updateServiceRow(tx, id, { status: 'disabled', archivedAt });
-        await this.audit.record(tx, {
-          action: 'archived service',
-          entityType: 'service',
-          entityId: id,
-          entityLabel: service.name,
-          before: snapshot(service),
-          after: { status: 'disabled', archivedAt: archivedAt.toISOString(), deactivatedPricingRuleIds: deactivated },
-        });
-        return;
-      }
-      const removedRuleIds = await deleteServiceRules(tx, id);
-      await deleteServiceRow(tx, id);
-      await this.audit.record(tx, {
-        action: 'deleted service',
-        entityType: 'service',
-        entityId: id,
-        entityLabel: service.name,
-        before: { ...snapshot(service), removedPricingRuleIds: removedRuleIds },
-      });
+      await this.removal.removeLocked(tx, [service]);
     });
   }
 

@@ -176,8 +176,8 @@ Frontend features covering this module: `merchants`, `services` (rules in `RULES
 
 - **Map**: Service categories and the merchant groups that can see them. (التصنيفات والفئات اللي بتشوفها) · staff-permission `catalog:*` · stage 4 · tables service_categories
 - **Frontend**: `deleteCategory` (src/features/services/api/categories.ts:74) · params `id: number` · returns `void` · success 204 · assumed contract
-- **Response**: 204. Deleted only when no service row, live or archived, references the category: in the same transaction delete the pricing_rules with scope 'category' and target_id = id, then the category; audit entry.
-- **Errors**: 409 CATEGORY_IN_USE (services still belong to it; detail '<name> still has N services. Move them to another category first.' (serviceCount counts live services only); when only archived services remain (FK RESTRICT) the detail is '<name> still has N archived services kept for order history, so it cannot be deleted. Turn it off instead.' (categoryRoutes.ts:93-105)); 404 NOT_FOUND (category id unknown); 403 FORBIDDEN (no catalog:delete)
+- **Response**: 204. Decision 082 (the owner, 2026-12-02): deletes the category with its services in one transaction. Each live service follows the service delete (catalog-3): deleted when nothing refers to it, else archived; archived services (now and before) lose the category (services.category_id null); the pricing_rules with scope 'category' and target_id = id and the category's retail price rule go too; one audit entry per service and one for the category.
+- **Errors**: 409 CATEGORY_IN_USE (decision 082: only when a service is created in or moved into the category while it is being deleted; detail 'A service was added to <name> while it was being deleted. Try again.'); 404 NOT_FOUND (category id unknown); 403 FORBIDDEN (no catalog:delete)
 - **Mock**: src/features/services/mocks/categoryRoutes.ts (Categories seeded from the services' category names.)
 
 ## GET /admin/services

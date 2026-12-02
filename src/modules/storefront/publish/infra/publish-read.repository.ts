@@ -141,12 +141,13 @@ function itemSelect(db: DbExecutor) {
       serviceName: s.services.name,
       serviceCode: s.services.code,
       serviceType: s.services.type,
-      categoryName: s.serviceCategories.name,
+      // An archived service whose category was deleted has none (decision 082): its row keeps its place, with an empty name.
+      categoryName: sql<string>`coalesce(${s.serviceCategories.name}, '')`,
       listingListed: s.serviceListings.isListed,
     })
     .from(items)
     .innerJoin(s.services, eq(s.services.id, items.serviceId))
-    .innerJoin(s.serviceCategories, eq(s.serviceCategories.id, s.services.categoryId))
+    .leftJoin(s.serviceCategories, eq(s.serviceCategories.id, s.services.categoryId))
     .leftJoin(s.serviceListings, eq(s.serviceListings.id, items.listingId));
 }
 

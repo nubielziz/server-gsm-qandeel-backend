@@ -257,12 +257,12 @@ export async function findCategoryChoice(
  *
  * @param db the transaction
  * @param serviceIds the services
- * @returns the category id by service id
+ * @returns the category id by service id (null only for an archived service whose category was deleted, decision 082)
  */
 export async function categoryIdsOfServices(
   db: DbExecutor,
   serviceIds: readonly number[],
-): Promise<Map<number, number>> {
+): Promise<Map<number, number | null>> {
   if (serviceIds.length === 0) return new Map();
   const rows = await db
     .select({ id: s.services.id, categoryId: s.services.categoryId })

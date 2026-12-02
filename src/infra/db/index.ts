@@ -7,7 +7,7 @@ export { createDrizzle, createPool } from './database';
 export type { Database, DbExecutor, Schema, SessionTimeouts, Transaction } from './database';
 export { PgListener } from './pg-listener';
 export type { ListenClient, PgListenerOptions } from './pg-listener';
-export { isForeignKeyViolation, isUniqueViolation, pgErrorInfo } from './pg-errors';
+export { isForeignKeyViolation, isRetryableClash, isUniqueViolation, pgErrorInfo } from './pg-errors';
 export type { PgErrorInfo } from './pg-errors';
 export { escapeLike, listOrderBy, listWhere } from './list-sql';
 export type { ListColumn, ListColumns } from './list-sql';

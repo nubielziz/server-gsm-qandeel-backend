@@ -822,7 +822,7 @@ describe("the supplier's services and the import", () => {
     const [category] = await world.db
       .select()
       .from(s.serviceCategories)
-      .where(eq(s.serviceCategories.id, server!.categoryId));
+      .where(eq(s.serviceCategories.id, server!.categoryId!));
     expect(category).toMatchObject({ name: 'Imported', type: 'server' });
     const [imei] = await world.db
       .select()
@@ -831,7 +831,7 @@ describe("the supplier's services and the import", () => {
     const [imeiCategory] = await world.db
       .select()
       .from(s.serviceCategories)
-      .where(eq(s.serviceCategories.id, imei!.categoryId));
+      .where(eq(s.serviceCategories.id, imei!.categoryId!));
     expect(imeiCategory).toMatchObject({ name: 'Carrier unlock', type: 'imei' });
     // 'soon' cannot be read: the setting's default of 1440 minutes.
     expect(imei).toMatchObject({ slaMinutes: 1440, basePrice: '8.4800' });

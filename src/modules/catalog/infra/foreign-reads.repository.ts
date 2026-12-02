@@ -77,27 +77,32 @@ export async function supplierChainsOf(
 }
 
 /**
- * Tells whether any record outside the catalog's disposable parts refers to a service.
+ * Finds which of some services a record outside the catalog's disposable parts refers to.
  *
  * Why: RESOLUTIONS catalog-3: such a service is archived, never deleted. The list is every table that points at `services`
  * with `RESTRICT` (orders, listings, checkout sessions, help articles), the supplier links (they cascade, but
- * a service routed to a supplier has history worth keeping) and the catalog's own inventory codes.
+ * a service routed to a supplier has history worth keeping) and the catalog's own inventory codes. One query for any number of
+ * services: the group delete asks for all the services of a group at once (decision 082).
  *
- * @param db the transaction that holds the service row locked
- * @param serviceId the service
- * @returns true when something refers to it
+ * @param db the transaction that holds the service rows locked
+ * @param serviceIds the services
+ * @returns the ids among them that something refers to
  */
-export async function isServiceReferenced(db: DbExecutor, serviceId: number): Promise<boolean> {
-  const result = await db.execute<{ referenced: boolean }>(sql`
-    select (
-      exists (select 1 from ${s.orders} where service_id = ${serviceId})
-      or exists (select 1 from ${s.serviceSupplierLinks} where service_id = ${serviceId})
-      or exists (select 1 from ${s.serviceListings} where service_id = ${serviceId})
-      or exists (select 1 from ${s.inventoryCodes} where service_id = ${serviceId})
-      or exists (select 1 from ${s.checkoutSessions} where service_id = ${serviceId})
-      or exists (select 1 from ${s.helpArticles} where service_id = ${serviceId})
-    ) as referenced`);
-  return result.rows[0]?.referenced === true;
+export async function referencedServiceIds(db: DbExecutor, serviceIds: readonly number[]): Promise<Set<number>> {
+  const ids = [...new Set(serviceIds)];
+  if (ids.length === 0) return new Set();
+  const result = await db.execute<{ id: string }>(sql`
+    select candidate.id from (values ${sql.join(
+      ids.map((id) => sql`(${id}::bigint)`),
+      sql`, `,
+    )}) as candidate(id)
+    where exists (select 1 from ${s.orders} where service_id = candidate.id)
+      or exists (select 1 from ${s.serviceSupplierLinks} where service_id = candidate.id)
+      or exists (select 1 from ${s.serviceListings} where service_id = candidate.id)
+      or exists (select 1 from ${s.inventoryCodes} where service_id = candidate.id)
+      or exists (select 1 from ${s.checkoutSessions} where service_id = candidate.id)
+      or exists (select 1 from ${s.helpArticles} where service_id = candidate.id)`);
+  return new Set(result.rows.map((row) => Number(row.id)));
 }
 
 /**

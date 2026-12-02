@@ -3,6 +3,7 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { Money } from '../../../common/money';
 import type { DbExecutor } from '../../../infra/db';
+import { liveCategoryId } from '../domain/live-category';
 import type { PricedGroup, PricedService, PricingRuleInput } from '../domain/price-resolution';
 import {
   clientGroups,
@@ -93,7 +94,7 @@ export async function loadPricing(db: DbExecutor, query: PricingQuery): Promise<
         {
           id: service.id,
           name: service.name,
-          categoryId: service.categoryId,
+          categoryId: liveCategoryId(service),
           categoryName,
           basePrice: Money.of(service.basePrice),
           effectiveCost: Money.of(service.effectiveCost),

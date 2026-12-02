@@ -6,6 +6,7 @@ import type { ParsedListQuery } from '../../../common/contract';
 import { Money } from '../../../common/money';
 import { DbService } from '../../../infra/db';
 import { type PermissionHolder, requirePermission } from '../../identity';
+import { liveCategoryId } from '../domain/live-category';
 import { type PriceGridRow, gridRow } from '../domain/price-grid';
 import { supplierChainsOf } from '../infra/foreign-reads.repository';
 import { listServiceRows } from '../infra/service.repository';
@@ -81,7 +82,7 @@ export class ServicePriceGridService {
             code: service.code,
             status: service.status,
             sort: service.sort,
-            categoryId: service.categoryId,
+            categoryId: liveCategoryId(service),
             supplier: chains.get(service.id)?.supplier ?? null,
             effectiveCost: Money.of(service.effectiveCost),
             costChangedFrom: service.costWas === null ? null : Money.of(service.costWas),

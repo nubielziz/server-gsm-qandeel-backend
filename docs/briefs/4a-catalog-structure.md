@@ -34,7 +34,7 @@ with their `types/` and `mocks/` (the mocks are the reference behaviour where th
   (if sent) else `type`; a category with live services cannot change type (422 on `type`).
 - **Categories (catalog-6, catalog-10):** duplicate name per type (case-insensitive, trimmed) is 422 on `name`, also mapped from
   the unique violation; delete only without any service row (409 `CATEGORY_IN_USE` with the two details of catalog-6), deleting
-  its category-scope pricing rules in the same transaction.
+  its category-scope pricing rules in the same transaction. (Superseded on 2026-12-02 by decision 082: the delete takes the services.)
 - **Groups (catalog-5, catalog-17, ip-3, user rule 2):** `earnThreshold` and `depositLimit` >= 0 (0 = never a promotion target
   / no per-deposit limit); delete refused for the default group, the `b2c_retail` group and a group with merchants
   (409 `GROUP_IN_USE`), otherwise delete its group prices, its pricing rules and its id in `payment_gateways.allowed_group_ids`

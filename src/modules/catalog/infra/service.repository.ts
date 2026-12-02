@@ -1,7 +1,7 @@
 // Drizzle queries of the service routes on `services` and the parts of a service (`service_fields`, `service_options`,
 // `service_group_prices`): the list and the single row with the figures worked out in SQL, the locks and writes, the stored order
-// of services (decision 063) and the pricing-rule switches of the archive and delete paths.
-import { and, asc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
+// of services (decision 063) and the pricing-rule switches of the archive and delete paths (one service, or a whole group: decision 082).
+import { and, asc, eq, gt, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import type { ListSort, ParsedListQuery } from '../../../common/contract';
 import { type DbExecutor, type ListColumns, listOrderBy, listWhere } from '../../../infra/db';
 import {
@@ -343,49 +343,131 @@ export async function updateServiceRow(
   return row;
 }
 
+/** The ids of some rules by the service they belong to, each list in id order. */
+function rulesByService(
+  rows: ReadonlyArray<{ readonly id: number; readonly serviceId: number | null }>,
+): Map<number, number[]> {
+  const byService = new Map<number, number[]>();
+  for (const row of rows) {
+    if (row.serviceId === null) continue;
+    byService.set(row.serviceId, [...(byService.get(row.serviceId) ?? []), row.id]);
+  }
+  for (const ids of byService.values()) ids.sort((a, b) => a - b);
+  return byService;
+}
+
 /**
- * Switches the pricing rules of one service off.
+ * Switches the pricing rules of some services off.
  *
  * @param db the transaction
- * @param serviceId the archived service
- * @returns the ids of the rules that were active
+ * @param serviceIds the services being archived
+ * @returns the ids of the rules that were active, by service (a service without one is absent)
  */
-export async function deactivateServiceRules(db: DbExecutor, serviceId: number): Promise<number[]> {
+export async function deactivateRulesOfServices(
+  db: DbExecutor,
+  serviceIds: readonly number[],
+): Promise<Map<number, number[]>> {
+  if (serviceIds.length === 0) return new Map();
   const rows = await db
     .update(pricingRules)
     .set({ isActive: false })
     .where(
-      and(eq(pricingRules.scope, 'service'), eq(pricingRules.targetId, serviceId), eq(pricingRules.isActive, true)),
+      and(
+        eq(pricingRules.scope, 'service'),
+        inArray(pricingRules.targetId, [...serviceIds]),
+        eq(pricingRules.isActive, true),
+      ),
     )
-    .returning({ id: pricingRules.id });
-  return rows.map((row) => row.id).sort((a, b) => a - b);
+    .returning({ id: pricingRules.id, serviceId: pricingRules.targetId });
+  return rulesByService(rows);
 }
 
 /**
- * Deletes the pricing rules of one service.
+ * Deletes the pricing rules of some services.
  *
  * @param db the transaction
- * @param serviceId the service about to be deleted
- * @returns the ids of the deleted rules
+ * @param serviceIds the services about to be deleted
+ * @returns the ids of the deleted rules, by service (a service without one is absent)
  */
-export async function deleteServiceRules(db: DbExecutor, serviceId: number): Promise<number[]> {
+export async function deleteRulesOfServices(
+  db: DbExecutor,
+  serviceIds: readonly number[],
+): Promise<Map<number, number[]>> {
+  if (serviceIds.length === 0) return new Map();
   const rows = await db
     .delete(pricingRules)
-    .where(and(eq(pricingRules.scope, 'service'), eq(pricingRules.targetId, serviceId)))
-    .returning({ id: pricingRules.id });
-  return rows.map((row) => row.id).sort((a, b) => a - b);
+    .where(and(eq(pricingRules.scope, 'service'), inArray(pricingRules.targetId, [...serviceIds])))
+    .returning({ id: pricingRules.id, serviceId: pricingRules.targetId });
+  return rulesByService(rows);
 }
 
 /**
- * Deletes a service row (its fields, options and prices go with it).
+ * Archives some services: disabled, hidden from every list and reader, their history kept (RESOLUTIONS catalog-3).
+ *
+ * @param db the transaction (the rows are locked)
+ * @param serviceIds the services
+ * @param archivedAt the moment of the archive
+ */
+export async function archiveServiceRows(
+  db: DbExecutor,
+  serviceIds: readonly number[],
+  archivedAt: Date,
+): Promise<void> {
+  if (serviceIds.length === 0) return;
+  await db
+    .update(services)
+    .set({ status: 'disabled', archivedAt })
+    .where(inArray(services.id, [...serviceIds]));
+}
+
+/**
+ * Deletes some service rows (their fields, options and prices go with them).
+ *
+ * @param db the transaction (the rows are locked)
+ * @param serviceIds the services
+ */
+export async function deleteServiceRows(db: DbExecutor, serviceIds: readonly number[]): Promise<void> {
+  if (serviceIds.length === 0) return;
+  await db.delete(services).where(inArray(services.id, [...serviceIds]));
+}
+
+/**
+ * Locks the live services of a group for the rest of the transaction, in id order, and reads them whole.
+ *
+ * Why: decision 082: a group's delete takes its services; their rows are locked after the group's, in the id order every multi-service
+ * lock uses, so a bulk price apply or another delete waits instead of deadlocking, and the audit rows hold each service as it was.
  *
  * @param db the transaction
- * @param id the service id
- * @returns true when a row was deleted
+ * @param categoryId the group
+ * @returns the live services of the group, in id order
  */
-export async function deleteServiceRow(db: DbExecutor, id: number): Promise<boolean> {
-  const rows = await db.delete(services).where(eq(services.id, id)).returning({ id: services.id });
-  return rows.length > 0;
+export async function lockLiveServicesOfCategory(db: DbExecutor, categoryId: number): Promise<Service[]> {
+  return db
+    .select()
+    .from(services)
+    .where(and(eq(services.categoryId, categoryId), live))
+    .orderBy(asc(services.id))
+    .for('update');
+}
+
+/**
+ * Takes the archived services of a group out of it, so the group row can be deleted.
+ *
+ * Why: decision 082: an archived service is kept for the history of its orders and the restrict key on its group would hold the
+ * group forever; it loses the group instead (`services_category_check` allows a null group only on an archived service). Its
+ * orders still read their service; they show no group name.
+ *
+ * @param db the transaction (the group row is locked)
+ * @param categoryId the group being deleted
+ * @returns the ids of the services taken out, in id order
+ */
+export async function detachArchivedServices(db: DbExecutor, categoryId: number): Promise<number[]> {
+  const rows = await db
+    .update(services)
+    .set({ categoryId: null })
+    .where(and(eq(services.categoryId, categoryId), isNotNull(services.archivedAt)))
+    .returning({ id: services.id });
+  return rows.map((row) => row.id).sort((a, b) => a - b);
 }
 
 /**

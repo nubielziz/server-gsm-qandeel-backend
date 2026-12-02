@@ -135,7 +135,7 @@ describe('the change signals (each writer, in its own transaction)', () => {
     ]);
   });
 
-  it('writes the event of a service created, archived and deleted, a category deleted and a listing created; none for a refused delete', async () => {
+  it('writes the event of a service created, archived and deleted, a category deleted with its service and a listing created; none for a refused delete', async () => {
     const database = await db();
     const world = await storefrontWorld(database);
     // A service with an order is archived; a fresh service nothing refers to is deleted.
@@ -145,6 +145,8 @@ describe('the change signals (each writer, in its own transaction)', () => {
       code: 'UNUSED',
     });
     const empty = await insertCategory(database, { name: 'Empty' });
+    const doomed = await insertCategory(database, { name: 'Doomed' });
+    const doomedService = await insertService(database, doomed, { name: 'Goes with its group', code: 'DOOMED' });
     const before = (await searchEvents()).length;
 
     const created = await admin.post('/admin/services', {
@@ -163,10 +165,10 @@ describe('the change signals (each writer, in its own transaction)', () => {
     expect((await admin.delete(`/admin/services/${unreferenced}`)).status).toBe(204);
     expect(await database.select().from(s.services).where(eq(s.services.id, unreferenced))).toEqual([]);
     expect((await admin.delete(`/admin/service-categories/${empty}`)).status).toBe(204);
-    // Refused as in use (the category still holds live services): the transaction rolls back with its event.
-    const refused = await admin.delete(`/admin/service-categories/${world.icloud.categoryId}`);
-    expect(refused.status).toBe(409);
-    expect(refused.body.code).toBe('CATEGORY_IN_USE');
+    // Decision 082: a category's delete takes its services, and the search hears of both.
+    expect((await admin.delete(`/admin/service-categories/${doomed}`)).status).toBe(204);
+    // Refused before any write (no such category): no event.
+    expect((await admin.delete('/admin/service-categories/999999')).status).toBe(404);
     await insertRetailPrice(database, newId, world.groups.retail, '9.9900');
     expect(
       (
@@ -183,6 +185,8 @@ describe('the change signals (each writer, in its own transaction)', () => {
       ['catalog.services_changed', { serviceIds: [world.att.serviceId], reason: 'service' }],
       ['catalog.services_changed', { serviceIds: [unreferenced], reason: 'service' }],
       ['catalog.category_changed', { categoryId: empty }],
+      ['catalog.category_changed', { categoryId: doomed }],
+      ['catalog.services_changed', { serviceIds: [doomedService], reason: 'service' }],
       ['storefront.listing_changed', { serviceIds: [newId] }],
     ]);
   });

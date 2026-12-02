@@ -48,6 +48,21 @@ export function isUniqueViolation(error: unknown, constraint?: string): boolean 
 }
 
 /**
+ * Tells whether an error is a clash Postgres asks the caller to retry: a deadlock (`40P01`) or a serialization failure (`40001`).
+ *
+ * Why: Postgres rolled the whole transaction back, so running it again is safe; a use case that knows its lock order can meet another
+ * one's (decision 082: a group delete against a staff edit of one of its services) runs again instead of answering the 409 the
+ * exception filter gives such a clash.
+ *
+ * @param error anything that was thrown
+ * @returns true for SQLSTATE `40P01` or `40001`
+ */
+export function isRetryableClash(error: unknown): boolean {
+  const code = pgErrorInfo(error)?.code;
+  return code === '40P01' || code === '40001';
+}
+
+/**
  * Tells whether an error is a foreign key violation, optionally of one named constraint.
  *
  * @param error anything that was thrown

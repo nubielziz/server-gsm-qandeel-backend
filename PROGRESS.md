@@ -4,6 +4,18 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**Deleting a group deletes its services (2026-12-02, decision 082): merged, not pushed.** The owner's order: "when I delete a group, delete all
+services assigned to it". `DELETE /admin/service-categories/:id` takes the group's live services in one transaction through `ServiceRemoval`
+(the rule of `DELETE /admin/services/:id`, RESOLUTIONS catalog-3, now shared): deleted when nothing refers to them, else archived. Archived
+services (now and before) lose the group: `services.category_id` may be null, only on an archived row (migration
+`0076_services_category_optional`, check `services_category_check`); readers of live services take the group through `liveCategoryId`. Lock
+order: the group, then its live services in id order (the order of create, import and rule paths); a deadlock with a staff edit of one of its
+services makes the delete run again (three tries). The publish run's rows left-join the group (empty name for a detached archived service). Console decision 045 words the
+question. Built by the lead (Opus 5.5), reviewed by an Opus reviewer. **Checks:** typecheck, lint, format, English, routes, contract, OpenAPI,
+coverage, `db:check`; tests: catalog (568), suppliers + shop catalog (319), tooling + catalog unit (388), the new search-sync case; the
+search-sync file's Typesense cases could not run here (no Typesense up). The whole suite was NOT run. **Release order:** console first (the
+backend's contract extract reads the console's mock), then the backend.
+
 **The price floor is the cost; no minimum profit (2026-12-01, decision 081): merged and pushed on the owner's order.** The owner's ruling: any price
 from the cost up may be saved; only selling at a loss is refused. One floor (`floorPrice`, `floorPriceSql`) for base, group, client and shop price;
 the 6 % minimum profit and the shop's base x 1.10 no longer count (columns and wire fields stay; no migration). The 6 % survives as the suggested

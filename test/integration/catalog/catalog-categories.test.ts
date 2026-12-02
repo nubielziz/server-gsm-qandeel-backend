@@ -1,13 +1,15 @@
 // Integration tests of the service category routes (feature 4a): list with live service counts, show, create, change and delete,
-// the name rule within a type, the type invariant with services, and the delete guards (live and archived services).
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+// the name rule within a type, the type invariant with services, and the delete that takes the category's services (decision 082).
+import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { schema as s } from '@src/infra/db';
+import { ServiceRemoval } from '@src/modules/catalog/application/service-removal';
 import { type AdminApi, adminWith } from '../../support/admin-api';
 import { type TestApp, createTestApp } from '../../support/app';
 import { clearIdentityCaches } from '../../support/auth';
-import { insertCategory, insertService } from '../../support/catalog';
+import { insertCategory, insertService, insertSupplierLink } from '../../support/catalog';
 import { closeTestDb, resetDb, testDb } from '../../support/db';
+import { expectRejection } from '../../support/rejection';
 
 let t: TestApp;
 let admin: AdminApi;
@@ -237,28 +239,115 @@ describe('DELETE /admin/service-categories/:id', () => {
     expect(audit!.before).toMatchObject({ removedPricingRuleIds: [rules[0]!.id] });
   });
 
-  it('refuses a category with live services, with the count in the detail', async () => {
+  it('deletes its services: one nothing refers to is deleted, one with a supplier link is archived and leaves the category', async () => {
     const { db } = await testDb();
     const id = await insertCategory(db, { name: 'Apple' });
-    await insertService(db, id);
-    await insertService(db, id);
+    const other = await insertCategory(db, { name: 'Samsung' });
+    const free = await insertService(db, id, { name: 'Free one' });
+    const linked = await insertService(db, id, { name: 'Linked one' });
+    const elsewhere = await insertService(db, other, { name: 'Elsewhere' });
+    await insertSupplierLink(db, linked);
+    await db.insert(s.serviceFields).values({ serviceId: free, key: 'a', label: 'A', supplierKey: 'a' });
+    const rules = await db
+      .insert(s.pricingRules)
+      .values([
+        { scope: 'service', targetId: free, kind: 'discount', percent: '2' },
+        { scope: 'service', targetId: linked, kind: 'discount', percent: '2' },
+        { scope: 'service', targetId: elsewhere, kind: 'discount', percent: '2' },
+      ])
+      .returning({ id: s.pricingRules.id });
+
     const res = await admin.delete(`/admin/service-categories/${id}`);
-    expect(res.status).toBe(409);
-    expect(res.body.code).toBe('CATEGORY_IN_USE');
-    expect(res.body.detail).toBe('Apple still has 2 services. Move them to another category first.');
-    expect((await db.select().from(s.serviceCategories)).length).toBe(1);
+    expect(res.status).toBe(204);
+    expect((await db.select().from(s.serviceCategories)).map((c) => c.id)).toEqual([other]);
+    const rows = await db.select().from(s.services).orderBy(s.services.id);
+    expect(rows.map((row) => row.id)).toEqual([linked, elsewhere]);
+    expect(rows[0]).toMatchObject({ status: 'disabled', categoryId: null });
+    expect(rows[0]!.archivedAt).not.toBeNull();
+    expect(rows[1]).toMatchObject({ status: 'active', categoryId: other, archivedAt: null });
+    expect(await db.select().from(s.serviceFields)).toEqual([]);
+    const ruleRows = await db.select().from(s.pricingRules).orderBy(s.pricingRules.id);
+    expect(ruleRows.map((rule) => [rule.id, rule.isActive])).toEqual([
+      [rules[1]!.id, false],
+      [rules[2]!.id, true],
+    ]);
+    // The category is gone from every list; the archived service is in none.
+    expect((await admin.get('/admin/service-categories')).total).toBe(1);
+    expect((await admin.get('/admin/services')).body.map((row: { id: number }) => row.id)).toEqual([elsewhere]);
+
+    const audits = await auditRows();
+    expect(audits.map((row) => [row.action, row.entityId])).toEqual([
+      ['archived service', linked],
+      ['deleted service', free],
+      ['deleted category', id],
+    ]);
+    expect(audits[0]!.after).toMatchObject({
+      status: 'disabled',
+      deactivatedPricingRuleIds: [rules[1]!.id],
+      deletedWithGroup: { id, name: 'Apple' },
+    });
+    expect(audits[1]!.before).toMatchObject({
+      name: 'Free one',
+      categoryId: id,
+      removedPricingRuleIds: [rules[0]!.id],
+      deletedWithGroup: { id, name: 'Apple' },
+    });
+    expect(audits[2]!.before).toMatchObject({
+      deletedServiceIds: [free],
+      archivedServiceIds: [linked],
+      detachedArchivedServiceIds: [],
+    });
   });
 
-  it('refuses a category with only archived services, and says to turn it off', async () => {
+  it('deletes a category whose services were archived before, and takes them out of it', async () => {
     const { db } = await testDb();
     const id = await insertCategory(db, { name: 'Apple' });
-    await insertService(db, id, { status: 'disabled', archivedAt: new Date() });
+    const archived = await insertService(db, id, { status: 'disabled', archivedAt: new Date() });
     const res = await admin.delete(`/admin/service-categories/${id}`);
-    expect(res.status).toBe(409);
-    expect(res.body.code).toBe('CATEGORY_IN_USE');
-    expect(res.body.detail).toBe(
-      'Apple still has 1 archived service kept for order history, so it cannot be deleted. Turn it off instead.',
-    );
+    expect(res.status).toBe(204);
+    expect(await db.select().from(s.serviceCategories)).toEqual([]);
+    const [row] = await db.select().from(s.services).where(eq(s.services.id, archived));
+    expect(row).toMatchObject({ status: 'disabled', categoryId: null });
+    const [audit] = await auditRows();
+    expect(audit).toMatchObject({ action: 'deleted category', entityId: id });
+    expect(audit!.before).toMatchObject({
+      deletedServiceIds: [],
+      archivedServiceIds: [],
+      detachedArchivedServiceIds: [archived],
+    });
+  });
+
+  it('runs again when Postgres aborts it in a deadlock, and gives up after three tries with a 409', async () => {
+    const { db } = await testDb();
+    const id = await insertCategory(db, { name: 'Apple' });
+    const service = await insertService(db, id);
+    const removal = t.app.get(ServiceRemoval, { strict: false });
+    const deadlock = () => Object.assign(new Error('deadlock detected'), { code: '40P01' });
+    const once = spyOn(removal, 'removeLocked').mockImplementationOnce(() => Promise.reject(deadlock()));
+    expect((await admin.delete(`/admin/service-categories/${id}`)).status).toBe(204);
+    expect(once).toHaveBeenCalledTimes(2);
+    once.mockRestore();
+    expect(await db.select().from(s.services).where(eq(s.services.id, service))).toEqual([]);
+    // The aborted try wrote nothing: one audit row per service and one for the category.
+    expect((await auditRows()).map((row) => row.action)).toEqual(['deleted service', 'deleted category']);
+
+    const other = await insertCategory(db, { name: 'Samsung' });
+    const always = spyOn(removal, 'removeLocked').mockImplementation(() => Promise.reject(deadlock()));
+    const refused = await admin.delete(`/admin/service-categories/${other}`);
+    expect(always).toHaveBeenCalledTimes(3);
+    always.mockRestore();
+    expect(refused.status).toBe(409);
+    expect((await db.select().from(s.serviceCategories)).map((row) => row.id)).toEqual([other]);
+  });
+
+  it('keeps a live service from losing its category in the database', async () => {
+    const { db } = await testDb();
+    const id = await insertCategory(db);
+    const live = await insertService(db, id);
+    // services_category_check (decision 082): only an archived service may have no category.
+    await expectRejection(db.update(s.services).set({ categoryId: null }).where(eq(s.services.id, live)).execute());
+    const [row] = await db.select().from(s.services).where(eq(s.services.id, live));
+    expect(row!.categoryId).toBe(id);
   });
 
   it('answers 404 and needs catalog:delete', async () => {

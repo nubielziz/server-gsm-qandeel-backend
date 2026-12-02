@@ -15,6 +15,7 @@ import {
   services,
 } from '../db/schema';
 import { cleanGroupName, groupLookupName } from '../domain/category-name';
+import { liveCategoryId } from '../domain/live-category';
 import { type QuantityRule, quantityRuleProblems } from '../domain/quantity-rule';
 import { deliveryTimeText } from '../domain/service-figures';
 import {
@@ -298,7 +299,7 @@ export class ServiceImporter {
         isActive: serviceCategories.isActive,
       })
       .from(serviceCategories)
-      .where(eq(serviceCategories.id, service.categoryId))
+      .where(eq(serviceCategories.id, liveCategoryId(service)))
       .limit(1);
     // A category made for the move copies the old one's switch and groups, so the merchants who see the service stay the same.
     const category = await this.categoryFor(tx, 'server', current!.name, {
@@ -338,7 +339,7 @@ export class ServiceImporter {
     return {
       serviceId: service.id,
       name: service.name,
-      before: { type: service.type, categoryId: service.categoryId },
+      before: { type: service.type, categoryId: liveCategoryId(service) },
       after: { type: 'server', categoryId: category.id },
       replaced: flagged === undefined ? null : { key: flagged.key, name: flagged.supplierKey, label: flagged.label },
       categoryCreated: category.created,

@@ -632,7 +632,8 @@ describe('GET /store/v1/categories', () => {
     const { db } = await testDb();
     const world = await storefrontWorld(db);
     await db.update(s.serviceCategories).set({ sort: 2 }).where(eq(s.serviceCategories.id, world.icloud.categoryId));
-    const carrierId = (await db.select().from(s.services).where(eq(s.services.id, world.att.serviceId)))[0]!.categoryId;
+    const carrierId = (await db.select().from(s.services).where(eq(s.services.id, world.att.serviceId)))[0]!
+      .categoryId!;
     await db.update(s.serviceCategories).set({ sort: 1 }).where(eq(s.serviceCategories.id, carrierId));
 
     const res = await get('/store/v1/categories');

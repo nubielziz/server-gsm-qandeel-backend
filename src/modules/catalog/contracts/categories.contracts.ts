@@ -192,14 +192,16 @@ export const orderCategories = defineRoute({
   },
 });
 
-/** `DELETE /admin/service-categories/:id`: delete a category no service uses. */
+/** `DELETE /admin/service-categories/:id`: delete a category with its services (decision 082). */
 export const deleteCategory = defineRoute({
   key: 'DELETE /admin/service-categories/:id',
-  summary: 'Delete a service category',
+  summary: 'Delete a service category with its services',
   description:
-    'Deleted only when no service row, live or archived, belongs to it; its category pricing rules are deleted in the same ' +
-    'transaction. Live services: `409 CATEGORY_IN_USE` ("move them to another category first"). Only archived services left: ' +
-    '`409 CATEGORY_IN_USE` too, with the advice to turn the category off instead.',
+    'Deletes the category and its services in one transaction (decision 082). Each live service follows the service delete: deleted ' +
+    'with its pricing rules when nothing refers to it, else archived (disabled, hidden, its service pricing rules off) for the ' +
+    'history of its orders. Archived services, the ones archived now and before, lose the category, so it can go. The category ' +
+    'pricing rules and its retail price rule are deleted too. One audit entry per service and one for the category. ' +
+    '`409 CATEGORY_IN_USE` only when a service is added to the category while it is being deleted (try again).',
   tags: ['service-categories'],
   surface: 'admin',
   access: 'staff-permission',
