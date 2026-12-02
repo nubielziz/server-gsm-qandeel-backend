@@ -161083,7 +161083,7 @@
     },
     "/admin/suppliers/{id}/import": {
       "post": {
-        "description": "A new item becomes a service: type from the supplier's type (`imei`, `server`, `remote` or `file`, else `422` on `supplierServiceIds` naming it and nothing is imported), the category found or created from the supplier's group (`Imported` when empty), automatic fulfilment, code `IMP-<id>` (`-2`, `-3` on a collision), the SLA read from the supplier's time text (the setting `catalog.importDefaultSlaMinutes`, default 1440, when it cannot be read), the suggested price, the supplier's custom fields (an IMEI service with no field named IMEI also gets the required text field `IMEI` first, flagged as its main input, so the order forms take its IMEI: decision 071) and a link of priority 1. A changed item updates the linked service's cost and recomputes its effective cost (price untouched; an archived service counts as unchanged). Ids of another supplier are ignored. `createdServiceIds` names the services this call created, in creation order (decision 060). The services a call created `active` go on the shop by themselves (decision 083): one automatic publish run of them per call, made in the same transaction, publishes the ones that are ready at their cost and gives every other one its reason (the service's `publishFailure`). Two optional keys change only what a new item becomes (decision 063): `status` (`active`, the default, or `disabled`: the service is inserted disabled, in the same transaction, so it is never orderable) and `categoryId` (the category every new service goes into instead of the one named after the supplier's group; it must have the type of each new service, else `422` on `categoryId` naming the supplier services that do not fit, and nothing is imported; an unknown id is `422` on `categoryId` too). An updated or unchanged item is not touched by either. Without the keys the route is what it was.",
+        "description": "A new item becomes a service: type from the supplier's type (`imei`, `server`, `remote` or `file`, else `422` on `supplierServiceIds` naming it and nothing is imported), the category found or created from the supplier's group (`Imported` when empty), automatic fulfilment, code `IMP-<id>` (`-2`, `-3` on a collision), the SLA read from the supplier's time text (the setting `catalog.importDefaultSlaMinutes`, default 1440, when it cannot be read), the suggested price, the supplier's custom fields (an IMEI service with no field named IMEI also gets the required text field `IMEI` first, flagged as its main input, so the order forms take its IMEI: decision 071) and a link of priority 1. A changed item updates the linked service's cost and recomputes its effective cost (price untouched). A supplier service whose only linked services are archived (deleted alone or with their group) is new again: a new service and link are made and the archived one keeps its link (decision 084). Ids of another supplier are ignored. `createdServiceIds` names the services this call created, in creation order (decision 060). The services a call created `active` go on the shop by themselves (decision 083): one automatic publish run of them per call, made in the same transaction, publishes the ones that are ready at their cost and gives every other one its reason (the service's `publishFailure`). Two optional keys change only what a new item becomes (decision 063): `status` (`active`, the default, or `disabled`: the service is inserted disabled, in the same transaction, so it is never orderable) and `categoryId` (the category every new service goes into instead of the one named after the supplier's group; it must have the type of each new service, else `422` on `categoryId` naming the supplier services that do not fit, and nothing is imported; an unknown id is `422` on `categoryId` too). An updated or unchanged item is not touched by either. Without the keys the route is what it was.",
         "operationId": "postAdminSuppliersByIdImport",
         "parameters": [
           {
@@ -161617,7 +161617,7 @@
     },
     "/admin/suppliers/{id}/import/preview": {
       "post": {
-        "description": "For each picked service of this supplier: `new` (no service links it), `matching` (linked, and the service cost equals `credit x credit_rate`) or `changed` (linked, the cost differs: `previousCost` is the service's current cost). `suggestedPrice` (new and changed) is the cost plus the suggested profit (6 % of the cost, at least 0.02; a suggestion only, staff may price anything from the cost up). `minQty`, `maxQty` and `qtyOptions` are the supplier's quantity rule as the import reads it (a Dhru supplier's QNT, MINQNT, MAXQNT and QNTOPTIONS; unreadable values mean one per order): for a `new` item, what the service will get. `quantityDiffers` is true when the item is linked to a live service whose own rule is another one; the service keeps its own rule, and staff edit it to follow the supplier. Changes nothing, so it writes no audit row. With `status` or `categoryId` (decision 063, the keys of the import) every item also says the `status` and the `category` a `new` item would get: `status` is `active` unless asked, `category` the picked one, else the category the import finds for the supplier's group, else the name it makes one under with `id` `null`; both are `null` for an item the import would not create. A `categoryId` of another type than a new item answers the import's `422` on `categoryId`. Without either key the items carry neither.",
+        "description": "For each picked service of this supplier: `new` (no live service links it; an archived one does not count, decision 084), `matching` (linked, and the service cost equals `credit x credit_rate`) or `changed` (linked, the cost differs: `previousCost` is the service's current cost). `suggestedPrice` (new and changed) is the cost plus the suggested profit (6 % of the cost, at least 0.02; a suggestion only, staff may price anything from the cost up). `minQty`, `maxQty` and `qtyOptions` are the supplier's quantity rule as the import reads it (a Dhru supplier's QNT, MINQNT, MAXQNT and QNTOPTIONS; unreadable values mean one per order): for a `new` item, what the service will get. `quantityDiffers` is true when the item is linked to a live service whose own rule is another one; the service keeps its own rule, and staff edit it to follow the supplier. Changes nothing, so it writes no audit row. With `status` or `categoryId` (decision 063, the keys of the import) every item also says the `status` and the `category` a `new` item would get: `status` is `active` unless asked, `category` the picked one, else the category the import finds for the supplier's group, else the name it makes one under with `id` `null`; both are `null` for an item the import would not create. A `categoryId` of another type than a new item answers the import's `422` on `categoryId`. Without either key the items carry neither.",
         "operationId": "postAdminSuppliersByIdImportPreview",
         "parameters": [
           {
@@ -161816,7 +161816,7 @@
                           },
                           "quantityDiffers": {
                             "type": "boolean",
-                            "description": "True when a live linked service sells a quantity rule other than the supplier's; false for a new item and for an archived link."
+                            "description": "True when the linked live service sells a quantity rule other than the supplier's; false for a new item."
                           },
                           "status": {
                             "description": "Only when the request carried `status` or `categoryId`: the state a `new` item would be created in; `null` for any other item.",
@@ -163795,7 +163795,7 @@
     },
     "/admin/suppliers/{id}/service-groups": {
       "get": {
-        "description": "The supplier's synced services counted per group, where a group is the pair (`type`, `remoteGroup`) as stored. Each service is counted once, in the first bucket that fits: `imported` (a service of ours is linked to it), `unavailable` (the supplier no longer lists it), `unsupported` (a type other than imei, server, remote or file), else `addable`; `total` is their sum. One row per group ordered by type then group name, not paged; `remoteGroup` may be empty (the import names that category `Imported`). `latestRun` is the supplier's newest quick add, or `null`.",
+        "description": "The supplier's synced services counted per group, where a group is the pair (`type`, `remoteGroup`) as stored. Each service is counted once, in the first bucket that fits: `imported` (a live service of ours is linked to it; a deleted one does not count, decision 084), `unavailable` (the supplier no longer lists it), `unsupported` (a type other than imei, server, remote or file), else `addable`; `total` is their sum. One row per group ordered by type then group name, not paged; `remoteGroup` may be empty (the import names that category `Imported`). `latestRun` is the supplier's newest quick add, or `null`.",
         "operationId": "getAdminSuppliersByIdServiceGroups",
         "parameters": [
           {
@@ -163848,7 +163848,7 @@
                             "type": "integer",
                             "minimum": -9007199254740991,
                             "maximum": 9007199254740991,
-                            "description": "Some service of ours is linked to it (an archived service counts)."
+                            "description": "A live service of ours is linked to it; an archived (deleted) one does not count (decision 084)."
                           },
                           "unavailable": {
                             "type": "integer",
@@ -163894,7 +163894,7 @@
                           "type": "integer",
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991,
-                          "description": "Some service of ours is linked to it (an archived service counts)."
+                          "description": "A live service of ours is linked to it; an archived (deleted) one does not count (decision 084)."
                         },
                         "unavailable": {
                           "type": "integer",
@@ -164702,7 +164702,7 @@
                       },
                       "imported": {
                         "type": "boolean",
-                        "description": "Some service of ours is linked to it."
+                        "description": "A live service of ours is linked to it; a deleted (archived) one does not count (decision 084)."
                       },
                       "linkedServiceId": {
                         "anyOf": [
@@ -164720,7 +164720,7 @@
                             "type": "null"
                           }
                         ],
-                        "description": "The linked service with the lowest id."
+                        "description": "The linked live service with the lowest id."
                       }
                     },
                     "required": [

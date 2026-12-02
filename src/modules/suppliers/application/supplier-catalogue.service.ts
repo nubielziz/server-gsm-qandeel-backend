@@ -364,8 +364,6 @@ export class SupplierCatalogueService {
           touched.push(made.serviceId);
           createdServiceIds.push(made.serviceId);
           created += 1;
-        } else if (item.found!.archived) {
-          unchanged += 1;
         } else {
           await this.importer.setCost(tx, item.found!.serviceId, item.cost.toWire());
           touched.push(item.found!.serviceId);

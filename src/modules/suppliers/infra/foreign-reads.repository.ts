@@ -94,13 +94,15 @@ export async function lockLiveServiceRow(db: DbExecutor, id: number): Promise<bo
 }
 
 /**
- * Finds, for supplier services, the service linked to each (the lowest service id when several).
+ * Finds, for supplier services, the live service linked to each (the lowest service id when several).
  *
- * Why: the import's classification: `new` when no service links the supplier service, else `matching` or `changed` by cost.
+ * Why: the import's classification: `new` when no live service links the supplier service, else `matching` or `changed` by cost.
+ * Decision 084: an archived service (deleted alone or with its group) does not count, so its supplier service can be added again; the
+ * new service gets a link of its own and the archived one keeps its link for its orders' history.
  *
  * @param db the database or a transaction
  * @param supplierServiceIds the supplier services
- * @returns the linked service by supplier service id
+ * @returns the linked live service by supplier service id
  */
 export async function linkedServicesOf(
   db: DbExecutor,
@@ -114,21 +116,24 @@ export async function linkedServicesOf(
       serviceId: s.services.id,
       name: s.services.name,
       cost: s.services.cost,
-      archivedAt: s.services.archivedAt,
       minQty: s.services.minQty,
       maxQty: s.services.maxQty,
       qtyOptions: s.services.qtyOptions,
     })
     .from(s.serviceSupplierLinks)
     .innerJoin(s.services, eq(s.services.id, s.serviceSupplierLinks.serviceId))
-    .where(inArray(s.serviceSupplierLinks.supplierServiceId, [...supplierServiceIds]))
+    .where(
+      and(
+        inArray(s.serviceSupplierLinks.supplierServiceId, [...supplierServiceIds]),
+        sql`${s.services.archivedAt} is null`,
+      ),
+    )
     .orderBy(s.serviceSupplierLinks.supplierServiceId, asc(s.services.id));
   for (const row of rows) {
     found.set(row.supplierServiceId, {
       serviceId: row.serviceId,
       name: row.name,
       cost: row.cost,
-      archived: row.archivedAt !== null,
       minQty: row.minQty,
       maxQty: row.maxQty,
       qtyOptions: row.qtyOptions,

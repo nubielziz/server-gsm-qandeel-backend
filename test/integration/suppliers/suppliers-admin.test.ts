@@ -880,7 +880,7 @@ describe("the supplier's services and the import", () => {
     ).toHaveLength(1);
   });
 
-  it('updates the cost of a linked service whose supplier price changed, never its price, and counts an archived one as unchanged', async () => {
+  it('updates the cost of a linked service whose supplier price changed, never its price, and adds an archived one again as new (decision 084)', async () => {
     const [linked] = await world.db.select().from(s.services).where(eq(s.services.name, 'Linked to a1'));
     await world.db
       .update(s.services)
@@ -899,13 +899,28 @@ describe("the supplier's services and the import", () => {
       .update(s.services)
       .set({ cost: '9.0000', status: 'disabled', archivedAt: new Date() })
       .where(eq(s.services.id, linked!.id));
-    expect(
-      (await staff.post(`/admin/suppliers/${supplierId}/import`, { supplierServiceIds: [remoteByRemoteId.get('a1')!] }))
-        .body,
-    ).toEqual({ created: 0, updated: 0, unchanged: 1, createdServiceIds: [] });
+    const again = (
+      await staff.post(`/admin/suppliers/${supplierId}/import`, { supplierServiceIds: [remoteByRemoteId.get('a1')!] })
+    ).body;
+    expect(again).toMatchObject({ created: 1, updated: 0, unchanged: 0 });
+    // The archived service is left as it was, with its link (its orders keep their history); the new service has a link of its own.
     expect((await world.db.select().from(s.services).where(eq(s.services.id, linked!.id)))[0]).toMatchObject({
       cost: '9.0000',
     });
+    const fresh = again.createdServiceIds[0] as number;
+    expect(fresh).not.toBe(linked!.id);
+    const links = await world.db
+      .select()
+      .from(s.serviceSupplierLinks)
+      .where(eq(s.serviceSupplierLinks.supplierServiceId, remoteByRemoteId.get('a1')!));
+    expect(links.map((link) => link.serviceId).sort((a, b) => a - b)).toEqual(
+      [linked!.id, fresh].sort((a, b) => a - b),
+    );
+    // A second import finds the new live service: nothing more is created.
+    expect(
+      (await staff.post(`/admin/suppliers/${supplierId}/import`, { supplierServiceIds: [remoteByRemoteId.get('a1')!] }))
+        .body,
+    ).toMatchObject({ created: 0 });
   });
 
   it('answers createdServiceIds: the services this call created, in creation order, never the updated or unchanged ones (decision 060)', async () => {
@@ -1106,7 +1121,7 @@ describe("the supplier's quantity rule (feature 25)", () => {
     expect(audit.after).toEqual({ created: 0, updated: 1, unchanged: 1, createdWithQuantity: 0 });
   });
 
-  it('says quantityDiffers false when the service already sells the supplier rule, and for an archived link', async () => {
+  it('says quantityDiffers false when the service already sells the supplier rule, and an archived link is new again', async () => {
     await importIds('q1', 'q4');
     expect((await preview('q1', 'q4')).map((item: { quantityDiffers: boolean }) => item.quantityDiffers)).toEqual([
       false,
@@ -1120,7 +1135,7 @@ describe("the supplier's quantity rule (feature 25)", () => {
     fake.services = [entry('q1', { qnt: '1', minQnt: '2', maxQnt: '50' }), entry('q4', { qnt: '1', maxQnt: '9' })];
     await sync();
     const [archived] = await preview('q4');
-    expect(archived).toMatchObject({ maxQty: 9, quantityDiffers: false });
+    expect(archived).toMatchObject({ state: 'new', maxQty: 9, quantityDiffers: false });
   });
 });
 

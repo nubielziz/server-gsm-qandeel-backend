@@ -21,7 +21,10 @@ const Counts = z.object({
     .number()
     .int()
     .describe('Not in the console, available and of an importable type: what a quick add takes.'),
-  imported: z.number().int().describe('Some service of ours is linked to it (an archived service counts).'),
+  imported: z
+    .number()
+    .int()
+    .describe('A live service of ours is linked to it; an archived (deleted) one does not count (decision 084).'),
   unavailable: z.number().int().describe('Not imported and no longer listed by the supplier.'),
   unsupported: z
     .number()
@@ -92,7 +95,8 @@ export const listServiceGroups = defineRoute({
   summary: "List a supplier's service groups",
   description:
     "The supplier's synced services counted per group, where a group is the pair (`type`, `remoteGroup`) as stored. Each service is " +
-    'counted once, in the first bucket that fits: `imported` (a service of ours is linked to it), `unavailable` (the supplier no ' +
+    'counted once, in the first bucket that fits: `imported` (a live service of ours is linked to it; a deleted one does not ' +
+    'count, decision 084), `unavailable` (the supplier no ' +
     'longer lists it), `unsupported` (a type other than imei, server, remote or file), else `addable`; `total` is their sum. One row ' +
     'per group ordered by type then group name, not paged; `remoteGroup` may be empty (the import names that category `Imported`). ' +
     "`latestRun` is the supplier's newest quick add, or `null`.",

@@ -32,7 +32,6 @@ describe('classifyImportItem', () => {
       serviceId: 17,
       name: 'SRV Chimera',
       cost: '19.8000',
-      archived: false,
       minQty: 1,
       maxQty: 1,
       qtyOptions: [],
@@ -49,10 +48,9 @@ describe('classifyImportItem', () => {
 });
 
 describe('quantityDiffers', () => {
-  const linked = { serviceId: 17, name: 'SRV', cost: '1.0000', archived: false, minQty: 1, maxQty: 50, qtyOptions: [] };
-  it('is false for a new item and for an archived link', () => {
+  const linked = { serviceId: 17, name: 'SRV', cost: '1.0000', minQty: 1, maxQty: 50, qtyOptions: [] };
+  it('is false for a new item', () => {
     expect(quantityDiffers(null, { minQty: 5, maxQty: 5, qtyOptions: [] })).toBe(false);
-    expect(quantityDiffers({ ...linked, archived: true }, { minQty: 5, maxQty: 5, qtyOptions: [] })).toBe(false);
   });
   it('is false when the three values are equal and true when any differs', () => {
     expect(quantityDiffers(linked, { minQty: 1, maxQty: 50, qtyOptions: [] })).toBe(false);

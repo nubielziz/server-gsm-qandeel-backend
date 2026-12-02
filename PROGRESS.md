@@ -4,6 +4,12 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**A deleted service can be added again from its supplier (2026-12-02, decision 084).** The owner's report: after deleting a group, the Suppliers
+page's +Add Group showed nothing to add for it (amrr-unlocker, 1,644 archived services). Only a live linked service now counts as imported
+(service-groups counts, Quick add candidates, the import preview and import, the supplier services list); re-adding makes a new service and
+link, the archived one keeps its link and orders. No migration, no wire change. **Checks:** typecheck, lint, format, English, db:check,
+contract/routes/OpenAPI/coverage checks, the unit suite, the suppliers integration folder (293).
+
 **The shop publishes by itself at the API cost; no Shop Publish, no shop price rules, a clearance switch (2026-12-02, decision 083): merged,
 not pushed.** The owner's order. Shop price rules, following and proposals are gone (routes `/admin/retail-price-rules*`,
 `/admin/retail-price-changes*`; merchant rank rules stay); the shop sells at the typed price, else the effective cost (rounded up to cents);

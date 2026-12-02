@@ -426,8 +426,10 @@ const SupplierServiceRow = z.object({
   isAvailable: z.boolean().describe('False once a sync no longer sees the service.'),
   lastSeenAt: zIsoDateTime.nullable(),
   priceChangedAt: zIsoDateTime.nullable(),
-  imported: z.boolean().describe('Some service of ours is linked to it.'),
-  linkedServiceId: zId.nullable().describe('The linked service with the lowest id.'),
+  imported: z
+    .boolean()
+    .describe('A live service of ours is linked to it; a deleted (archived) one does not count (decision 084).'),
+  linkedServiceId: zId.nullable().describe('The linked live service with the lowest id.'),
 });
 
 /** `GET /admin/suppliers/:id/services`. */
@@ -502,7 +504,7 @@ export const previewImport = defineRoute({
   key: 'POST /admin/suppliers/:id/import/preview',
   summary: 'Preview an import',
   description:
-    'For each picked service of this supplier: `new` (no service links it), `matching` (linked, and the service cost equals ' +
+    'For each picked service of this supplier: `new` (no live service links it; an archived one does not count, decision 084), `matching` (linked, and the service cost equals ' +
     "`credit x credit_rate`) or `changed` (linked, the cost differs: `previousCost` is the service's current cost). `suggestedPrice` " +
     "(new and changed) is the cost plus the suggested profit (6 % of the cost, at least 0.02; a suggestion only, staff may price anything from the cost up). `minQty`, `maxQty` and `qtyOptions` are the supplier's quantity " +
     "rule as the import reads it (a Dhru supplier's QNT, MINQNT, MAXQNT and QNTOPTIONS; unreadable values mean one per order): for a " +
@@ -558,7 +560,7 @@ export const previewImport = defineRoute({
           quantityDiffers: z
             .boolean()
             .describe(
-              "True when a live linked service sells a quantity rule other than the supplier's; false for a new item and for an archived link.",
+              "True when the linked live service sells a quantity rule other than the supplier's; false for a new item.",
             ),
           status: z
             .enum(SUPPLIER_IMPORT_SERVICE_STATUSES)
@@ -622,7 +624,8 @@ export const importServices = defineRoute({
     'fields (an IMEI service with no field named IMEI also gets the required text field `IMEI` first, flagged as its main input, so ' +
     "the order forms take its IMEI: decision 071) and a link of priority 1. A changed item updates the linked service's cost and " +
     'recomputes its effective cost (price ' +
-    'untouched; an archived service counts as unchanged). Ids of another supplier are ignored. `createdServiceIds` names the ' +
+    'untouched). A supplier service whose only linked services are archived (deleted alone or with their group) is new again: a new ' +
+    'service and link are made and the archived one keeps its link (decision 084). Ids of another supplier are ignored. `createdServiceIds` names the ' +
     'services this call created, in creation order (decision 060). The services a call created `active` go on the shop by themselves ' +
     '(decision 083): one automatic publish run of them per call, made in the same transaction, publishes the ones that are ready at their ' +
     "cost and gives every other one its reason (the service's `publishFailure`). Two optional keys change only what a new item becomes (decision 063): " +

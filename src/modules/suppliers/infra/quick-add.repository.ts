@@ -10,7 +10,7 @@ import {
   type QuickAddGroup,
   type QuickAddRunRecord,
 } from '../domain/quick-add';
-import { isImportedSql } from './supplier-catalogue.repository';
+import { isImportedOf, isImportedSql } from './supplier-catalogue.repository';
 
 /** The counts of one supplier group: every service is in exactly one bucket. */
 export interface GroupCounts {
@@ -74,7 +74,8 @@ const importableSql = sql`lower(btrim(${supplierServices.type})) in (${sql.join(
  * Counts a supplier's services per group.
  *
  * Why: `GET /admin/suppliers/:id/service-groups`: one row per `(type, remote_group)`; each service is counted once, in the first bucket
- * that fits: `imported` (a link exists, an archived service counts), `unavailable`, `unsupported` (type not importable), else `addable`.
+ * that fits: `imported` (a live service is linked; an archived one does not count, decision 084), `unavailable`, `unsupported` (type not
+ * importable), else `addable`.
  *
  * @param db the database or a transaction
  * @param supplierId the supplier
@@ -90,7 +91,7 @@ export async function groupCountsOf(db: DbExecutor, supplierId: number): Promise
       (count(*) filter (where not g.imported and g.is_available and g.importable))::int as addable
     from (
       select ss.type, ss.remote_group, ss.is_available,
-        exists (select 1 from service_supplier_links l where l.supplier_service_id = ss.id) as imported,
+        ${isImportedOf(sql`ss.id`)} as imported,
         lower(btrim(ss.type)) in (${sql.join(
           IMPORTABLE_TYPES.map((type) => sql`${type}`),
           sql`, `,

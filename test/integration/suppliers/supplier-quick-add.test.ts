@@ -146,7 +146,7 @@ describe('GET /admin/suppliers/:id/service-groups', () => {
     await remote(supplierId, { remoteGroup: 'Packs', type: 'Credits' }); // unsupported
     // Unavailable and of a type that cannot be imported: counted as unavailable (the first bucket that fits).
     await remote(supplierId, { remoteGroup: 'Packs', type: 'Credits', isAvailable: false });
-    // An archived service still counts as imported.
+    // An archived service does not count (decision 084): its supplier service can be added again.
     const archived = await remote(supplierId, { remoteGroup: 'Samsung' });
     await importedBy(archived, { archivedAt: new Date(), status: 'disabled' });
     await remote(other, { remoteGroup: 'Other supplier' });
@@ -156,11 +156,11 @@ describe('GET /admin/suppliers/:id/service-groups', () => {
     expect(res.body.groups).toEqual([
       { type: 'Credits', remoteGroup: 'Packs', total: 3, addable: 0, imported: 0, unavailable: 1, unsupported: 2 },
       { type: 'IMEI', remoteGroup: 'Apple', total: 4, addable: 2, imported: 1, unavailable: 1, unsupported: 0 },
-      { type: 'IMEI', remoteGroup: 'Samsung', total: 2, addable: 1, imported: 1, unavailable: 0, unsupported: 0 },
+      { type: 'IMEI', remoteGroup: 'Samsung', total: 2, addable: 2, imported: 0, unavailable: 0, unsupported: 0 },
       { type: 'SERVER', remoteGroup: '', total: 1, addable: 1, imported: 0, unavailable: 0, unsupported: 0 },
       { type: 'SERVER', remoteGroup: 'Apple', total: 1, addable: 1, imported: 0, unavailable: 0, unsupported: 0 },
     ]);
-    expect(res.body.totals).toEqual({ total: 11, addable: 5, imported: 2, unavailable: 2, unsupported: 2 });
+    expect(res.body.totals).toEqual({ total: 11, addable: 6, imported: 1, unavailable: 2, unsupported: 2 });
     expect(res.body.latestRun).toBeNull();
     for (const group of res.body.groups) {
       expect(group.total).toBe(group.addable + group.imported + group.unavailable + group.unsupported);
@@ -536,6 +536,32 @@ describe('the run of a quick add by groups', () => {
     const again = await startGroups(supplierId, [GROUP_APPLE]);
     expect(again.status).toBe(422);
     expect((await startGroups(supplierId, [{ type: 'IMEI', remoteGroup: 'Samsung' }])).status).toBe(202);
+  });
+
+  it('adds a group again after its services were deleted with their group (decision 084)', async () => {
+    const supplierId = await newSupplier();
+    await seedGroups(supplierId);
+    const first = await startGroups(supplierId);
+    await runner.run(first.body.id);
+    const made = await servicesOf(supplierId);
+    expect(made).toHaveLength(3);
+    // The owner deletes the group: services with a supplier link are archived and lose their group (decision 082).
+    const categoryId = made[0]!.service.categoryId!;
+    expect((await staff.delete(`/admin/service-categories/${categoryId}`)).status).toBe(204);
+    const groups = (await staff.get(`/admin/suppliers/${supplierId}/service-groups`)).body.groups;
+    expect(groups.find((group: { remoteGroup: string }) => group.remoteGroup === 'Apple')).toMatchObject({
+      addable: 3,
+      imported: 0,
+    });
+    const again = await startGroups(supplierId);
+    expect(again.status).toBe(202);
+    await runner.run(again.body.id);
+    const live = (await servicesOf(supplierId)).filter((row) => row.service.archivedAt === null);
+    expect(live).toHaveLength(3);
+    expect(live.every((row) => made.every((old) => old.service.id !== row.service.id))).toBe(true);
+    // The archived services keep their links; nothing is left to add now.
+    expect((await servicesOf(supplierId)).filter((row) => row.service.archivedAt !== null)).toHaveLength(3);
+    expect((await startGroups(supplierId)).status).toBe(422);
   });
 
   it('does nothing when the run is called again, and creates each service once when two runners call it at the same moment', async () => {

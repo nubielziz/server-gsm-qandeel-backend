@@ -1,6 +1,6 @@
 // Drizzle queries on `supplier_services` and `service_supplier_links` (stage 6): the synced copy of a supplier's services (list, the
 // upsert of a sync), the links of a service (read the chain, replace it) and the routing links the dispatch job chooses from.
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { type SQL, and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { ParsedListQuery } from '../../../common/contract';
 import { type DbExecutor, type ListColumns, listOrderBy, listWhere, schema as s } from '../../../infra/db';
 import type { RemoteService } from '../domain/dhru-protocol';
@@ -20,18 +20,29 @@ export interface SupplierServiceRow {
 
 // The outer id is written as text: in a select from one table Drizzle prints columns inside a selected `sql` without their table name,
 // which would bind `id` to the links table inside the subquery.
-const IMPORTED = sql<boolean>`exists (select 1 from ${serviceSupplierLinks} l where l.supplier_service_id = "supplier_services"."id")`;
+// Decision 084: only a live service counts; an archived one (deleted alone or with its group) leaves its supplier service free to add again.
+const IMPORTED = sql<boolean>`exists (select 1 from ${serviceSupplierLinks} l join ${s.services} v on v.id = l.service_id where l.supplier_service_id = "supplier_services"."id" and v.archived_at is null)`;
 
 /**
- * The condition "some service of ours is linked to this supplier service" (an archived service counts), for a query on
- * `supplier_services` alone.
+ * The condition "some live service of ours is linked to this supplier service", for a query on `supplier_services` alone.
  *
- * Why: "imported" is a link row (feature 26 uses it to tell the candidates of a quick add from the services already in the console).
+ * Why: "imported" is a link row to a live service (feature 26 uses it to tell the candidates of a quick add from the services already in
+ * the console). Decision 084: an archived service does not count, so a group that was deleted can be added again.
  */
 export const isImportedSql = IMPORTED;
+
+/**
+ * The same condition for a supplier service id written by the caller (a query that names `supplier_services` with an alias).
+ *
+ * @param supplierServiceId the SQL of the supplier service id, such as `ss.id`
+ * @returns the boolean SQL
+ */
+export function isImportedOf(supplierServiceId: SQL): SQL<boolean> {
+  return sql<boolean>`exists (select 1 from ${serviceSupplierLinks} l join ${s.services} v on v.id = l.service_id where l.supplier_service_id = ${supplierServiceId} and v.archived_at is null)`;
+}
 const LINKED_SERVICE = sql<
   number | null
->`(select min(l.service_id) from ${serviceSupplierLinks} l where l.supplier_service_id = "supplier_services"."id")`;
+>`(select min(l.service_id) from ${serviceSupplierLinks} l join ${s.services} v on v.id = l.service_id where l.supplier_service_id = "supplier_services"."id" and v.archived_at is null)`;
 
 const COLUMNS: ListColumns = {
   id: supplierServices.id,
