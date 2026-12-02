@@ -31,13 +31,8 @@
         "cost": "0.0800"
       },
       "retailPrice": "3.9900",
-      "retailPriceSource": "rule",
-      "retailPriceRule": {
-        "id": 2,
-        "label": "IMEI +30%"
-      },
-      "retailPriceWaiting": false,
-      "floorPrice": "0.1400",
+      "retailPriceSource": "manual",
+      "floorPrice": "0.0800",
       "marginPct": "97.9950",
       "orders30d": 13,
       "revenue30d": "51.8700",
@@ -70,13 +65,8 @@
         "cost": "0.0500"
       },
       "retailPrice": "3.9900",
-      "retailPriceSource": "rule",
-      "retailPriceRule": {
-        "id": 2,
-        "label": "IMEI +30%"
-      },
-      "retailPriceWaiting": false,
-      "floorPrice": "0.1100",
+      "retailPriceSource": "manual",
+      "floorPrice": "0.0500",
       "marginPct": "98.7469",
       "orders30d": 6,
       "revenue30d": "23.9400",
@@ -109,13 +99,8 @@
         "cost": "0.0700"
       },
       "retailPrice": "3.9900",
-      "retailPriceSource": "rule",
-      "retailPriceRule": {
-        "id": 2,
-        "label": "IMEI +30%"
-      },
-      "retailPriceWaiting": false,
-      "floorPrice": "0.1300",
+      "retailPriceSource": "manual",
+      "floorPrice": "0.0700",
       "marginPct": "98.2456",
       "orders30d": 6,
       "revenue30d": "23.9400",
@@ -148,13 +133,8 @@
         "cost": "0.0400"
       },
       "retailPrice": "3.9900",
-      "retailPriceSource": "rule",
-      "retailPriceRule": {
-        "id": 2,
-        "label": "IMEI +30%"
-      },
-      "retailPriceWaiting": false,
-      "floorPrice": "0.1000",
+      "retailPriceSource": "manual",
+      "floorPrice": "0.0400",
       "marginPct": "98.9975",
       "orders30d": 6,
       "revenue30d": "23.9400",
@@ -188,9 +168,7 @@
       },
       "retailPrice": "25.9900",
       "retailPriceSource": "manual",
-      "retailPriceRule": null,
-      "retailPriceWaiting": false,
-      "floorPrice": "19.0100",
+      "floorPrice": "13.5000",
       "marginPct": "48.0569",
       "orders30d": 17,
       "revenue30d": "441.8300",
@@ -223,13 +201,8 @@
         "cost": "9.8000"
       },
       "retailPrice": "19.9900",
-      "retailPriceSource": "rule",
-      "retailPriceRule": {
-        "id": 3,
-        "label": "Carrier unlock +20% +$0.50, up to 5 cents"
-      },
-      "retailPriceWaiting": true,
-      "floorPrice": "14.0100",
+      "retailPriceSource": "manual",
+      "floorPrice": "9.8000",
       "marginPct": "50.9755",
       "orders30d": 12,
       "revenue30d": "239.8800",
@@ -262,13 +235,8 @@
         "cost": "5.6000"
       },
       "retailPrice": "11.9900",
-      "retailPriceSource": "rule",
-      "retailPriceRule": {
-        "id": 3,
-        "label": "Carrier unlock +20% +$0.50, up to 5 cents"
-      },
-      "retailPriceWaiting": false,
-      "floorPrice": "8.3200",
+      "retailPriceSource": "manual",
+      "floorPrice": "5.6000",
       "marginPct": "53.2944",
       "orders30d": 10,
       "revenue30d": "119.9000",
@@ -301,13 +269,8 @@
         "cost": "7.2000"
       },
       "retailPrice": "14.9900",
-      "retailPriceSource": "rule",
-      "retailPriceRule": {
-        "id": 3,
-        "label": "Carrier unlock +20% +$0.50, up to 5 cents"
-      },
-      "retailPriceWaiting": true,
-      "floorPrice": "10.3000",
+      "retailPriceSource": "manual",
+      "floorPrice": "7.2000",
       "marginPct": "51.9680",
       "orders30d": 7,
       "revenue30d": "104.9300",
@@ -341,9 +304,7 @@
       },
       "retailPrice": "12.9900",
       "retailPriceSource": "manual",
-      "retailPriceRule": null,
-      "retailPriceWaiting": false,
-      "floorPrice": "9.2200",
+      "floorPrice": "6.4000",
       "marginPct": "50.7313",
       "orders30d": 9,
       "revenue30d": "116.9100",
@@ -376,13 +337,8 @@
         "cost": "11.2000"
       },
       "retailPrice": "21.9900",
-      "retailPriceSource": "rule",
-      "retailPriceRule": {
-        "id": 3,
-        "label": "Carrier unlock +20% +$0.50, up to 5 cents"
-      },
-      "retailPriceWaiting": true,
-      "floorPrice": "15.6400",
+      "retailPriceSource": "manual",
+      "floorPrice": "11.2000",
       "marginPct": "49.0678",
       "orders30d": 3,
       "revenue30d": "65.9700",
@@ -416,9 +372,7 @@
       },
       "retailPrice": "45.9900",
       "retailPriceSource": "manual",
-      "retailPriceRule": null,
-      "retailPriceWaiting": false,
-      "floorPrice": "33.0000",
+      "floorPrice": "24.0000",
       "marginPct": "47.8147",
       "orders30d": 0,
       "revenue30d": "0.0000",
@@ -452,9 +406,7 @@
       },
       "retailPrice": "58.9900",
       "retailPriceSource": "manual",
-      "retailPriceRule": null,
-      "retailPriceWaiting": false,
-      "floorPrice": "42.9400",
+      "floorPrice": "32.0000",
       "marginPct": "45.7535",
       "orders30d": 0,
       "revenue30d": "0.0000",
@@ -488,9 +440,7 @@
       },
       "retailPrice": "14.9900",
       "retailPriceSource": "manual",
-      "retailPriceRule": null,
-      "retailPriceWaiting": false,
-      "floorPrice": "10.9800",
+      "floorPrice": "7.5000",
       "marginPct": "49.9666",
       "orders30d": 9,
       "revenue30d": "134.9100",
@@ -524,9 +474,7 @@
       },
       "retailPrice": "8.9900",
       "retailPriceSource": "manual",
-      "retailPriceRule": null,
-      "retailPriceWaiting": false,
-      "floorPrice": "6.4700",
+      "floorPrice": "4.2000",
       "marginPct": "53.2814",
       "orders30d": 0,
       "revenue30d": "0.0000",

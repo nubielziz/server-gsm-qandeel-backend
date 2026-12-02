@@ -4,24 +4,19 @@
 // them with the catalog's own tables.
 import { type SQL, inArray, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../../infra/db';
-import { clientGroups, retailPriceChanges, serviceCategories, serviceGroupPrices, services } from '../db/schema';
+import { clientGroups, serviceCategories, serviceGroupPrices, services } from '../db/schema';
 import { ATTENTION_REASONS, type AttentionReason, type ShopBlock } from '../domain/service-attention';
 import {
   hasActiveSupplierLinkSql,
   hasListingSql,
   isListedSql,
-  latestPublishRefusedSql,
+  latestPublishFailedSql,
 } from './foreign-reads.repository';
 import { suppliedFromStockSql } from './inventory.repository';
 import { belowFloorSql } from './service-figures.sql';
 
 // Every reason is about an enabled service: a switched-off service needs nothing (an archived one is never in the list).
 const ACTIVE = sql`"services"."status" = 'active'`;
-
-/** A proposal of the shop price waits for staff (`retail_price_changes_open_uq`, decision 040). */
-const waitingProposalSql = sql`(exists (
-  select 1 from ${retailPriceChanges} c
-  where c.service_id = "services"."id" and c.kind = 'proposed' and c.resolved_at is null))`;
 
 /** The service's category is switched on. */
 const categoryActiveSql = sql`(exists (
@@ -37,12 +32,27 @@ const b2bOnlySql = sql`(exists (
     and not coalesce((select g.id from ${clientGroups} g where g.kind = 'b2c_retail') = any(c.allowed_group_ids), false)))`;
 
 /**
+ * Why the service cannot go on the shop: the first of `SHOP_BLOCKS` that applies, in the publish rule's order, or NULL.
+ *
+ * Why: decision 060: the SQL twin of the storefront publish rule's first checks (`evaluateItem`); a test keeps the two equal.
+ */
+export const shopBlockedSql: SQL<ShopBlock | null> = sql`(case
+  when "services"."status" <> 'active' then 'service_disabled'
+  when not ${categoryActiveSql} then 'category_inactive'
+  when ${b2bOnlySql} then 'b2b_only'
+  when "services"."type" = 'file' then 'not_orderable'
+end)`;
+
+/**
  * The condition of one attention reason (NULL-free, in parentheses).
  *
  * Why: decision 060: `no_supplier` is an automatic service with no active supplier link (a manual one needs none) and, decision 069,
  * not supplied by its code stock (a service delivered from code stock with an available code needs no supplier); `below_floor`
- * is `belowFloorSql`, the dashboard's figure (the price is under the effective cost, decision 081); `price_proposal` a waiting proposal of the shop price;
- * `publish_failed` a refused last publish attempt of a service that has no listing at all. Each needs an enabled service.
+ * is `belowFloorSql`, the dashboard's figure (the price is under the floor: the effective cost, decision 081, or nothing while the
+ * service is on clearance, decision 083); `publish_failed` the latest automatic publish attempt of a service that has no listing at all did
+ * not publish it, whatever its result (decision 083), and the service could go on the shop (no `shopBlockedSql`): a file or B2B-only
+ * service, or one whose category is off, ends its attempts skipped and would otherwise stay in Needs attention with nothing staff can
+ * fix on the shop side (its `publishFailure` still says why). Each needs an enabled service.
  *
  * @param reason the reason
  * @returns the SQL condition
@@ -53,10 +63,8 @@ export function attentionReasonSql(reason: AttentionReason): SQL<boolean> {
       return sql`(${ACTIVE} and "services"."fulfillment" = 'auto' and not ${hasActiveSupplierLinkSql} and not ${suppliedFromStockSql})`;
     case 'below_floor':
       return sql`(${ACTIVE} and ${belowFloorSql})`;
-    case 'price_proposal':
-      return sql`(${ACTIVE} and ${waitingProposalSql})`;
     case 'publish_failed':
-      return sql`(${ACTIVE} and ${latestPublishRefusedSql} and not ${hasListingSql})`;
+      return sql`(${ACTIVE} and ${latestPublishFailedSql} and not ${hasListingSql} and ${shopBlockedSql} is null)`;
   }
 }
 
@@ -75,18 +83,6 @@ export function needsAttentionSql(reasons: readonly AttentionReason[]): SQL<bool
 }
 
 /**
- * Why the service cannot go on the shop: the first of `SHOP_BLOCKS` that applies, in the publish rule's order, or NULL.
- *
- * Why: decision 060: the SQL twin of the storefront publish rule's first checks (`evaluateItem`); a test keeps the two equal.
- */
-export const shopBlockedSql: SQL<ShopBlock | null> = sql`(case
-  when "services"."status" <> 'active' then 'service_disabled'
-  when not ${categoryActiveSql} then 'category_inactive'
-  when ${b2bOnlySql} then 'b2b_only'
-  when "services"."type" = 'file' then 'not_orderable'
-end)`;
-
-/**
  * The filter `notOnShop`: an enabled service that is not listed (no listing, or one switched off) and could be.
  *
  * Why: decision 060: the "Not on the shop" view lists what staff can put on the shop, so it reaches zero; a B2B-only, inactive or
@@ -94,7 +90,10 @@ end)`;
  */
 export const notOnShopSql: SQL<boolean> = sql`(${ACTIVE} and not ${isListedSql} and ${shopBlockedSql} is null)`;
 
-/** The shop price: the service's price for the single retail group (decision 040), or NULL. The list sorts on it (nulls last). */
+/**
+ * The typed shop price: the service's price for the single retail group (decision 040), or NULL when nothing is typed (the shop then
+ * sells at the cost, decision 083). The list sorts on it (nulls last).
+ */
 export const retailPriceSql: SQL<string | null> = sql`(
   select gp.price from ${serviceGroupPrices} gp
   join ${clientGroups} g on g.id = gp.group_id
@@ -129,7 +128,6 @@ export async function attentionFlagsOf(
       id: services.id,
       noSupplier: attentionReasonSql('no_supplier'),
       belowFloor: attentionReasonSql('below_floor'),
-      priceProposal: attentionReasonSql('price_proposal'),
       publishFailed: attentionReasonSql('publish_failed'),
       shopBlocked: shopBlockedSql,
     })
@@ -140,7 +138,6 @@ export async function attentionFlagsOf(
       const holds: Record<AttentionReason, boolean> = {
         no_supplier: row.noSupplier,
         below_floor: row.belowFloor,
-        price_proposal: row.priceProposal,
         publish_failed: row.publishFailed,
       };
       return [row.id, { reasons: ATTENTION_REASONS.filter((reason) => holds[reason]), shopBlocked: row.shopBlocked }];

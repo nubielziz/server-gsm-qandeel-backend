@@ -1,9 +1,8 @@
 // ServiceImporter: the catalog's writes for the supplier import of stage 6 (RESOLUTIONS orders-suppliers-10, catalog-9, B24): create a
 // service (and its category and custom fields) from a supplier service, and set a service's cost. The suppliers module decides what
 // to import and calls this inside its transaction; it never writes catalog tables itself.
-import { Inject, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { CLOCK, type Clock } from '../../../common/clock';
 import { fieldNameKey } from '../../../common/field-names';
 import type { DbExecutor } from '../../../infra/db';
 import {
@@ -24,7 +23,6 @@ import {
   lockCategoryRow,
   nextCategorySort,
 } from '../infra/category.repository';
-import { restampRetailFollow } from '../infra/retail-price-rule.repository';
 import {
   insertFirstFieldRow,
   insertServiceRow,
@@ -134,16 +132,13 @@ const MAX_DELIVERY_TEXT = 80;
  * the cleaned name when neither exists (plan 31 section 3.5).
  *
  * Side effects: inserts `service_categories` (when the group has none yet), `services` and `service_fields`; updates
- * `services.cost`; the adoption updates `services` (type and category), `service_fields` and the time on the service's
- * `retail_price_follows` row and writes a `catalog.services_changed` outbox event; `requireFields` updates
+ * `services.cost`; the adoption updates `services` (type and category) and `service_fields` and writes a `catalog.services_changed` outbox
+ * event (the time it stamped on a `retail_price_follows` row went with the shop price rules, decision 083); `requireFields` updates
  * `service_fields.required`. No audit row: the supplier module's use case writes them.
  */
 @Injectable()
 export class ServiceImporter {
-  constructor(
-    private readonly signals: CatalogSignals,
-    @Inject(CLOCK) private readonly clock: Clock,
-  ) {}
+  constructor(private readonly signals: CatalogSignals) {}
 
   /**
    * Creates a service from a supplier service.
@@ -258,12 +253,10 @@ export class ServiceImporter {
    * quantity, SLA, links and listing stay. Like a staff edit of a service's category (`PATCH /admin/services/:id`), it writes the
    * search index's change event; the caller moves the catalog price version after the commit and writes the audit row.
    *
-   * The move can put a following retail price under another rule with nobody watching (plan 31 correction 3), so the follow row's
-   * `applied_at` becomes the moment of the move: the follow pass then proposes the new rule's price, even when staff edited that rule
-   * after the price was last set, instead of writing it at once.
+   * The shop price does not depend on the type or the category since decision 083 (typed, else the cost), so the move changes no price.
    *
    * Side effects: locks the service row; may insert `service_categories`; updates `services` (type, category), `service_fields` (sorts,
-   * and one new row or the values of the replaced field) and `retail_price_follows.applied_at`; inserts one `catalog.services_changed`
+   * and one new row or the values of the replaced field); inserts one `catalog.services_changed`
    * outbox event (reason `service`).
    *
    * @param tx the sync's transaction
@@ -310,8 +303,6 @@ export class ServiceImporter {
     await lockCategoryRow(tx, category.id, 'share');
     // Type and category in one statement: the composite key `services_category_type_fk` sees them agree.
     await updateServiceRow(tx, service.id, { type: 'server', categoryId: category.id });
-    // Lock order: the service row (above), then the follow row.
-    await restampRetailFollow(tx, service.id, this.clock.now());
     if (flagged === undefined) {
       await insertFirstFieldRow(tx, service.id, {
         key: input.field.key,

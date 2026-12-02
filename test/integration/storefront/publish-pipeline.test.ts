@@ -52,8 +52,7 @@ afterAll(async () => {
 
 describe('the bulk publish through the real queues', () => {
   it('relays the end of a Quick add to its job, and the services reach the shop with no other step', async () => {
-    const rule = { scope: 'type', serviceType: 'imei', percent: '30', rounding: 'ends_99' };
-    expect((await staff.post('/admin/retail-price-rules', rule)).status).toBe(201);
+    // No shop price rule (decision 083): the services go on the shop at their cost.
     const [supplier] = await db
       .insert(s.suppliers)
       .values({

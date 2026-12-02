@@ -12,6 +12,7 @@ import {
   serviceOptions,
   services,
 } from '../db/schema';
+import { isListedSql } from './foreign-reads.repository';
 import { visibleTo } from './merchant-catalog.repository';
 
 /** A service with its category. */
@@ -93,6 +94,21 @@ const NEED_SQL = sql`coalesce((select min(q) from unnest(services.qty_options) a
  */
 export const IN_STOCK_SQL: SQL = sql`(services.stock_delivery and (select count(*) from (select 1 from inventory_codes ic where ic.service_id = services.id and ic.status = 'available' limit ${NEED_SQL}) s) >= ${NEED_SQL})`;
 
+/**
+ * "The service has a shop price" for a group, as a condition on the outer table `services`: the group's fixed price (the shop price staff
+ * typed), or an effective cost above zero (decision 083: the shop sells at the API cost unless staff typed a price).
+ *
+ * Why: the SQL twin of catalog's `shopPrice` (domain/service-figures.ts), which `RetailPrices.quotes` applies for the price itself, so
+ * the lists of priced ids and the prices of their pages agree. Written with the table name `services` as text, like {@link IN_STOCK_SQL},
+ * so the inner `id` can never be read as the price row's own.
+ *
+ * @param groupId the group (the storefront's retail group)
+ * @returns the SQL condition
+ */
+export function shopPricedSql(groupId: number): SQL {
+  return sql`(exists (select 1 from ${serviceGroupPrices} gp where gp.service_id = services.id and gp.group_id = ${groupId}) or services.effective_cost > 0)`;
+}
+
 /** What narrows the storefront's priced ids: service types, categories, and the stock flag. An empty list restricts nothing. */
 export interface SellableFilter {
   readonly types?: readonly ServiceType[];
@@ -102,19 +118,23 @@ export interface SellableFilter {
 }
 
 /**
- * Reads the ids of the services a group may buy AND that have a fixed price for it.
+ * Reads the ids of the services a group may buy, that have a shop price ({@link shopPricedSql}) AND a listing that is switched on.
  *
- * Why: the storefront sells only what staff priced for the retail group (a service without that row has no retail price yet).
+ * Why: the storefront sells only what has a shop price: the price staff typed for the retail group, else the cost (decision 083). Since
+ * nearly every service has a cost, the ceiling is applied to the listed services only (every caller keeps only those): applied before
+ * the listing, it would fill with services that have no shop page and leave out listed ones with higher ids.
  *
  * @param db the database or a transaction
  * @param groupId the group (the storefront's retail group)
  * @param filter optional narrowing by type, category and stock (feature 22)
- * @returns the service ids, ascending, at most {@link MAX_PRICED_IDS}
+ * @param limit the ceiling (default {@link MAX_PRICED_IDS}; a test lowers it to reach it without 10 000 services)
+ * @returns the service ids, ascending, at most `limit`
  */
 export async function findPricedServiceIds(
   db: DbExecutor,
   groupId: number,
   filter: SellableFilter = {},
+  limit: number = MAX_PRICED_IDS,
 ): Promise<number[]> {
   const extra: SQL[] = [];
   if (filter.types && filter.types.length > 0) extra.push(inArray(services.type, [...filter.types]));
@@ -127,18 +147,14 @@ export async function findPricedServiceIds(
     .select({ id: services.id })
     .from(services)
     .innerJoin(serviceCategories, eq(serviceCategories.id, services.categoryId))
-    .innerJoin(
-      serviceGroupPrices,
-      and(eq(serviceGroupPrices.serviceId, services.id), eq(serviceGroupPrices.groupId, groupId)),
-    )
-    .where(and(visibleTo(groupId), ...extra))
+    .where(and(visibleTo(groupId), shopPricedSql(groupId), isListedSql, ...extra))
     .orderBy(asc(services.id))
-    .limit(MAX_PRICED_IDS);
+    .limit(limit);
   return rows.map((row) => row.id);
 }
 
 /**
- * Reads one page of the ids of the services a group may buy and that have a fixed price for it, after an id.
+ * Reads one page of the ids of the services a group may buy and that have a shop price ({@link shopPricedSql}), after an id.
  *
  * Why: feature 29, plan section 4.5: the search reconcile and the rebuild walk every searchable service; unlike
  * {@link findPricedServiceIds} there is no ceiling, the caller pages with the last id it got (keyset, no offset).
@@ -159,23 +175,19 @@ export async function findPricedServicePage(
     .select({ id: services.id })
     .from(services)
     .innerJoin(serviceCategories, eq(serviceCategories.id, services.categoryId))
-    .innerJoin(
-      serviceGroupPrices,
-      and(eq(serviceGroupPrices.serviceId, services.id), eq(serviceGroupPrices.groupId, groupId)),
-    )
-    .where(and(visibleTo(groupId), gt(services.id, afterId)))
+    .where(and(visibleTo(groupId), shopPricedSql(groupId), gt(services.id, afterId)))
     .orderBy(asc(services.id))
     .limit(limit);
   return rows.map((row) => row.id);
 }
 
 /**
- * Finds which of some services a group may buy and has a fixed price for.
+ * Finds which of some services a group may buy and that have a shop price ({@link shopPricedSql}).
  *
  * @param db the database or a transaction
  * @param ids the service ids
  * @param groupId the group (the storefront's retail group)
- * @returns the ids among `ids` that are visible to the group and carry its price row
+ * @returns the ids among `ids` that are visible to the group and have a shop price (typed, or a cost above zero)
  */
 export async function findPricedAmong(db: DbExecutor, ids: readonly number[], groupId: number): Promise<Set<number>> {
   if (ids.length === 0) return new Set();
@@ -183,11 +195,7 @@ export async function findPricedAmong(db: DbExecutor, ids: readonly number[], gr
     .select({ id: services.id })
     .from(services)
     .innerJoin(serviceCategories, eq(serviceCategories.id, services.categoryId))
-    .innerJoin(
-      serviceGroupPrices,
-      and(eq(serviceGroupPrices.serviceId, services.id), eq(serviceGroupPrices.groupId, groupId)),
-    )
-    .where(and(inArray(services.id, [...new Set(ids)]), visibleTo(groupId)));
+    .where(and(inArray(services.id, [...new Set(ids)]), visibleTo(groupId), shopPricedSql(groupId)));
   return new Set(rows.map((row) => row.id));
 }
 

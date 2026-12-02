@@ -1,12 +1,16 @@
 // Public API of the catalog module: the module, the read-only directory of merchant groups (identity uses it), the effective
 // cost function (suppliers use it), the price resolver, the listed-price memory, the merchant catalog and the price guard
 // (orders, Dhru and the storefront use them), the storefront's service view and the TAC directory (feature 14a), the price version and the service figure rules,
-// the retail price writer, the retail price rules, the follow pass and the pass that cleans category names (feature 31, decision 040), then the admin routes module. Other modules import only this file.
+// the shop price reader and writer (decision 083: no shop price rules) and the pass that cleans category names (feature 31), then the admin
+// routes module. Other modules import only this file.
 // Order matters: `CatalogModule` and the leaves other modules use come first, ahead of `CatalogAdminModule`, whose controllers
-// lead into identity (decision 032), and of the follow pass's worker module, which leads into health.
+// lead into identity (decision 032).
 // The read of the ranks other modules use (an abstract class with no dependencies, so it loads first; decision 064).
 export { RankGroupReads } from './ports/rank-group-reads';
 export type { ClientGroupKind } from './ports/rank-group-reads';
+// The hand-over of services to the shop (decision 083): the catalog and the suppliers call it, the storefront implements it.
+export { ShopHandOver } from './ports/shop-hand-over';
+export type { ShopHandOverChange, ShopHandOverPort } from './ports/shop-hand-over';
 export {
   CATALOG_CATEGORY_CHANGED_EVENT,
   CATALOG_SERVICES_CHANGED_EVENT,
@@ -31,37 +35,9 @@ export type {
 export { PriceResolver, PricingContext } from './application/price-resolver';
 export type { ContextOptions, FloorQuote, PriceRequest } from './application/price-resolver';
 export { RetailFloorError, RetailPrices } from './application/retail-prices';
-export type {
-  LockedService,
-  RetailOrigin,
-  RetailPriceSource,
-  RetailQuote,
-  RetailWrite,
-} from './application/retail-prices';
-export {
-  SCOPE_PAGE_SIZE,
-  categoryExists,
-  importRunExists,
-  liveServiceIds,
-  ruleLabelsOf,
-  serviceIdsOfCategory,
-  serviceIdsOfImportRun,
-  serviceIdsOfSupplier,
-  supplierExists,
-  supplyStates,
-} from './application/publish-sources';
+export type { LockedService, RetailPriceSource, RetailQuote } from './application/retail-prices';
+export { SCOPE_PAGE_SIZE, serviceIdsOfImportRun, supplyStates } from './application/publish-sources';
 export type { SupplyState } from './domain/code-stock';
-export { RetailPricing, priceWithRules } from './application/retail-pricing';
-export type { RetailFacts, RetailFollowState, RetailTarget } from './application/retail-pricing';
-export type { RetailRule } from './application/retail-rules';
-export {
-  DEFAULT_AUTO_FOLLOW_PERCENT,
-  costMoved,
-  evaluateRetailRule,
-  pickRetailRule,
-  ruleLabel,
-} from './domain/retail-rule';
-export type { RetailRuleFigures, RetailRulePrice, RetailRuleQuote } from './domain/retail-rule';
 export { ListedPrices } from './application/listed-prices';
 export type { ListedPrice, ListedPriceEntry } from './application/listed-prices';
 export { MerchantCatalog } from './application/merchant-catalog';
@@ -97,6 +73,7 @@ export {
   floorPrice,
   isBelowFloor,
   marginPercent,
+  shopPrice,
   suggestedProfit,
 } from './domain/service-figures';
 export { IMPORTED_CATEGORY_NAME } from './domain/category-name';
@@ -114,28 +91,8 @@ export { MAX_QTY_OPTIONS, MAX_QUANTITY, quantityRuleProblems, resolveQuantityRul
 export type { QuantityRule } from './domain/quantity-rule';
 export { InventoryStock } from './application/inventory-stock';
 export type { StockClaim } from './application/inventory-stock';
-export {
-  RETAIL_CHANGE_KINDS,
-  RETAIL_CHANGE_REASONS,
-  RETAIL_CHANGE_RESOLUTIONS,
-  RETAIL_ROUNDINGS,
-  RETAIL_RULE_SCOPES,
-  SERVICE_DUPLICATE_RULES,
-  SERVICE_FIELD_TYPES,
-  SERVICE_PRICE_MODES,
-  SERVICE_TYPES,
-} from './db/schema';
-export type {
-  RetailChangeKind,
-  RetailChangeReason,
-  RetailChangeResolution,
-  RetailRounding,
-  RetailRuleScope,
-  ServiceDuplicateRule,
-  ServiceFieldType,
-  ServicePriceMode,
-  ServiceType,
-} from './db/schema';
+export { SERVICE_DUPLICATE_RULES, SERVICE_FIELD_TYPES, SERVICE_PRICE_MODES, SERVICE_TYPES } from './db/schema';
+export type { ServiceDuplicateRule, ServiceFieldType, ServicePriceMode, ServiceType } from './db/schema';
 export { CatalogModule } from './catalog.module';
 export { CatalogPricesModule } from './catalog-prices.module';
 export { PriceVersionListeners } from './application/price-version-listeners';
@@ -143,16 +100,7 @@ export type { PriceVersionListener } from './application/price-version-listeners
 export { PriceChangeScan, PRICE_SCAN_JOB } from './application/price-change-scan';
 export type { PriceScanResult } from './application/price-change-scan';
 export { PriceChangeScanModule } from './jobs/price-change-scan.module';
-export {
-  RETAIL_FOLLOW_DELAY_MS,
-  RETAIL_FOLLOW_JOB,
-  RetailFollowScheduler,
-} from './application/retail-follow-scheduler';
 export { CatalogAdminModule } from './catalog-admin.module';
-export { RETAIL_FOLLOW_PAGE, RETAIL_NOTICE_INTERVAL_MS, RetailPriceFollow } from './application/retail-price-follow';
-export type { RetailFollowResult } from './application/retail-price-follow';
-export { RetailPriceFollowProcessor } from './jobs/retail-price-follow.processor';
-export { RETAIL_FOLLOW_SCHEDULER, RetailPriceFollowModule } from './jobs/retail-price-follow.module';
 export {
   CATEGORY_NAMES_CLEAN_EVENT,
   CATEGORY_NAMES_CLEAN_JOB,

@@ -55,7 +55,7 @@
     "pricingSnapshot": {
       "source": "base",
       "price": "3.3100",
-      "floor": "2.5400",
+      "floor": "2.4000",
       "clamped": false,
       "fx": 1,
       "taxRate": 0,

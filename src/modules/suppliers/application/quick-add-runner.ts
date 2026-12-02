@@ -59,8 +59,8 @@ class RunClosedError extends Error {
  *
  * Side effects: per created service, `service_categories` (when missing), `services`, `service_fields` and `service_supplier_links`;
  * `services.effective_cost`; the catalog price version moves after each chunk that created something; `supplier_import_runs` is
- * claimed, advanced and closed; one `audit_logs` row with the actor `system` at the close; for a run that asked to publish and created
- * something, one `supplier.quick_add_done` outbox event in the closing transaction (the storefront takes the services from there).
+ * claimed, advanced and closed; one `audit_logs` row with the actor `system` at the close; for a run that created active services
+ * (decision 083), one `supplier.quick_add_done` outbox event in the closing transaction (the storefront takes the services from there).
  *
  * @see docs/queues.md (imports)
  */
@@ -205,7 +205,7 @@ export class QuickAddRunner {
   }
 
   /**
-   * Ends the run, writes the audit row of the whole run and, for a run that asked to publish and created something, the hand-over event.
+   * Ends the run, writes the audit row of the whole run and, for a run that created active services, the hand-over event.
    * Nothing is written when a newer start already closed the run.
    */
   private async close(
@@ -238,8 +238,8 @@ export class QuickAddRunner {
           ...(closed.status === 'failed' ? { error: closed.error } : {}),
         },
       });
-      // A run that asked to publish hands what it created to the bulk publish in this same commit, after its last chunk (plan 31
-      // section 6.3); a failed run too, for the chunks that did commit.
+      // A run that created active services hands them to the shop in this same commit, after its last chunk (plan 31 section 6.3,
+      // decision 083); a failed run too, for the chunks that did commit.
       if (handsOver(closed)) await this.outbox.done(tx, closed);
       return status;
     });

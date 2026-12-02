@@ -6,7 +6,9 @@
 // switches of feature 7a (`allowCancel`, `allowVerify`, `verifyWindowH`) are required since the console reads them (decision 063).
 // Decision 069 adds `stockDelivery`, `stockAvailable` and `ownCost` to the row (required: the console carries them), `stockDelivery` and
 // `ownCost` (0 to 1,000,000,000) to the create and change bodies, and the list filter `stockDelivery`. Decision 072 retires
-// `PUT /admin/services/:id/options`: the option lists of a service are read only (`options` of the detail row).
+// `PUT /admin/services/:id/options`: the option lists of a service are read only (`options` of the detail row). Decision 083: no shop
+// price rules (`retailPriceSource` is `manual` or `null`; `retailPriceRule`, `retailPriceWaiting` and the reason `price_proposal` are
+// gone) and the clearance switch `allowBelowCost` (required on the row, accepted by the change).
 import { Decimal } from 'decimal.js';
 import { z } from 'zod';
 import { defineRoute, listQuery, zDecimal, zId, zIdParam, zIsoDateTime, zMoney } from '../../../common/contract';
@@ -50,9 +52,17 @@ const ServiceRow = z.object({
     .nullable()
     .describe('The previous effective cost when it rose since the price was set; else null.'),
   minProfit: zMoney.describe('Always `0.0000`: no minimum profit counts any more (decision 081).'),
-  floorPrice: zMoney.describe('The lowest price accepted: the effective cost (decision 081).'),
-  marginPct: zDecimal.describe('(basePrice - cost) / basePrice x 100, four decimals.'),
-  belowFloor: z.boolean(),
+  floorPrice: zMoney.describe(
+    'The lowest price accepted: the effective cost (decision 081); `0.0001` while `allowBelowCost` is on (decision 083).',
+  ),
+  marginPct: zDecimal.describe('(basePrice - cost) / basePrice x 100, four decimals (negative under the cost).'),
+  belowFloor: z.boolean().describe('`basePrice` is under `floorPrice`; never while `allowBelowCost` is on.'),
+  allowBelowCost: z
+    .boolean()
+    .describe(
+      'Clearance (decision 083): while on, the floor of every price of the service (base, group, client, shop) is `0.0001` instead ' +
+        'of the cost, so a price under the cost is saved, never lifted to the cost, and charged as it is. Only an Owner changes it.',
+    ),
   stockDelivery: z
     .boolean()
     .describe(
@@ -115,33 +125,23 @@ const ServiceRow = z.object({
     .array(z.enum(ATTENTION_REASONS))
     .describe(
       'Why the service needs staff attention (decision 060), in this order: `no_supplier` (an automatic service with no active ' +
-        'supplier link and, when it is delivered from code stock, no available code: decision 069), `below_floor` (the price is under the floor), `price_proposal` (a proposed shop price waits for staff), ' +
-        '`publish_failed` (the last publish attempt was refused and the service has no shop page). Only enabled services have ' +
-        'reasons; `[]` when none holds. `price_proposal` is left out without `pricing:read` and `publish_failed` without ' +
-        '`storefront:read`. Sent to every reader.',
+        'supplier link and, when it is delivered from code stock, no available code: decision 069), `below_floor` (the price is under the floor), ' +
+        '`publish_failed` (the latest automatic publish attempt did not publish it, refused or skipped, the service has no shop page ' +
+        'and `shopBlocked` is `null`: decision 083). Only enabled services have ' +
+        'reasons; `[]` when none holds. `publish_failed` is left out without `storefront:read`. Sent to every reader.',
     ),
   retailPrice: zMoney
     .nullable()
-    .describe('The shop price (the retail group price, net USD before VAT); `null` when unset. Sent to every reader.'),
+    .describe(
+      'The shop price staff typed (the retail group price, net USD before VAT); `null` when nothing is typed: the shop then ' +
+        'sells at `cost` (decision 083). Sent to every reader.',
+    ),
   retailPriceSource: z
-    .enum(['rule', 'manual'])
+    .enum(['manual'])
     .nullable()
     .describe(
-      '`rule` when the shop price follows a retail price rule, `manual` when a person typed it, `null` without a price ' +
-        '(decision 040). Sent to every reader.',
+      '`manual` when a person typed the shop price, `null` when nothing is typed (decision 083). Sent to every reader.',
     ),
-  retailPriceRule: z
-    .object({ id: zId, label: z.string() })
-    .nullable()
-    .optional()
-    .describe(
-      'The rule a following shop price came from (its name stays after the rule is deleted); `null` otherwise. Left out ' +
-        'without `pricing:read`.',
-    ),
-  retailPriceWaiting: z
-    .boolean()
-    .optional()
-    .describe('A proposed change of the following shop price waits for staff. Left out without `pricing:read`.'),
   listingId: zId
     .nullable()
     .optional()
@@ -208,21 +208,25 @@ const ServiceDetailRow = ServiceRow.extend({
   groupPrices: z.array(z.object({ groupId: zId, price: zMoney })),
   publishFailure: z
     .object({
-      runId: zId.describe('The publish run of the refused attempt (`GET /admin/publish-runs/:id`).'),
+      runId: zId.describe(
+        'The automatic publish run of the attempt (an internal record since decision 083: no route reads it).',
+      ),
       reason: z
         .string()
         .describe(
-          "The result reason of the attempt, as the run's items name it: a blocking reason such as `below_floor` or " +
-            '`price_missing`, `cost_moved`, `service_gone` or `failed`.',
+          'Why the attempt did not publish the service (decision 083): a blocking reason such as `supplier_unavailable`, ' +
+            '`b2b_only` or `price_missing`, the first flag that needs a person such as `title_long` or `duplicate_name`, ' +
+            'or `service_gone` or `failed`.',
         ),
-      detail: z.string().nullable().describe('The words staff read about the refusal; `null` when none.'),
+      detail: z.string().nullable().describe('The words staff read about it; `null` when none.'),
       at: zIsoDateTime.describe('When the attempt finished.'),
     })
     .nullable()
     .optional()
     .describe(
-      'Why the last publish attempt was refused, while `attention` holds `publish_failed` (decision 060); `null` ' +
-        'otherwise. Left out without `storefront:read`.',
+      'Why the latest automatic publish attempt did not put the service on the shop, refused or skipped, while `attention` holds ' +
+        '`publish_failed` (decisions 060 and 083); `null` otherwise. Staff fix the service and make its shop page by hand ' +
+        '(`POST /admin/service-listings`). Left out without `storefront:read`.',
     ),
 });
 
@@ -243,6 +247,7 @@ const SERVICE_EXAMPLE = {
   floorPrice: '13.5000',
   marginPct: '21.8750',
   belowFloor: false,
+  allowBelowCost: false,
   stockDelivery: false,
   stockAvailable: 0,
   slaMinutes: 1440,
@@ -258,8 +263,6 @@ const SERVICE_EXAMPLE = {
   attention: [],
   retailPrice: '25.9900',
   retailPriceSource: 'manual',
-  retailPriceRule: null,
-  retailPriceWaiting: false,
   listingId: 5,
   isListed: true,
   shopBlocked: null,
@@ -325,7 +328,8 @@ export const listServices = defineRoute({
   summary: 'List services',
   description:
     'Live services (archived ones are gone) with category, supplier chain and the figures worked out in SQL: `cost` is the ' +
-    "effective cost, `floorPrice` = the cost (decision 081), `marginPct` and `belowFloor`; with the Catalog page's facts of " +
+    'effective cost, `floorPrice` = the cost (decision 081; `0.0001` while `allowBelowCost` is on, decision 083), `marginPct`, ' +
+    "`belowFloor` and `allowBelowCost`; with the Catalog page's facts of " +
     'decision 060 (`attention`, the shop price, the shop page). Filters: `type`, `status`, `categoryId`, `belowFloor`, ' +
     '`needsAttention` (any reason of `attention` the caller may see), `hasSupplier` (an active supplier link), `supplierId` ' +
     "(the primary supplier: the first active link by priority, the row's `supplier`), `isListed` and `notOnShop` (an " +
@@ -463,7 +467,7 @@ export const updateService = defineRoute({
   summary: 'Change a service',
   description:
     'Only the keys sent change. Saving `basePrice` clears `costChangedFrom`. `minProfit` is accepted and counts for nothing ' +
-    '(decision 081). A `basePrice` under the effective cost or not above zero is `422` on `basePrice`. The category and type must agree (`422` on `categoryId`, or on `type` ' +
+    '(decision 081). A `basePrice` under the floor (the effective cost, or `0.0001` while `allowBelowCost` is on) or not above zero is `422` on `basePrice`. The category and type must agree (`422` on `categoryId`, or on `type` ' +
     'when only the type was sent). A code another live service has is `409 CODE_TAKEN`. `allowCancel`, `allowVerify` and ' +
     "`verifyWindowH` (0 to 720 hours, `0` = no window) set what a merchant may do with this service's orders. `minQty`, " +
     '`maxQty` and `qtyOptions` set what one order may buy; a key left out keeps its stored value, and when any of them is sent ' +
@@ -475,9 +479,23 @@ export const updateService = defineRoute({
     'Decision 069: `stockDelivery` turns "Delivered from code stock" on or off; `false` while the service has available codes is ' +
     '`422` on `stockDelivery` with the code `codes_in_stock` ("Void the N codes in stock first."). `ownCost` (0 to 1000000000) sets the ' +
     "service's own cost: the effective `cost` is worked out again and moves like a supplier cost change (`costChangedFrom` when it " +
-    'rose, the floor, cached price lists, a following shop price); a `basePrice` sent with it is judged against the new floor. The ' +
+    'rose, the floor, cached price lists); a `basePrice` sent with it is judged against the new floor. The ' +
     'audit row holds `ownCost` and `stockDelivery` before and after. ' +
-    'Sending `basePrice`, `minProfit` or `ownCost` also needs `pricing:update` (`403 FORBIDDEN`, decisions 046 and 069).',
+    'Decision 083: `allowBelowCost` is the clearance switch. While on, the floor of every price of the service is `0.0001`: a ' +
+    'price under the cost is saved, the resolver does not lift a price to the cost and the shop charges a typed price under it. ' +
+    'Changing it needs `pricing:update` and an Owner (anyone else: `403 FORBIDDEN`, "Only an Owner can allow selling below the ' +
+    'cost."; the value it already has, sent again, changes nothing). It is written before the floor check, so a `basePrice` sent ' +
+    'with it is judged against the floor it sets. Turning it off raises, in the same transaction, every stored price of the service ' +
+    "under its cost to the cost: the base price (unless one is sent), the merchant groups' prices, the client prices and the typed " +
+    'shop price. Its own audit row, `allowed selling below cost for` or `stopped selling below cost for`, lists what was raised ' +
+    '(`raisedTo`, and `raised` with the price each had before); a request that sends only the switch writes no `edited service` ' +
+    'row. ' +
+    'Decision 083 (one Active switch): `status` from `disabled` to `active` also puts the service on the shop, in the same ' +
+    'transaction: its listing is switched on (audit row `listed on storefront`; a listing of a category the shop may not sell stays ' +
+    'off), or, without a listing, the service goes into one automatic publish run that publishes it when it is ready (else ' +
+    "`publishFailure` says why). `status: disabled` takes it off both: a disabled service's listing is locked off the shop. " +
+    'Sending `basePrice`, `minProfit`, `ownCost` or `allowBelowCost` also needs `pricing:update` (`403 FORBIDDEN`, decisions 046, 069 ' +
+    'and 083).',
   tags: ['services'],
   surface: 'admin',
   access: 'staff-permission',
@@ -502,6 +520,12 @@ export const updateService = defineRoute({
       qtyOptions: QtyOptions.optional(),
       stockDelivery: StockDelivery.optional(),
       ownCost: OwnCost.optional(),
+      allowBelowCost: z
+        .boolean()
+        .optional()
+        .describe(
+          'Clearance (decision 083): allow selling below the cost. Needs `pricing:update` and an Owner to change.',
+        ),
     })
     .refine((body) => Object.values(body).some((value) => value !== undefined), 'Send at least one field to change.'),
   success: { status: 200, schema: ServiceRow },

@@ -1,5 +1,5 @@
 // Drizzle queries of the client price routes on `service_client_prices`, joined to the live service each price is for.
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { ParsedListQuery } from '../../../common/contract';
 import { type DbExecutor, type ListColumns, listOrderBy, listWhere } from '../../../infra/db';
 import {
@@ -139,6 +139,43 @@ export async function updateClientPriceRow(
 ): Promise<ServiceClientPrice | undefined> {
   const [row] = await db.update(serviceClientPrices).set(changes).where(eq(serviceClientPrices.id, id)).returning();
   return row;
+}
+
+/**
+ * Raises the client prices of a service that are under a floor to that floor.
+ *
+ * Why: decision 083: turning a service's clearance off raises, in the same transaction, every stored price under its cost to the cost,
+ * the fixed prices of single merchants included.
+ *
+ * Lock order: the caller holds the service row; the price rows are locked in id order before the update.
+ *
+ * @param db the transaction (the service row is locked)
+ * @param serviceId the service
+ * @param floor the floor to raise to (4-decimal money text)
+ * @returns the raised rows with the price each had before, in merchant id order
+ */
+export async function raiseClientPricesUnder(
+  db: DbExecutor,
+  serviceId: number,
+  floor: string,
+): Promise<Array<{ readonly clientId: number; readonly before: string }>> {
+  const under = await db
+    .select({ id: serviceClientPrices.id, clientId: serviceClientPrices.clientId, before: serviceClientPrices.price })
+    .from(serviceClientPrices)
+    .where(and(eq(serviceClientPrices.serviceId, serviceId), lt(serviceClientPrices.price, floor)))
+    .orderBy(asc(serviceClientPrices.id))
+    .for('update');
+  if (under.length === 0) return [];
+  await db
+    .update(serviceClientPrices)
+    .set({ price: floor })
+    .where(
+      inArray(
+        serviceClientPrices.id,
+        under.map((row) => row.id),
+      ),
+    );
+  return under.map(({ clientId, before }) => ({ clientId, before })).sort((a, b) => a.clientId - b.clientId);
 }
 
 /**

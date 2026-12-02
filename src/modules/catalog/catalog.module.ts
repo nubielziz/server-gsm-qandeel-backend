@@ -10,10 +10,10 @@ import { InventoryStock } from './application/inventory-stock';
 import { MerchantCatalog } from './application/merchant-catalog';
 import { PriceResolver } from './application/price-resolver';
 import { RetailPrices } from './application/retail-prices';
-import { RetailPricing } from './application/retail-pricing';
 import { StorefrontServices } from './application/storefront-services';
 import { ServiceImporter } from './application/service-importer';
 import { RankGroupReads } from './ports/rank-group-reads';
+import { ShopHandOver } from './ports/shop-hand-over';
 
 /**
  * Nest module for Catalog & pricing (map domain B).
@@ -29,7 +29,8 @@ import { RankGroupReads } from './ports/rank-group-reads';
  *
  * Port binding (decision 064): `RankGroupReads` is `ClientGroupDirectory`. The account directory, the rank writer, the session core's
  * rank kinds, the API key directory, the staff account routes, the rank change and the support inbox read a rank's kind, name and order
- * through it, in both processes (the worker loads this module through the catalog's job modules).
+ * through it, in both processes (the worker loads this module through the catalog's job modules). Decision 083: the one `ShopHandOver`
+ * slot is here too; the storefront's publish engine fills it at boot, and the service switch and the supplier import call it.
  */
 @Global()
 @Module({
@@ -38,12 +39,12 @@ import { RankGroupReads } from './ports/rank-group-reads';
     ClientGroupDirectory,
     PriceResolver,
     RetailPrices,
-    RetailPricing,
     ListedPrices,
     MerchantCatalog,
     ServiceImporter,
     InventoryStock,
     StorefrontServices,
+    ShopHandOver,
     { provide: RankGroupReads, useExisting: ClientGroupDirectory },
   ],
   exports: [
@@ -51,13 +52,13 @@ import { RankGroupReads } from './ports/rank-group-reads';
     ClientGroupDirectory,
     PriceResolver,
     RetailPrices,
-    RetailPricing,
     ListedPrices,
     MerchantCatalog,
     ServiceImporter,
     InventoryStock,
     StorefrontServices,
     RankGroupReads,
+    ShopHandOver,
   ],
 })
 export class CatalogModule {}

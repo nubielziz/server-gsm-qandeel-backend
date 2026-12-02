@@ -302,7 +302,7 @@ describe('the SQL figures of the service list and the resolver agree', () => {
       const listed = (await admin.get(`/admin/services/${id}`)).body;
       const resolved = (await resolve(id, merchant)).body;
       // The SQL of the list, the resolver and the domain function are one figure: the cost, or 0.0001 for a cost of 0.
-      const expected = floorPrice(Money.of(cost)).toWire();
+      const expected = floorPrice(Money.of(cost), false).toWire();
       expect(listed.floorPrice, listed.name).toBe(expected);
       expect(resolved.floor, listed.name).toBe(expected);
       expect(listed.minProfit, listed.name).toBe('0.0000');

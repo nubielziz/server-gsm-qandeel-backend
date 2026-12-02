@@ -1,5 +1,5 @@
-// PublishRunner: the worker's side of a bulk publish (feature 31, decision 040, plan 31 section 6.2): claims a queued run, marks the rows
-// left out, and publishes the rest one service per transaction, in chunks; every write requires the number the claim returned.
+// PublishRunner: the worker's side of a publish run (feature 31, plan 31 section 6.2; decision 083): claims a queued run, gives the rows
+// left out their reason, and publishes the rest one service per transaction, in chunks; every write requires the number the claim returned.
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { CLOCK, type Clock } from '../../../../common/clock';
 import { Money } from '../../../../common/money';
@@ -20,6 +20,7 @@ import {
   claimApply,
   closeApply,
   countItemResults,
+  failUnfinishedItems,
   holdApply,
   lockApply,
   lockPendingItem,
@@ -34,7 +35,7 @@ export type PublishRunOutcome = 'not_queued' | 'stopped' | 'succeeded' | 'failed
 /** The seam of the tests: what to do between two chunks (product code passes nothing). */
 export interface PublishRunHooks {
   /**
-   * Called after each chunk, once its heartbeat is written: a test cancels or resumes the run here (plan 31 section 8.3).
+   * Called after each chunk, once its heartbeat is written: a test claims the run again or stops the worker here (plan 31 section 8.3).
    *
    * @param chunk the worker, and how many rows the chunk held
    */
@@ -51,7 +52,7 @@ const errorText = (error: unknown): string => (error instanceof Error ? (error.s
 /**
  * Builds what the publisher needs from a row and its run.
  *
- * Why: plan 31 section 6.2: the row holds what staff saw and chose; the publisher judges it again on the locked service.
+ * Why: plan 31 section 6.2: the row holds what the preparation found; the publisher judges it again on the locked service.
  *
  * @param item the row, read under its lock
  * @param run what the worker read of the run under the run row lock
@@ -69,14 +70,7 @@ export function publishInputOf(item: ListingPublishItem, run: HeldRun): PublishI
     brand: item.brand,
     carrier: item.carrier,
     country: item.country,
-    price: {
-      mode: item.priceMode,
-      override: moneyOrNull(item.priceOverride),
-      replacesPrice: moneyOrNull(item.replacesPrice),
-      cost: Money.of(item.cost),
-      rulePrice: moneyOrNull(item.rulePrice),
-      existingPrice: moneyOrNull(item.existingPrice),
-    },
+    price: { cost: Money.of(item.cost), existingPrice: moneyOrNull(item.existingPrice) },
   };
 }
 
@@ -96,15 +90,16 @@ function resultOf(outcome: PublishOutcome): ItemResult {
 /**
  * Publishes the rows of a queued run.
  *
- * Why: plan 31 section 6.2 (the model is Quick add, fact 9): the API only moves the run to `queued` and writes the event; this does the
- * work in the worker (queue `imports`, job `publish_apply`). A run keeps its id across a resume, so two workers could meet on it: the
- * claim counts (`attempt`), and every later write requires the number this worker got. A worker that lost the run writes nothing and
- * stops. Each row is its own transaction, in the lock order of section 6.5: the service, the run (`FOR SHARE`, so a cancel or a resume
- * waits for the row in flight), the item, then what `ListingPublisher` writes. A stop, a cancel and a crash each leave rows that a resume
- * finishes: a row has its whole result or none.
+ * Why: plan 31 section 6.2 (the model is Quick add, fact 9) and decision 083: the preparation moves an automatic run to `queued` and writes
+ * the event; this does the work in the worker (queue `imports`, job `publish_apply`). Two workers could meet on a run (the lost-work
+ * reconcile asks again): the claim counts (`attempt`), and every later write requires the number this worker got. A worker that lost
+ * the run writes nothing and stops. The rows nobody ticked (`review` and `blocked`) end `skipped` with their reason first; then each
+ * ticked row is its own transaction, in the lock order of section 6.5: the service, the run (`FOR SHARE`, so the close waits for the
+ * row in flight), the item, then what `ListingPublisher` writes. A row has its whole result or none.
  *
- * Side effects: `listing_publish_runs` is claimed, beaten and closed; `listing_publish_items` get their results; per published row what
- * `ListingPublisher` writes (the listing, the retail price, one `storefront.listing_changed` event, one audit row); one `audit_logs` row
+ * Side effects: `listing_publish_runs` is claimed, beaten and closed; `listing_publish_items` get their results (a run that fails gives
+ * the rows it did not try `skipped: failed`); per published row what
+ * `ListingPublisher` writes (the listing and its switch, one `storefront.listing_changed` event, one audit row; no price); one `audit_logs` row
  * by `system` at the close; the catalog price version moves once, after the close, when something was published. No cache key of its own.
  *
  * @see docs/briefs/31-bulk-publish.md (sections 6.2 and 6.5)
@@ -125,12 +120,12 @@ export class PublishRunner {
   /**
    * Runs a queued run to its end.
    *
-   * Idempotent: only a `queued` run is claimed, so a second delivery, a second worker or a run that was cancelled does nothing.
+   * Idempotent: only a `queued` run is claimed, so a second delivery or a second worker does nothing.
    *
    * @param runId the `listing_publish_runs` row
    * @param hooks the seam of the tests; product code passes nothing
-   * @returns `not_queued` when the run was not `queued`; `stopped` when it was cancelled or claimed again while this worker ran (nothing
-   *   more was written); else how it closed. A run closed `failed` by too many failed rows returns `failed`
+   * @returns `not_queued` when the run was not `queued`; `stopped` when it was claimed again while this worker ran (nothing more was
+   *   written); else how it closed. A run closed `failed` by too many failed rows returns `failed`
    * @throws {Error} what an unexpected error outside the rows threw, after the run was closed `failed` (the job shows in the failed list,
    *   and a repeat finds the run not `queued`)
    */
@@ -142,7 +137,7 @@ export class PublishRunner {
       return await this.work(worker, hooks);
     } catch (error) {
       this.logger.error(`Publish run ${runId} (attempt ${worker.attempt}) failed: ${errorText(error)}`);
-      // A failing close must not hide the error that brought us here; the run then stays `running` and reads as stalled.
+      // A failing close must not hide the error that brought us here; the run then stays `running`.
       await this.close(worker, 'failed', runErrorText(error)).catch((closeError: unknown) => {
         this.logger.error(`Publish run ${runId} could not be closed: ${errorText(closeError)}`);
       });
@@ -173,10 +168,9 @@ export class PublishRunner {
   }
 
   /**
-   * Gives the rows nobody ticked their result.
+   * Gives the rows nobody ticked their result: `skipped`, with their blocking reason or the first flag that needs a person (decision 083).
    *
-   * The run row is held `FOR SHARE` while the rows are written: the guard of plan 31 section 6.2 step 2 as a lock, so a cancel that
-   * counts the rows waits for this and never finds them changing after it counted.
+   * The run row is held `FOR SHARE` while the rows are written: the guard of plan 31 section 6.2 step 2 as a lock.
    *
    * @returns false when the run is no longer this worker's
    */
@@ -239,8 +233,9 @@ export class PublishRunner {
   /**
    * Closes the run with the counters of its rows, and the audit row of the run.
    *
-   * The run row is locked before the rows are counted, so no row in flight is missing from the counters. The version moves once per
-   * close when the run published something, also what an earlier attempt that died published: its close never ran.
+   * The run row is locked before the rows are counted, so no row in flight is missing from the counters. A run closed `failed` first
+   * gives every row it did not try `skipped: failed` (decision 083: the owner sees why those services are not on the shop). The version
+   * moves once per close when the run published something, also what an earlier attempt that died published: its close never ran.
    *
    * @returns how the run closed, or `stopped` when it is no longer this worker's (nothing is written)
    */
@@ -248,6 +243,7 @@ export class PublishRunner {
     return this.db.runInTransaction(async (work) => {
       const { tx } = work;
       if (!(await lockApply(tx, worker))) return 'stopped';
+      if (status === 'failed') await failUnfinishedItems(tx, worker.runId, this.clock.now());
       const counts = await countItemResults(tx, worker.runId);
       const run = await closeApply(tx, worker, { status, error, counts, now: this.clock.now() });
       if (run === undefined) return 'stopped';

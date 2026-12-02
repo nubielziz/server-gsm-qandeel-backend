@@ -5,7 +5,13 @@ import { Injectable } from '@nestjs/common';
 import type { ParsedListQuery } from '../../../common/contract';
 import { AppError } from '../../../common/errors';
 import { type DbExecutor, DbService } from '../../../infra/db';
-import { CatalogPriceVersion, type GroupCategory, ServiceImporter, recomputeEffectiveCost } from '../../catalog';
+import {
+  CatalogPriceVersion,
+  type GroupCategory,
+  ServiceImporter,
+  ShopHandOver,
+  recomputeEffectiveCost,
+} from '../../catalog';
 import { AuditService, SettingsReader } from '../../platform';
 import type { SupplierImportServiceStatus, SupplierService } from '../db/schema';
 import {
@@ -77,6 +83,8 @@ export interface ImportPreviewItem {
  * What staff may ask of an import beyond the picked services (decision 063, B242); without either key the import is what it always was.
  */
 export interface ImportOptions {
+  /** The staff member who imports (decision 083: the automatic publish run of the new services names them); `null` or omitted: unknown. */
+  readonly staffId?: number | null | undefined;
   /** The state the new services start in; `active` when omitted. A `disabled` service is inserted disabled: it is never orderable. */
   readonly status?: SupplierImportServiceStatus | undefined;
   /** The category every new service goes into (of the same type as each of them); the category named after the supplier's group when omitted. */
@@ -156,8 +164,10 @@ const view = (service: SupplierService, imported: boolean, linkedServiceId: numb
  * writes go through the catalog's `ServiceImporter` and `recomputeEffectiveCost`; every change that can move what merchants pay
  * moves the catalog price version after the commit (user rule 9).
  *
- * Side effects: the import writes `service_categories`, `services`, `service_fields` and `service_supplier_links`; a chain change
- * writes `service_supplier_links` and `services.effective_cost`; both write `audit_logs` and move the catalog price version.
+ * Side effects: the import writes `service_categories`, `services`, `service_fields` and `service_supplier_links`, and hands the active
+ * services it created to the shop (decision 083: one automatic publish run and its outbox event, through the catalog's `ShopHandOver`);
+ * a chain change writes `service_supplier_links` and `services.effective_cost`; both write `audit_logs` and move the catalog price
+ * version.
  */
 @Injectable()
 export class SupplierCatalogueService {
@@ -167,6 +177,7 @@ export class SupplierCatalogueService {
     private readonly audit: AuditService,
     private readonly settings: SettingsReader,
     private readonly priceVersion: CatalogPriceVersion,
+    private readonly shopHandOver: ShopHandOver,
   ) {}
 
   /**
@@ -275,14 +286,16 @@ export class SupplierCatalogueService {
    *
    * Why: decision 063 (B242): staff may add the new services switched off, and into a category of their choice instead of the one named after
    * the supplier's group. A `disabled` service is inserted disabled, in the same transaction as everything else: it is never orderable, not
-   * even for an instant. A picked category must have the type of every service the import creates (a category holds one type).
+   * even for an instant. A picked category must have the type of every service the import creates (a category holds one type). Decision 083
+   * (point 4b): the services a call created `active` go on the shop by themselves: one automatic publish run of them (scope `services`) is
+   * inserted with its outbox event in this transaction, so each call makes exactly one run; disabled services wait for their switch.
    *
    * @param supplierId the supplier
    * @param ids the picked supplier services
    * @param options `status` (`active` when omitted) and `categoryId` (the category of the supplier's group when omitted) for the services
-   *   this call creates; they change nothing of an updated or unchanged item
+   *   this call creates; they change nothing of an updated or unchanged item; `staffId`, who imports (the publish run names them)
    * @returns how many services were created, updated and left as they were, and the ids of the created ones in creation order
-   *   (decision 060: the console prepares one publish run per call from them); a new service starts with the supplier's quantity
+   *   (decision 083: the server hands the active ones to one automatic publish run per call); a new service starts with the supplier's quantity
    *   rule (feature 25, B213), and the audit row `imported services from` also counts `createdWithQuantity` (and says `serviceStatus` and
    *   `categoryId` when the request carried them)
    * @throws {AppError} `NOT_FOUND`; `VALIDATION_FAILED` (422 on `supplierServiceIds`: none belongs to this supplier, or a new item
@@ -370,6 +383,10 @@ export class SupplierCatalogueService {
       }
       const moved = await recomputeEffectiveCost(tx, touched);
       if (created > 0 || moved.length > 0) this.priceVersion.bumpAfterCommit(work);
+      // Decision 083: the services this call created active go on the shop by themselves (one automatic run per call, written here).
+      if (status === 'active' && createdServiceIds.length > 0) {
+        await this.shopHandOver.servicesAdded(tx, { serviceIds: createdServiceIds, staffId: options.staffId ?? null });
+      }
       await this.audit.record(tx, {
         action: 'imported services from',
         entityType: 'supplier',

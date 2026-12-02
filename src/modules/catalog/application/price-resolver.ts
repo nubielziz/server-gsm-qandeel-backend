@@ -32,7 +32,7 @@ export interface ContextOptions {
   readonly at?: Date;
 }
 
-/** The cost of a service and the lowest price it may be sold at (decision 081: the same for every group). */
+/** The cost of a service and the lowest price it may be sold at (decision 081: the same for every group; decision 083: the least amount on clearance). */
 export interface FloorQuote {
   readonly cost: Money;
   readonly floor: Money;
@@ -126,7 +126,8 @@ export class PricingContext {
   }
 
   /**
-   * The floor of a service: its effective cost, whatever the group (decision 081).
+   * The floor of a service: its effective cost, whatever the group (decision 081), or the least amount while it is on clearance
+   * (decision 083).
    *
    * @param serviceId the service
    * @returns the cost and the floor, or `undefined` when the service is unknown or archived
@@ -134,7 +135,7 @@ export class PricingContext {
   floor(serviceId: number): FloorQuote | undefined {
     const service = this.data.services.get(serviceId);
     if (!service) return undefined;
-    return { cost: service.effectiveCost, floor: floorPrice(service.effectiveCost) };
+    return { cost: service.effectiveCost, floor: floorPrice(service.effectiveCost, service.allowBelowCost) };
   }
 }
 

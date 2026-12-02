@@ -36,7 +36,7 @@ const stored = async (serviceId: number) =>
     .from(s.serviceGroupPrices)
     .where(eq(s.serviceGroupPrices.serviceId, serviceId))
     .orderBy(s.serviceGroupPrices.groupId);
-const put = (serviceId: number, prices: Array<{ groupId: number; price: string }>) =>
+const put = (serviceId: number, prices: Array<{ groupId: number; price: string | null }>) =>
   admin.put(`/admin/services/${serviceId}/group-prices`, { prices });
 
 describe('PUT /admin/services/:id/group-prices', () => {
@@ -235,5 +235,53 @@ describe('PUT /admin/services/:id/group-prices', () => {
       [{ groupId: groups.wholesale, price: '16.0000' }],
     ];
     expect(sets).toContainEqual(rows);
+  });
+
+  it('removes the typed shop price with a retail row of price null, whatever retailPriceSeen says, and audits it (decision 083)', async () => {
+    const { db } = await testDb();
+    const groups = await insertDemoGroups(db);
+    const { serviceId } = await insertAtt(db);
+    await insertGroupPrice(db, serviceId, groups.retail, '25.9900');
+    await insertGroupPrice(db, serviceId, groups.vip, '15.9000');
+
+    // A form that loaded no shop price (retailPriceSeen null) would keep the stored one; the explicit null removes it.
+    const res = await admin.put(`/admin/services/${serviceId}/group-prices`, {
+      prices: [
+        { groupId: groups.vip, price: '15.9000' },
+        { groupId: groups.retail, price: null },
+      ],
+      retailPriceSeen: null,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([{ groupId: groups.vip, price: '15.9000' }]);
+    expect(await stored(serviceId)).toEqual([{ groupId: groups.vip, price: '15.9000' }]);
+    const [audit] = await auditRows();
+    expect(audit?.before).toEqual({
+      [`group ${groups.vip}`]: '15.9000',
+      [`group ${groups.retail}`]: '25.9900',
+    });
+    expect(audit?.after).toEqual({ [`group ${groups.vip}`]: '15.9000' });
+  });
+
+  it('reads a merchant group row of price null as no fixed price, and still checks its group', async () => {
+    const { db } = await testDb();
+    const groups = await insertDemoGroups(db);
+    const { serviceId } = await insertAtt(db);
+    await insertGroupPrice(db, serviceId, groups.vip, '15.9000');
+
+    expect((await put(serviceId, [{ groupId: groups.vip, price: null }])).status).toBe(200);
+    expect(await stored(serviceId)).toEqual([]);
+
+    const res = await put(serviceId, [
+      { groupId: 9999, price: null },
+      { groupId: groups.vip, price: '15.9000' },
+      { groupId: groups.vip, price: null },
+    ]);
+    expect(res.status).toBe(422);
+    expect(res.body.errors.map((error: { field: string; message: string }) => [error.field, error.message])).toEqual([
+      ['prices.0.groupId', 'This group does not exist.'],
+      ['prices.2.groupId', 'Listed twice'],
+    ]);
   });
 });

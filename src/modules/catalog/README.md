@@ -32,12 +32,12 @@ feature 6.
   also mapped from the unique index); a type change waits until the live services have moved (archived ones follow by
   `ON UPDATE CASCADE`). **Decision 082:** the delete takes the category's services (`ServiceRemoval`, the service delete's rule:
   deleted when nothing refers to them, else archived), takes every archived service out of the category (`services.category_id`
-  null, allowed only on an archived row by `services_category_check`), and deletes the category's pricing rules and retail price rule
-  with it; locks the category, then its live services in id order, and runs again when Postgres aborts it in a deadlock with a staff
+  null, allowed only on an archived row by `services_category_check`), and deletes the category's pricing rules (and a retired retail price
+  rule by the cascade) with it; locks the category, then its live services in id order, and runs again when Postgres aborts it in a deadlock with a staff
   edit of one of its services (`isRetryableClash`, three tries in all).
 - **Services** (`service-admin.service.ts`, `infra/service.repository.ts`, `infra/service-figures.sql.ts`): `cost` on the wire is
   the effective cost, `minProfit` always `0.0000` (no minimum profit counts since decision 081; the column is kept), `floorPrice` = the
-  effective cost (`0.0001` when the service costs nothing), `marginPct`, `belowFloor`; all worked out in SQL so the list can filter and sort on them
+  effective cost (`0.0001` when the service costs nothing or is on clearance, decision 083), `marginPct`, `belowFloor`, `allowBelowCost`; all worked out in SQL so the list can filter and sort on them
   (`domain/service-figures.ts` is the same rule in code; a test compares the two). Decision 069: a row also carries `ownCost`
   (`services.cost`), `stockDelivery` and `stockAvailable` (available codes, counted in SQL: `availableCodeCountSql`). Create sets the
   server defaults (`active`, `auto`, `fixed`, `block_open`, own cost 0 or the `ownCost` sent, effective cost equal to it, no code stock
@@ -48,16 +48,19 @@ feature 6.
   service holds it already (ignoring case) the next free `-2`, `-3`, ... is taken (`firstFreeServiceCode`, shared with the supplier import's
   `IMP-<id>`). The row, the answer and the audit row `created service` carry it; `PATCH` still accepts `code`. Change refuses a `basePrice` under the
   effective cost (decision 081; a `minProfit` sent is accepted and counts for nothing), clears `cost_was` when a base price is saved, keeps category and type in
-  agreement (composite FK), maps a code clash to `409 CODE_TAKEN`; a `basePrice` or `minProfit` change also needs `pricing:update` (decision 046); delete archives (`archived_at`, status `disabled`, service
+  agreement (composite FK), maps a code clash to `409 CODE_TAKEN`; a `basePrice` or `minProfit` change also needs `pricing:update` (decision 046); `allowBelowCost`
+  is the clearance switch (decision 083, below); delete archives (`archived_at`, status `disabled`, service
   pricing rules off) when anything refers to the service and hard deletes otherwise (`application/service-removal.ts`, shared with the
   category delete). Archived services are hidden from every read here and their code is free again; a live service always has a
   category (`domain/live-category.ts` says so loudly), an archived one may have none (decision 082).
 - **The Catalog page's reads** (decision 060; `application/service-read-access.ts`, `domain/service-attention.ts`,
   `infra/service-attention.sql.ts`): every answer of the list, show, create and change routes also carries `attention` (the
-  reasons `no_supplier`, `below_floor`, `price_proposal`, `publish_failed`, enabled services only), the shop price
-  `retailPrice` with `retailPriceSource` (these three are sent to every reader on every path and are required in the contract; `toView`
-  in `service-admin.service.ts` writes them for the list, the detail and both write answers), and, by permission, `retailPriceRule` and `retailPriceWaiting` (`pricing:read`) and
-  `listingId`, `isListed` and `shopBlocked` (`storefront:read`); the detail adds `publishFailure` (`storefront:read`). A key the
+  reasons `no_supplier`, `below_floor`, `publish_failed`, enabled services only; `price_proposal` went with the shop price rules, decision
+  083; `publish_failed` and `publishFailure` read the latest **automatic** publish attempt of a service that has no listing and show it
+  whatever its result, refused or skipped, decision 083; `publish_failed` also needs `shopBlocked` to be `null`, so a file or B2B-only
+  service never waits there), the typed shop price `retailPrice` with `retailPriceSource` (`manual`, or `null` when nothing is typed and the shop sells at the cost)
+  (these three are sent to every reader on every path and are required in the contract; `toView` in `service-admin.service.ts` writes them for
+  the list, the detail and both write answers), and, by permission, `listingId`, `isListed` and `shopBlocked` (`storefront:read`); the detail adds `publishFailure` (`storefront:read`). A key the
   caller may not read is left out, and a reason it may not read is not in `attention` nor in `needsAttention`. `serviceReadAccess`
   is the one rule for the four routes. The list filters `needsAttention`, `hasSupplier`, `supplierId` (the primary supplier),
   `stockDelivery` (decision 069, the console's Inventory menu), `isListed` and `notOnShop` (the last two `403` without
@@ -104,9 +107,9 @@ feature 6.
   `422` on `codes` (`not_stock_service`), and `claim` answers no claim for it. The flag goes off only when no code is available (`PATCH`
   `stockDelivery: false` is `422` on `stockDelivery`, `codes_in_stock`, counted under the service row lock that an import takes too).
 - **The own cost** (decision 069, `writeOwnCost` in `application/effective-cost.ts`): 0 to 1,000,000,000 (`MAX_OWN_COST`, the
-  supplier price range of decision 051, so the floor and the shop price rules never overflow). `PATCH ownCost` (needs `pricing:update`) writes
+  supplier price range of decision 051, so the floor never overflows). `PATCH ownCost` (needs `pricing:update`) writes
   `services.cost` with a raised effective cost in one statement (the `cost_was` rule of `recomputeEffectiveCost`), then recomputes; the
-  use case moves the price version after the commit (so the follow pass moves a following shop price, decision 040), signals the search
+  use case moves the price version after the commit (cached price lists start over; a shop price that is not typed is the cost itself, decision 083), signals the search
   index and audits `ownCost`/`stockDelivery` before and after. It is written before the floor check of a `basePrice` sent with it.
 - **Supply** (decision 069, `domain/code-stock.ts`): `supplyStateOf` (read by `supplyStates`) counts one available code of a stock service
   as supply; a stock service with no usable supplier and no code is `out_of_stock`. The attention reason `no_supplier` uses the same rule
@@ -144,20 +147,28 @@ No migration, no queue or cache key change.
   then priority ascending, then group-specific first, then id) applies margin (+) or discount and promo (-) as
   `p x (1 + s x percent / 100) + s x fixed`; then the group discount; then round half-up to cents; then the winning rule's
   `rounding` (`nearest_0.05`, `nearest_0.10`, `ends_99`); then the floor clamp `max(rawPrice, floor)`, where the floor is the effective cost
-  (decision 081; `0.0001` for a cost of 0) for every group. Fixed (client or group) prices skip the rule, the discount and both
+  (decision 081; `0.0001` for a cost of 0, and for a service on clearance, decision 083, so nothing is lifted) for every group. Fixed (client or group) prices skip the rule, the discount and both
   roundings and are never rounded. A rule's `minProfit` and the service's own are stored and returned but count for nothing
   (`resolve.minProfit` is `0.0000`). Steps carry the ids and labels the console's trace draws (`category` is labelled "Service
   rule", "Category rule" or "Global rule"; `rounding` carries the rounded price; money values are 4-decimal text, `category` and
   `discount` values are signed fractions as numbers). `PricingContext` answers many questions after one load (the price for a
   merchant and for every group, the floor of a group-price save); `PriceResolver.floor` is the one floor function checkout and the
-  storefront listings use: `floorPrice(effectiveCost)` (catalog-12, b2c-7, decision 081). The SQL of
+  storefront listings use: `floorPrice(effectiveCost, allowBelowCost)` (catalog-12, b2c-7, decisions 081 and 083). The SQL of
   the service list (`infra/service-figures.sql.ts`) is the same rule; a test keeps the two equal.
 - **Group prices** (`group-price-admin.service.ts`, `domain/group-prices.ts`): replace-all under a lock on the service row and a
-  shared lock on the groups; every submitted row, the `b2c_retail` row too, is held to the effective cost (decision 081), rows kept unchanged
+  shared lock on the groups; every submitted row, the `b2c_retail` row too, is held to the floor (the effective cost, decision 081; `0.0001` on
+  clearance, decision 083), rows kept unchanged
   included ("Below the cost of $X. Enter the cost or more."); repeated groups are `422
   prices.N.groupId` "Listed twice". A form that saves every group also sends `retailPriceSeen`, the retail price it loaded (`null`:
-  none): a retail row left at that figure is not written and not held to the floor, so the price stored now stays and keeps following,
-  also when a follow pass moved it or a publish set one after the form opened (feature 31).
+  none): a retail row left at that figure is not written and not held to the floor, so the price stored now stays, also when someone
+  typed one on the listing after the form opened (feature 31). Removing the retail row makes the shop sell at the cost (decision 083). A
+  row with `price: null` is no fixed price for its group (as a group left out); for the retail group it removes the typed shop price
+  whatever `retailPriceSeen` says (`retailRowUntouched` is false for it), audited in the row `changed group prices of` (decision 083).
+- **One Active switch** (decision 083, points 4c and 5; `ServiceAdminService.update`): `PATCH /admin/services/:id` that moves `status` from
+  `disabled` to `active` hands the service to the shop in its transaction, through `ShopHandOver.servicesSwitchedOn` (`ports/shop-hand-over.ts`,
+  filled by the storefront): a listing that is off is switched on (unless the lock rule keeps it off), a service without one goes into one
+  automatic publish run. The console's bulk Enable sends one such request per service. Switching off needs nothing more: a disabled
+  service's listing is locked off the shop.
 - **Client prices** (`client-price-admin.service.ts`): one per account of a merchant rank and service (`409 PRICE_EXISTS`), above zero and at or above
   the effective cost (the same floor for every group); `groupPrice` on each row is the resolver result for the account's group without the client
   price (catalog-16). **Fixed client prices exist for merchant ranks only** (decision 064): a create or a change for an account of the retail rank
@@ -264,7 +275,8 @@ No migration, no queue or cache key change.
   `contracts/service-grid.contracts.ts`): one page of live services in the list dialect of `GET /admin/services` (filters `type`, `status`,
   `categoryId`, `q`; sorts `name`, `sort`, `id`; `x-total-count`), for the console's price page. A row has the effective `cost`
   (`null` while the cost is zero: no cost on record), `costChangedFrom`, the base price with `baseMargin`, the floor and `belowFloor`, the
-  shop price with `retailPriceSource` (`rule` or `manual`, the words of the service rows) and `retailMargin`, and `groupPrices`: one entry per merchant group (`b2b`, in the order
+  typed shop price with `retailPriceSource` (`manual`, or `null`: the words of the service rows) and `retailMargin`, the clearance switch
+  `allowBelowCost`, and `groupPrices`: one entry per merchant group (`b2b`, in the order
   of the groups page) with the stored `fixedPrice`, the `price` and its `margin`. The group `price` is `PricingContext.resolve`, the function the
   merchant catalog and the order path call (never a second formula); a margin is price minus cost, signed, `null` without a cost. A page is
   one list query, one `PriceResolver.context` load, one supplier-chain read and one shop-price read: nothing per cell. It needs
@@ -290,59 +302,34 @@ No migration, no queue or cache key change.
   **No `catalog.category_changed` event**: the PATCH writes one per category, but a search document holds the category's name and id and never its
   position, so no indexed fact changes (decision 038); a drag of twenty groups would otherwise re-index every service of them.
 
-### Retail price rules (feature 31, decision 040, B229)
+### Shop prices and clearance (decision 083)
 
-- **The rules** (`retail_price_rules`; `domain/retail-rule.ts` pure, `application/retail-pricing.ts`, `infra/retail-price-rule.repository.ts`):
-  the shop's price as `effective cost x (1 + percent / 100) + fixed`, never under the storefront floor (the effective cost), rounded up to the cent and,
-  from `roundFrom` (default 5.00) on, to the style (`cent`, `step_0.05`, `step_0.10`, `ends_99`: always upwards, never the
-  `applyRounding` trap of `ends_99` rounding 17.995 down). A cost of 0 gives no price (`no_cost`). One rule per target among the rules
-  not deleted: a general one, one per service type, one per category; `pickRetailRule` takes the active rule of the category, else of
-  the type, else the general one. `autoFollowPercent` (default 25) is the limit `costMoved(from, to, percent)` applies: `abs(to -
-  from) x 100 > from x percent`, exact, no division. A delete is soft (`deleted_at`, `is_active = false`): every read filters
-  `deleted_at IS NULL` except the label of a price's history (`ruleRowsOf`), the rule row is locked `FOR NO KEY UPDATE` so an edit or
-  a delete never waits on the foreign key checks of the writers that point at it, and a category delete removes its rule by the
-  cascade (the audit row names it: `removedRetailRuleId`). Routes `GET`/`POST /admin/retail-price-rules`, `PATCH`/`DELETE
-  /admin/retail-price-rules/:id` and `POST /admin/retail-price-rules/preview` (`retail-price-rule-admin.service.ts`; `pricing:read`,
-  `create`, `update`, `delete`; the preview is `pricing:read` and `audit: false`). Every write is audited (entity
-  `retail_price_rule`: `created`, `changed`, `deleted retail price rule`, the fields before and after) and moves the catalog price
-  version. The preview works out, for at most 2000 following services the change can reach (by id), the price the same evaluator
-  gives under the changed rule set and counts the changes, rises, falls, floor prices and services left without a rule; it lists the
-  100 largest changes and stores nothing.
-- **Typed or following** (`retail_price_follows`): a row means a rule wrote the service's retail price last (`rule_id`,
-  `applied_price`, `applied_cost`, `applied_at`); no row means a person typed it (or there is none). `RetailPrices.set(db, id,
-  price, { origin, quote })` is the writer of every path but the group price page: it throws `RetailFloorError` for a price under
-  the quote's floor (the callers' `422` answer first), upserts the price row, then deletes the follow row (`manual`) or upserts it
-  (`rule`). The group price page's replace keeps its own floor check and calls `RetailPrices.afterGroupReplace`: a changed or removed
-  retail row stops following, the same price keeps it. A new price of either origin closes a proposal that waits for it (`superseded`).
-  `RetailPrices.sources(db, ids)` tells the listing rows whether a price is typed or following, by which rule, and whether a proposal
-  waits (`waiting`).
-- **`RetailPricing`** (global through `CatalogModule`): `targets(db, ids, at?)` (per live service: the quote, the type and category,
-  the follow row, the active rule of now and its price), `facts`, `activeRules`, `anyActiveRule(db)`; the pure `priceWithRules`
-  applies a rule set to the facts (the preview uses it with a changed set).
-- **The follow pass** (`retail_price_changes`, B230; `domain/retail-follow.ts` pure, `application/retail-price-follow.ts`,
-  `retail-follow-steps.ts`, `retail-follow-scheduler.ts`, `infra/retail-price-change.repository.ts`): the table of plan 31 section 3.4.
-  `decideFollow` reads the stored price, the cost, the follow row and the rule of now, under the service row lock: no retail row or
-  an archived service drops the follow row; a stored price that is not `applied_price` is `detached` (a typed price from now on); no
-  rule leaves everything; the rule giving the stored price records the cost and the rule; a cost of 0 proposes `no_cost`; a cost that
-  moved more than the rule's limit since `applied_cost` proposes `cost_jump`; a service that came under another rule while both rules
-  stayed as they were (a sync adoption) proposes `rule_changed`; anything else is written at once, with the reason `cost_changed`,
-  `rule_changed` or `floor_changed`. A sync adoption (`ServiceImporter.adoptMainInput`) sets the follow row's `applied_at` to its own
-  moment, so a rule edited before the move counts as older than the price. A waiting proposal is rewritten only when what it shows
-  differs and keeps `notified_at`. Nothing locks a rule row (the foreign key checks take `FOR KEY SHARE`, which a rule edit or delete
-  never waits for). Every move and every
-  proposal is a change row and an audit row (entity `service`, actor `system`: `changed`, `proposed`, `detached retail price of`).
-  The hourly message (`retail.prices_followed`, at most once an hour, one notification per channel) goes to the ops recipients and its `link`
-  is `<CONSOLE_BASE_URL>/catalog?view=settings&tab=shop-prices` (the Shop price rules tab of the Catalog settings; the console still
-  redirects the older `/storefront?tab=pricing`, so a stored mail keeps working); a marking of nothing but closed proposals tells nobody
-  and does not count for the hour.
-- **The price changes routes** (`retail-price-changes.service.ts`, `controllers/retail-price-changes.controller.ts`; `pricing:read`,
-  `pricing:update`): `GET /admin/retail-price-changes` (filters `kind`, `waiting`, `serviceId`; sorts `id`, newest first by default,
-  and `createdAt`) and `POST /admin/retail-price-changes/resolve` (`{ ids, action, seen }`, one transaction per id): `apply` names in
-  `seen` the `newPrice` the list showed for every id and writes the rule price of now only when that is still the proposal's figure
-  and the rule still gives it, whatever the size of the move (the pass rewrites a waiting proposal, so the row alone cannot say what a
-  person saw); `keep` takes no `seen` and deletes the follow row, so the price is typed, also for a service no rule can price; an id
-  answers `skipped` with `not_waiting`, `no_rule`, `no_cost` (also a cost too large to price) or `changed` (the proposal shows the
-  figure of now).
+- **No shop price rules.** The retail price rules of feature 31 (decision 040), their follow pass, the "following" state and the price
+  proposals are gone with their seven routes (`/admin/retail-price-rules*`, `/admin/retail-price-changes*`), the job `retail_price_follow`
+  and its scheduler (retired in `src/worker.module.ts`). Migration 0077 deleted the shop prices a rule had made (the retail group's row of
+  every service with a `retail_price_follows` row), emptied `retail_price_follows` and `retail_price_changes` and soft-deleted every
+  `retail_price_rules` row; the three tables stay in the schema, read and written by nothing, for a later contract release.
+- **The shop price** (`shopPrice(typed, effectiveCost)`, `domain/service-figures.ts`): the price staff typed for the retail group (the
+  retail group's row of `service_group_prices`), else the effective cost (the API cost, decision 069); `null` with nothing typed and a cost
+  of 0 (the shop does not sell the service; the publish blocks it `price_missing` / `no_cost`). `RetailPrices.quotes` applies it
+  (`RetailQuote.shopPrice`), the one function the admin listing, the shop's catalog, the search pages and the checkout read; the shop charges
+  `retailNet(shopPrice, floor)` (storefront). The SQL twin "has a shop price" is `shopPricedSql` of `infra/storefront-services.repository.ts`.
+- **The typed shop price** is written only by `RetailPrices.set(db, id, price, quote)` (the listing's price dialog, the clearance switch
+  turned off; it throws `RetailFloorError` under the quote's floor), removed only by `RetailPrices.clear(db, id)` (the listing's price dialog
+  sends `retailPrice: null`: the shop sells at the cost again) and by the group price page's replace (decision 040). `RetailPrices.sources`
+  answers `{ price, source: 'manual' | null }` per service.
+- **Clearance** (`services.allow_below_cost`, `domain/clearance.ts`, `ServiceAdminService.update`): `PATCH /admin/services/:id` with
+  `allowBelowCost` needs `pricing:update` and, to change the stored value, an Owner (`requireOwner`, `403 FORBIDDEN` "Only an Owner can allow
+  selling below the cost."). While it is on, `floorPrice(cost, true)` and `floorPriceSql` are the least amount, `0.0001`: a base, group,
+  client or shop price under the cost is saved, the resolver lifts nothing (`clamped` false), `belowFloor` is false and the shop charges a
+  typed price under the cost as typed; orders placed at such a price post as any order. The switch is written before the floor check, so a
+  `basePrice` sent with it is judged against the floor it sets. Turning it off raises, in the same transaction, every stored price under the
+  cost to the cost: the base price (unless one is sent), the merchant groups' prices (`raiseGroupPricesUnder`), the client prices
+  (`raiseClientPricesUnder`) and the typed shop price (through `RetailPrices.set`); lock order: the service row, the group price rows, the
+  client price rows, the shop price row. A change is audited on its own row (`allowed selling below cost for` / `stopped selling below cost
+  for`, `after.raised` with the price each raised row had before and `after.raisedTo`), moves the catalog price version and writes the price
+  signal (`catalog.services_changed`, reason `price`); a request that sends only the switch writes no `edited service` row, and the value
+  the service already has, sent again, changes nothing.
 
 Known deviation (tech debt): `infra/foreign-reads.repository.ts` reads supplier links, `orders`, `service_listings`,
 `listing_publish_items`, `checkout_sessions` and `help_articles` with plain selects, because those modules export
@@ -357,11 +344,11 @@ Exports `CatalogModule` (global) and `CatalogAdminModule` (the routes; a databas
 `ClientGroupDirectory` (`find(db, id, { lock: 'share' }?)` (the target rank row `FOR SHARE` while a rank change reads it), `findDefault`, `findRetail` (the storefront's `b2c_retail` group, feature 14a), `refsOf`; a `ClientGroupRef` has id,
 name, kind, discountPercent, isDefault, overdraftAllowed, depositLimit (use `rankKindOf(ref.kind)` for the rank kind); identity uses it for the group a new
 account joins and the group inside an account row), `recomputeEffectiveCost(tx, serviceIds)` (feature 6
-calls it from sync, import and link changes), the figure rules (`suggestedProfit`, `floorPrice`,
+calls it from sync, import and link changes), the figure rules (`suggestedProfit`, `floorPrice(cost, allowBelowCost)`, `shopPrice`,
 `marginPercent`, `isBelowFloor`, `deliveryTimeText`), the closed vocabularies `SERVICE_PRICE_MODES`, `SERVICE_DUPLICATE_RULES` and
 `SERVICE_TYPES`, the inventory helpers the seed uses, and the storefront's read-only views (feature 14a): `StorefrontServices`
 (`sellable(db, ids, groupId)`: the merchant catalog's visibility rule for the retail group, no cost or supplier; `priced(db, groupId, filter?)`: the
-sellable ids that also have a fixed price for the group, optionally narrowed by service type, category and stock (feature 22:
+sellable ids that also have a shop price (a typed price for the group, else a cost above zero, decision 083) and a listing switched on (the 10 000 ceiling counts listed services only), optionally narrowed by service type, category and stock (feature 22:
 `SellableFilter`, the SQL test `IN_STOCK_SQL`); `inStockIds(db, ids)`: which services are delivered from code stock and have enough
 available inventory codes for their smallest order (`showsInStock` / `smallestOrder` / `coversSmallestOrder`,
 `domain/storefront-availability.ts`; decision 069); `categoriesOf(db, ids)`: the categories of
@@ -378,21 +365,30 @@ the price version: `PriceResolver` (`context`, `resolveMany`, `resolve`, `floor`
 (`CatalogPricesModule`, global, needs the cache; a test app without the infrastructure leaves it out like `CatalogAdminModule`).
 
 Feature 15 adds `RetailPrices` (global through `CatalogModule`, takes the caller's database handle): the storefront's door into the
-catalog. `retailGroupId`, `quotes(db, serviceIds, at?)` (per live service: effective cost, the storefront floor, which is the effective cost
-`floorPrice(cost)` (decision 081), and the retail price), `lockLiveService(db, id, 'update' | 'share')` and `set(db,
-serviceId, price, { origin, quote })` (the one writer of the retail row of `service_group_prices` outside the group-price route; the caller moves the
-price version after its commit). `PATCH /admin/service-listings/:id` uses it, so the listing page and the group-price page hold
-the retail price to the same floor. Feature 31 (decision 040) adds the origin (`manual` or `rule`), the floor refusal
-`RetailFloorError`, `afterGroupReplace`, `sources` (whose `RetailPriceSource` also carries the `price` since decision 060), and exports `RetailPricing`, `priceWithRules`, the pure `evaluateRetailRule`,
-`pickRetailRule`, `ruleLabel`, `costMoved`, `DEFAULT_AUTO_FOLLOW_PERCENT` and the lists `RETAIL_RULE_SCOPES` and `RETAIL_ROUNDINGS`.
-The follow pass adds `RetailPriceFollow` with `RetailPriceFollowModule` and its processor (worker only), `RetailFollowScheduler` (in
-`CatalogPricesModule`), the job and scheduler names, and the lists `RETAIL_CHANGE_KINDS`, `RETAIL_CHANGE_REASONS` and
-`RETAIL_CHANGE_RESOLUTIONS`.
+catalog. `retailGroupId`, `quotes(db, serviceIds, at?)` (per live service: effective cost, the storefront floor `floorPrice(cost,
+allowBelowCost)` (decisions 081 and 083), the typed retail price and the shop price, decision 083), `lockLiveService(db, id, 'update' |
+'share')`, `set(db, serviceId, price, quote)` and `clear(db, serviceId)` (the one writer of the retail row of `service_group_prices` outside the
+group-price route; the caller moves the price version after its commit) and `sources`. `PATCH /admin/service-listings/:id` uses it, so the listing page and the
+group-price page hold the retail price to the same floor. Feature 31 adds the floor refusal `RetailFloorError`. Decision 083 removed the
+shop price rules and their exports (`RetailPricing`, the rule and follow-pass helpers, `RetailPriceFollow` and its module, the
+`RETAIL_*` lists).
 
 Feature 41 (decision 051) adds the one-time review of the stored field patterns: `FieldPatternReview` (`run()` answers a
 `FieldPatternReviewResult`, `{ checked, cleared }`) with `FieldPatternReviewModule` and its processor (worker only),
 `FIELD_PATTERNS_REVIEW_EVENT`, `FIELD_PATTERNS_REVIEW_JOB` and `FIELD_PATTERN_CLEARED_AUDIT_ACTION`. The pattern checker itself is shared
 code (`src/common/field-pattern.ts`), not a catalog export.
+
+### The shop hand-over as a seam (decision 083)
+
+`ShopHandOver` (`ports/shop-hand-over.ts`, provided once by the global `CatalogModule`) is the slot through which the catalog and the
+suppliers module hand services to the shop without importing the storefront (it imports them): `servicesAdded(tx, { serviceIds, staffId })`
+(the supplier import's services created active) and `servicesSwitchedOn(tx, { serviceIds, staffId })` (a service switched on). The
+storefront's `AutomaticPublish` registers itself at boot (`register`, once); a call before that throws (a wiring bug). Both run in the
+writer's transaction, after its service row locks, so the listing row is locked after the service row, as every listing writer does.
+
+The catalog's reads for the publish runs (`application/publish-sources.ts`): `supplyStates` and `serviceIdsOfImportRun` with
+`SCOPE_PAGE_SIZE`. Decision 083 removed the reads that served only the staff scopes (`liveServiceIds`, `serviceIdsOfCategory` and
+`serviceIdsOfSupplier` of that file, `categoryExists`, `supplierExists`, `importRunExists`).
 
 ### Ranks as a seam (decision 064)
 
@@ -421,9 +417,9 @@ Only this module reads and writes these 10 tables, `listed_prices`, `retail_pric
 | `inventory_codes` | Stock of digital codes. |
 | `tac_catalog` | The first 8 digits of an IMEI (TAC) with brand and model; used for automatic recognition and SEO pages. |
 | `listed_prices` | The last price listed to a merchant for a service (price protection, user rule 9). A backend addition to the map's tables (B158), migration `0006_listed_prices.sql`. |
-| `retail_price_rules` | The retail price rules (feature 31, decision 040): general, per service type, per category; soft-deleted. Migration `0041_retail_price_rules.sql`. |
-| `retail_price_follows` | The services whose retail price a rule wrote last (feature 31, decision 040). Migration `0041_retail_price_rules.sql`. |
-| `retail_price_changes` | What the follow pass did or proposes: `followed`, `proposed`, `detached` (feature 31, decision 040). Migration `0043_retail_price_changes.sql`. |
+| `retail_price_rules` | The retail price rules (feature 31, decision 040): general, per service type, per category; soft-deleted. Migration `0041_retail_price_rules.sql`. Retired by decision 083: every row soft-deleted by migration `0077_shop_cost_prices.sql`, read and written by nothing. |
+| `retail_price_follows` | The services whose retail price a rule wrote last (feature 31, decision 040). Migration `0041_retail_price_rules.sql`. Retired by decision 083: emptied by migration 0077, read and written by nothing. |
+| `retail_price_changes` | What the follow pass did or proposes: `followed`, `proposed`, `detached` (feature 31, decision 040). Migration `0043_retail_price_changes.sql`. Retired by decision 083: emptied by migration 0077, read and written by nothing. |
 
 ## Routes
 
@@ -543,10 +539,8 @@ regex = $2`, so a pattern a staff save changed meanwhile is left as saved), in o
 entity `service`, `before: { field, regex }`, `after: { field, regex: '' }`) and one warning line after the commit. No catalog price version move and no search signal (a staff
 save of the fields does neither). Idempotent: a cleared pattern is not read again. Not recorded in `job_runs`.
 
-`retail_price_follow` (queue `maintenance`, processor `jobs/retail-price-follow.processor.ts`, module `RetailPriceFollowModule` in the worker; feature 31, decision 040): every
-move of the catalog price version asks for a pass (`RetailFollowScheduler` in the global `CatalogPricesModule`, so the API asks too: a delayed job of 60 s, id
-`retail-follow-<minute>`), and the scheduler `retail_price_follow_hourly` runs one every hour at minute 10. The delayed job is unrecorded; the hourly and the manual run write
-`job_runs`. See "The follow pass" above and `docs/queues.md`.
+`retail_price_follow` (feature 31) is gone with the shop price rules (decision 083); the worker retires its scheduler `retail_price_follow_hourly` at boot
+(`docs/queues.md`).
 
 Otherwise none in this module. Ranks (client groups) are set by hand: no job moves a merchant between groups.
 
@@ -564,6 +558,11 @@ new `client_groups_kind_check`) and a retail rank that allows overdraft (`client
 
 `drizzle/0063_service_sort.sql` adds `services.sort` (decision 063): integer, default 0, `CHECK` from 0 to 1000000. Every service starts at 0, which keeps the
 name order the merchant lists had; nothing is backfilled.
+
+`drizzle/0077_shop_cost_prices.sql` (decision 083) adds `services.allow_below_cost` (boolean, default false) and deletes what the shop price rules made: the
+retail group's price row of every service that had a `retail_price_follows` row (those services then sell at their cost), every row of `retail_price_follows` and
+`retail_price_changes`, and soft-deletes every `retail_price_rules` row (`deleted_at`, `is_active = false`). Typed shop prices are kept. Take a backup first: it
+deletes data the owner asked to delete.
 
 ## Cache keys
 

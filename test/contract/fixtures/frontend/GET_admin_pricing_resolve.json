@@ -6,11 +6,11 @@
   "body": {
     "price": "0.1000",
     "rawPrice": "0.1000",
-    "floor": "0.1000",
+    "floor": "0.0800",
     "clamped": false,
     "source": "client",
     "cost": "0.0800",
-    "minProfit": "0.0200",
+    "minProfit": "0.0000",
     "margin": "0.0200",
     "marginPct": "20.0000",
     "steps": [

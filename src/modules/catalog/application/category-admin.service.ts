@@ -30,7 +30,6 @@ import {
   nextCategorySort,
   updateCategoryRow,
 } from '../infra/category.repository';
-import { categoryRetailRuleId } from '../infra/retail-price-rule.repository';
 import { detachArchivedServices, lockLiveServicesOfCategory } from '../infra/service.repository';
 
 /** A category as the console reads it. */
@@ -241,11 +240,11 @@ export class CategoryAdminService {
    * Why: the owner's order of 2026-12-02 (decision 082, replacing the refusal of RESOLUTIONS catalog-6): deleting a group deletes the
    * services in it. Each service follows the service delete's rule (RESOLUTIONS catalog-3, `ServiceRemoval`): deleted when nothing
    * refers to it, else archived for its orders' history. Archived services, the ones archived now and before, lose the category
-   * (`services.category_id` null), so the row can go. The category's pricing rules go in the same transaction, and its retail price
-   * rule by the cascade (the audit row names it, `removedRetailRuleId`, feature 31).
+   * (`services.category_id` null), so the row can go. The category's pricing rules go in the same transaction (a retired retail price
+   * rule of the category, decision 083, goes by the cascade).
    *
    * Lock order: the category row `FOR UPDATE`, then its live services `FOR UPDATE` in id order: the order of the paths that write
-   * into a category (a service create, a supplier import, a retail or pricing rule of the category take the category first), so they
+   * into a category (a service create, a supplier import, a pricing rule of the category take the category first), so they
    * wait for each other, and a create or move into the category after the delete finds it gone. A staff edit that sends the category
    * or the type locks its service first and then the category; meeting this delete, Postgres aborts one of the two (a deadlock): when
    * it is the delete, it runs again (`DELETE_ATTEMPTS`); when it is the edit, the edit answers 409 and nothing was written.
@@ -277,8 +276,6 @@ export class CategoryAdminService {
       const removed = await this.removal.removeLocked(tx, services, { id, name: category.name });
       const detached = await detachArchivedServices(tx, id);
       const removedRuleIds = await deleteCategoryRules(tx, id);
-      // The category's retail price rule goes with it by the cascade (deleted rules too); no service can be priced by it now.
-      const removedRetailRuleId = await categoryRetailRuleId(tx, id);
       try {
         await deleteCategoryRow(tx, id);
       } catch (error) {
@@ -295,7 +292,6 @@ export class CategoryAdminService {
         before: {
           ...snapshot(category),
           removedPricingRuleIds: removedRuleIds,
-          ...(removedRetailRuleId === null ? {} : { removedRetailRuleId }),
           deletedServiceIds: removed.deleted,
           archivedServiceIds: removed.archived,
           // Services archived before this delete, kept for their orders, that lost the category with it.

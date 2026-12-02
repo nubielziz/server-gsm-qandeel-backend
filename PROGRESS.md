@@ -4,7 +4,20 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
-**Deleting a group deletes its services (2026-12-02, decision 082): merged, not pushed.** The owner's order: "when I delete a group, delete all
+**The shop publishes by itself at the API cost; no Shop Publish, no shop price rules, a clearance switch (2026-12-02, decision 083): merged,
+not pushed.** The owner's order. Shop price rules, following and proposals are gone (routes `/admin/retail-price-rules*`,
+`/admin/retail-price-changes*`; merchant rank rules stay); the shop sells at the typed price, else the effective cost (rounded up to cents);
+migration `0077_shop_cost_prices` adds `services.allow_below_cost`, DELETES the rule-made shop prices, empties the follow and change tables,
+soft-deletes the rules and cancels unfinished staff publish runs; `0078` retires the follow notice. Clearance (`allowBelowCost`, Owner only):
+every floor of the service is 0.0001, dispatch skips the supplier cost test, turning it off raises stored prices under the cost. The
+`/admin/publish-runs*` routes are gone; automatic runs are made for a Quick add, an import and a service switched on; only ready rows are
+published, every other row ends skipped with a reason (`publishFailure`, `publish_failed` without the shop-blocked services). `null` clears a
+typed shop price. Built by two Opus implementers and an Opus fix round; reviewed by an Opus reviewer and a Fable money review (4 blockers, all
+fixed). **Checks:** typecheck, lint, format, English, db:check, contract/routes/OpenAPI/coverage checks, the unit suite; catalog, suppliers and
+storefront integration (the Typesense and file storage cases cannot run here). The deploy dumps the database before the migration.
+**Release order:** backend, then the console (decision 047).
+
+**Deleting a group deletes its services (2026-12-02, decision 082): LIVE 2026-12-02.** The owner's order: "when I delete a group, delete all
 services assigned to it". `DELETE /admin/service-categories/:id` takes the group's live services in one transaction through `ServiceRemoval`
 (the rule of `DELETE /admin/services/:id`, RESOLUTIONS catalog-3, now shared): deleted when nothing refers to them, else archived. Archived
 services (now and before) lose the group: `services.category_id` may be null, only on an archived row (migration

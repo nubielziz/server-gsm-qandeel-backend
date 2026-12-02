@@ -96,10 +96,7 @@ const CUSTOMER_SAMPLE = {
     'the email address of your account was changed, so this address no longer receives the emails of your account',
 } as const;
 
-/**
- * Sample data of the staff events: an alert of a made-up rule, the way the messages word it (feature 12b), and the counts of the
- * hourly message about the shop's retail prices (feature 31).
- */
+/** Sample data of the staff events: an alert of a made-up rule, the way the messages word it (feature 12b). */
 const STAFF_SAMPLE = {
   ruleName: 'Supplier timeouts',
   severity: 'critical',
@@ -108,10 +105,6 @@ const STAFF_SAMPLE = {
   threshold: '20%',
   subject: 'Supplier Bosphorus Unlock',
   detail: 'The limit is above 20% over 3 min.',
-  changed: '12',
-  waiting: '2',
-  detached: '1',
-  link: 'https://console.example.com/catalog?view=settings&tab=shop-prices',
 } as const;
 
 /** Picks the samples of the listed variables; a variable with no sample is a programming error that the unit test catches. */
@@ -187,15 +180,13 @@ export const CUSTOMER_MAIL_EVENT_KEYS = [
 /** The customer event of the notice about a staff change of the account's email (decision 047): it goes to the address before the change. */
 export const CUSTOMER_SECURITY_NOTICE_EVENT = 'customer.security_notice';
 
-/** The staff event of the hourly message about following retail prices (feature 31, plan section 6.4). */
-export const RETAIL_PRICES_FOLLOWED_EVENT = 'retail.prices_followed';
-
 /**
  * The events built into the platform: the merchant events 12a wires now, the four transactional customer account mails of
  * feature 14b (sign-in link, password reset, invitation, email verification), the customer events the console's templates list
- * (their producers are the storefront money flows of feature 16 and support), the two staff events of the alerts (feature 12b),
- * the staff event of the shop's following retail prices (feature 31) and the customer's security notice (`customer.security_notice`, decision 047:
- * it goes to the address an account had before a staff change of its email).
+ * (their producers are the storefront money flows of feature 16 and support), the two staff events of the alerts (feature 12b)
+ * and the customer's security notice (`customer.security_notice`, decision 047: it goes to the address an account had before a staff
+ * change of its email). Decision 083 removed the staff event of the shop's following retail prices (`retail.prices_followed`): nothing
+ * sends it since the shop price rules went.
  *
  * Why: "a registry entry for each, with its default template seeded" (brief 12a); the customer events exist so the console's
  * Customer emails tab can be edited before the storefront sends them.
@@ -291,14 +282,6 @@ export const BUILT_IN_EVENTS: readonly NotificationEventDefinition[] = [
       'An alert closed: its value stayed in range, or its rule was switched off or deleted. Sent once to the ops email and Telegram chat.',
     channels: ['email', 'telegram'],
     variables: ['ruleName', 'severity', 'metric', 'value', 'threshold', 'subject', 'detail'],
-  }),
-  staffEvent({
-    key: RETAIL_PRICES_FOLLOWED_EVENT,
-    label: 'Shop prices followed the cost',
-    description:
-      'Retail prices that follow a pricing rule moved, wait for approval or stopped following: at most one message an hour with the counts, to the ops email and Telegram chat.',
-    channels: ['email', 'telegram'],
-    variables: ['changed', 'waiting', 'detached', 'link'],
   }),
   customerEvent({
     key: 'order.received',

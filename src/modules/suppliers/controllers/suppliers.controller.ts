@@ -2,6 +2,7 @@
 // SupplierAdminService, SupplierReader, SupplierConnectionService and SupplierCatalogueService.
 import { Body, Controller, Param, Query } from '@nestjs/common';
 import { type BodyOf, type ParamsOf, type QueryOf, type ResultOf, Route } from '../../../common/contract';
+import { CurrentStaff, type StaffPrincipal } from '../../identity';
 import { SupplierAdminService } from '../application/supplier-admin.service';
 import { SupplierCatalogueService } from '../application/supplier-catalogue.service';
 import { SupplierConnectionService } from '../application/supplier-connection.service';
@@ -173,6 +174,7 @@ export class SuppliersController {
   /**
    * Imports supplier services.
    *
+   * @param staff the signed-in staff member (decision 083: the automatic publish run of the new services names them)
    * @param params the supplier id
    * @param body the picked supplier services, and optionally `status` and `categoryId` for the new ones (decision 063)
    * @returns how many were created, updated and left as they were
@@ -180,12 +182,14 @@ export class SuppliersController {
    */
   @Route(importServices)
   import(
+    @CurrentStaff() staff: StaffPrincipal,
     @Param() params: ParamsOf<typeof importServices>,
     @Body() body: BodyOf<typeof importServices>,
   ): Promise<ResultOf<typeof importServices>> {
     return this.catalogue.import(params.id, body.supplierServiceIds, {
       status: body.status,
       categoryId: body.categoryId,
+      staffId: staff.staffId,
     });
   }
 }

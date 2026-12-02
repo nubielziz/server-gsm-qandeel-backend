@@ -1,8 +1,7 @@
-// Unit tests of the default templates (features 12a, 14b, 12b, 16 and 31): they use only their event's placeholders, cover every merchant
-// event the platform wires, the four customer account mails, both alert events, the five storefront mails of feature 16 and the hourly
-// message about retail prices, migrations 0011, 0012, 0015, 0018, 0044 and 0054 and the feature-43 migration (found by its suffix) together
-// insert these rows (the retired rows that the migration of decision 062 deletes again aside), and `defaultTemplatesSql()` writes today's shape (no
-// language, decision 039).
+// Unit tests of the default templates (features 12a, 14b, 12b and 16): they use only their event's placeholders, cover every merchant event
+// the platform wires, the four customer account mails, both alert events and the five storefront mails of feature 16, migrations 0011,
+// 0012, 0015, 0018, 0044 and 0054 and the feature-43 migration (found by its suffix) together insert these rows (the retired rows that the
+// migrations of decisions 062 and 083 delete again aside), and `defaultTemplatesSql()` writes today's shape (no language, decision 039).
 import { describe, expect, it } from 'bun:test';
 import { insertedTemplates } from '../../../../support/applied-templates';
 import { migrationFileName, migrationSql } from '../../../../support/migration-files';
@@ -91,6 +90,11 @@ describe('DEFAULT_TEMPLATES', () => {
 const RETIRED_EVENTS = ['webhook.endpoint_disabled', 'deposit.approved'];
 const RETIRED_BY_MIGRATION = '_retired_features.sql';
 
+// The hourly message about followed shop prices (feature 31) went with the shop price rules (decision 083): migration 0044 still inserts its
+// two rows, and the migration of decision 083 (found by its name) deletes them again.
+const FOLLOW_NOTICE = 'retail.prices_followed';
+const FOLLOW_NOTICE_RETIRED_BY = '_retire_follow_notice.sql';
+
 /** The migrations that insert default templates, oldest first. */
 const MIGRATIONS = [
   '0011_notifications_delivery.sql',
@@ -170,7 +174,7 @@ describe('the migrations that insert the default templates', () => {
   const shippedAll = MIGRATIONS.flatMap((file) =>
     insertedTemplates(file).map((row) => ({ file, row, key: `${row.event}|${row.channel}|${row.audience}` })),
   );
-  const shipped = shippedAll.filter(({ row }) => !RETIRED_EVENTS.includes(row.event));
+  const shipped = shippedAll.filter(({ row }) => !RETIRED_EVENTS.includes(row.event) && row.event !== FOLLOW_NOTICE);
 
   it('insert only English rows, each a default of the code (the retired Telegram texts excepted) with the same event, channel, audience, subject and body', () => {
     const defaults: readonly object[] = DEFAULT_TEMPLATES;
@@ -196,6 +200,18 @@ describe('the migrations that insert the default templates', () => {
       expect(deleting, event).toContain(`'${event}'`);
     }
     expect(deleting).toContain('DELETE FROM "notification_templates"');
+  });
+
+  it('still show the follow notice of the shop price rules in 0044, and the migration of decision 083 deletes its stored rows', () => {
+    const rows = shippedAll
+      .filter(({ row }) => row.event === FOLLOW_NOTICE)
+      .map(({ row }) => `${row.audience}:${row.channel}`);
+    expect(rows).toEqual(['staff:email', 'staff:telegram']);
+    expect(DEFAULT_TEMPLATES.some((template) => template.event === FOLLOW_NOTICE)).toBe(false);
+    expect(registry.get(FOLLOW_NOTICE, 'staff')).toBeUndefined();
+    const deleting = migrationSql(FOLLOW_NOTICE_RETIRED_BY);
+    expect(deleting).toContain('DELETE FROM "notification_templates"');
+    expect(deleting).toContain(`'${FOLLOW_NOTICE}'`);
   });
 
   it('together insert every default template, each once, and the retired Telegram texts of the merchant besides', () => {
@@ -253,22 +269,8 @@ describe('the alert templates (feature 12b)', () => {
   });
 });
 
-describe('the retail price templates (feature 31)', () => {
-  const templates = DEFAULT_TEMPLATES.filter((template) => template.event === 'retail.prices_followed');
-
-  it('are one email and one Telegram text for the staff audience, under the brand', () => {
-    expect(templates.map((template) => `${template.audience}:${template.channel}`)).toEqual([
-      'staff:email',
-      'staff:telegram',
-    ]);
-    expect(templates[0]!.subject).toContain('IMEI-HUB');
-    expect(templates[1]!.body).toContain('IMEI-HUB');
-  });
-
-  it('say the three counts and where to read them', () => {
-    for (const template of templates) {
-      for (const name of ['changed', 'waiting', 'detached', 'link'])
-        expect(template.body, `${template.channel} {{${name}}}`).toContain(`{{${name}}}`);
-    }
+describe('the retail price templates (feature 31, retired by decision 083)', () => {
+  it('are no longer shipped: nothing sends the hourly message about followed shop prices', () => {
+    expect(DEFAULT_TEMPLATES.filter((template) => template.event === 'retail.prices_followed')).toEqual([]);
   });
 });

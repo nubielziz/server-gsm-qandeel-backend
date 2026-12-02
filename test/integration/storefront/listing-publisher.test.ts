@@ -1,23 +1,16 @@
 // Integration tests of the bulk publisher alone (feature 31 slice B3a, plan 31 section 8.3): one service per transaction through
-// `ListingPublisher.lock` and `publishLocked`, with an input built as a prepared row; no run row. The listing, the price, the switch,
-// the search signal and the audit row; the service row lock and what is read after it; the price table of apply against the database;
-// the publish limit; a typed price never overwritten unasked; every refusal writing nothing; slugs and the races at the insert; a
-// failure after the insert; the supplier links; a service adopted into `server` since the preview; and the races with a staff
+// `ListingPublisher.lock` and `publishLocked`, with an input built as a prepared row; no run row. The listing, the switch, the search
+// signal and the audit row, and no price written (decision 083: the shop sells at the typed price, else at the cost); the service row
+// lock and what is read after it; a moved cost; a typed price never touched; every refusal writing nothing; slugs and the races at the
+// insert; a failure after the insert; the supplier links; a service adopted into `server` since the preview; and the races with a staff
 // listing, a service edit and a supplier sync.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Money } from '@src/common/money';
 import { type DbExecutor, DbService, type Transaction, schema as s } from '@src/infra/db';
-import {
-  RetailFloorError,
-  RetailPrices,
-  ServiceImporter,
-  recomputeEffectiveCost,
-  supplyStates,
-} from '@src/modules/catalog';
+import { RetailPrices, ServiceImporter, recomputeEffectiveCost, supplyStates } from '@src/modules/catalog';
 import type { PublishInput, PublishOutcome } from '@src/modules/storefront/application/listing-publisher';
-import { LISTING_CHANGED_EVENT } from '@src/modules/storefront/search/application/search-signals';
-import { TYPED_SINCE_DETAIL } from '@src/modules/storefront/publish/domain/publish-item';
+import { LISTING_CHANGED_EVENT, SearchSignals } from '@src/modules/storefront/search/application/search-signals';
 import { mainInputField } from '@src/modules/suppliers/domain/import-plan';
 import { type AdminApi, adminWith } from '../../support/admin-api';
 import { type TestApp, createTestApp } from '../../support/app';
@@ -74,14 +67,6 @@ afterAll(async () => {
 const db = async () => (await testDb()).db;
 const m = (value: string) => Money.of(value);
 
-/** IMEI +30 %, ends in .99 from $5, limit 25 %: cost 10.0000 (floor 10.00, the cost) gives 13.99. */
-const IMEI_30 = { scope: 'type', serviceType: 'imei', percent: '30', rounding: 'ends_99' } as const;
-const createRule = async (body: Record<string, unknown> = IMEI_30) => {
-  const res = await admin.post('/admin/retail-price-rules', body);
-  expect(res.status).toBe(201);
-  return res.body as { id: number };
-};
-
 interface World {
   groups: Awaited<ReturnType<typeof insertDemoGroups>>;
   categoryId: number;
@@ -126,16 +111,6 @@ async function syncCost(serviceId: number, supplierServiceId: number, credit: st
   await recomputeEffectiveCost(database, [serviceId]);
 }
 
-/** Writes a following (rule) price through the one writer, as the listing route's `retailPricing: 'rule'` does. */
-async function followingPrice(serviceId: number, ruleId: number, price: string) {
-  const retail = t.app.get(RetailPrices);
-  await t.app.get(DbService).runInTransaction(async ({ tx }) => {
-    await retail.lockLiveService(tx, serviceId);
-    const quote = (await retail.quotes(tx, [serviceId])).get(serviceId)!;
-    await retail.set(tx, serviceId, m(price), { origin: { kind: 'rule', ruleId, cost: quote.cost }, quote });
-  });
-}
-
 const typedPrice = (w: World, serviceId: number, price: string) =>
   admin.put(`/admin/services/${serviceId}/group-prices`, { prices: [{ groupId: w.groups.retail, price }] });
 
@@ -148,9 +123,6 @@ const retailOf = async (w: World, serviceId: number) =>
       .from(s.serviceGroupPrices)
       .where(and(eq(s.serviceGroupPrices.serviceId, serviceId), eq(s.serviceGroupPrices.groupId, w.groups.retail)))
   )[0]?.price ?? null;
-
-const followOf = async (serviceId: number) =>
-  (await (await db()).select().from(s.retailPriceFollows).where(eq(s.retailPriceFollows.serviceId, serviceId)))[0];
 
 const listingOf = async (serviceId: number) =>
   (await (await db()).select().from(s.serviceListings).where(eq(s.serviceListings.serviceId, serviceId)))[0];
@@ -184,7 +156,6 @@ async function rowCounts() {
   return {
     listings: await database.$count(s.serviceListings),
     prices: await database.$count(s.serviceGroupPrices),
-    follows: await database.$count(s.retailPriceFollows),
     audits: await database.$count(s.auditLogs),
     events: await database.$count(s.outboxEvents),
   };
@@ -210,20 +181,10 @@ const published = (outcome: PublishOutcome) => {
 type RefusalReason = Extract<PublishOutcome, { result: 'refused' }>['reason'];
 
 const ALREADY_LISTED: PublishOutcome = { result: 'skipped', reason: 'already_listed', detail: null };
-const NO_RULE: PublishOutcome = {
-  result: 'refused',
-  reason: 'price_missing',
-  detail: 'No pricing rule covers this service.',
-};
 const NO_COST: PublishOutcome = {
   result: 'refused',
   reason: 'price_missing',
-  detail: 'This service has no cost, so a rule cannot price it.',
-};
-const COST_MOVED_10X: PublishOutcome = {
-  result: 'refused',
-  reason: 'cost_moved',
-  detail: 'The cost moved from $10.00 to $100.00 since the preview. Check the preview again.',
+  detail: 'This service has no cost and no shop price. Set its cost or type a shop price.',
 };
 
 const backendPid = async (tx: DbExecutor) =>
@@ -287,9 +248,8 @@ const UNUSABLE: Array<[string, (link: { supplierId: number; supplierServiceId: n
 ];
 
 describe('ListingPublisher: one service', () => {
-  it('creates the listing with the row title, slug and facts, prices it by the rule, puts it on the shop, signals and audits once', async () => {
+  it('creates the listing with the row title, slug and facts, writes no price (it sells at the cost), puts it on the shop, signals and audits once', async () => {
     const w = await world();
-    const rule = await createRule();
     const one = await service(w);
     const input = await preparedInput(t, one.id, {
       title: 'Chimera Tool Activation',
@@ -300,25 +260,18 @@ describe('ListingPublisher: one service', () => {
       runId: 41,
       requestedBy: admin.staffId,
     });
-    expect(input.price).toMatchObject({ mode: 'rule', replacesPrice: null });
+    expect(input.price).toMatchObject({ existingPrice: null });
     const actionsBefore = await auditActions();
     const traced = await publishTraced(t, input);
     const outcome = published(traced.outcome);
-    expect(outcome).toMatchObject({
-      slug: 'chimera-tool-activation',
-      pricing: 'rule',
-      priceWritten: true,
-      detail: null,
-    });
-    expect(outcome.price.toWire()).toBe('13.9900');
+    expect(outcome).toMatchObject({ slug: 'chimera-tool-activation', pricing: 'cost', detail: null });
+    expect(outcome.price.toWire()).toBe('10.0000');
 
-    // What one published row writes, and nothing else: the listing and its switch, the price, the follow row, one event, one audit row.
+    // What one published row writes, and nothing else: the listing and its switch, one event, one audit row; no price (decision 083).
     const once = { inserted: 1, updated: 0, deleted: 0 };
     expect(traced.writes).toEqual({
       audit_logs: once,
       outbox_events: once,
-      retail_price_follows: once,
-      service_group_prices: once,
       service_listings: { inserted: 1, updated: 1, deleted: 0 },
     });
 
@@ -337,13 +290,8 @@ describe('ListingPublisher: one service', () => {
       imageFileId: null,
       listedAt: clock.now(),
     });
-    expect(await retailOf(w, one.id)).toBe('13.9900');
-    expect(await followOf(one.id)).toMatchObject({
-      ruleId: rule.id,
-      appliedPrice: '13.9900',
-      appliedCost: '10.0000',
-      appliedAt: clock.now(),
-    });
+    expect(await retailOf(w, one.id)).toBeNull();
+    // The shop sells it at its cost: it is on the public list with no shop price typed.
     expect(await shopSlugs()).toEqual(['chimera-tool-activation']);
     expect(await listingEvents(one.id)).toBe(1);
     const audits = await publishedAudits();
@@ -358,9 +306,8 @@ describe('ListingPublisher: one service', () => {
       brand: 'Chimera',
       carrier: 'AT&T',
       country: 'US',
-      retailPrice: '13.9900',
-      pricing: 'rule',
-      ruleId: rule.id,
+      retailPrice: '10.0000',
+      pricing: 'cost',
       isListed: true,
     });
     // The other audit rows of a hand-made listing and of a price change are not written: this row is the only new one.
@@ -368,36 +315,27 @@ describe('ListingPublisher: one service', () => {
     expect(await auditActions()).not.toContain('changed retail price of');
   });
 
-  it('with listed: false prices the listing, leaves it off the shop, and still signals the search index once', async () => {
+  it('with listed: false leaves the listing off the shop, writes no price, and still signals the search index once', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     const outcome = published(await publishOne(t, await preparedInput(t, one.id, { listed: false })));
-    expect(outcome.price.toWire()).toBe('13.9900');
+    expect(outcome.price.toWire()).toBe('10.0000');
     expect(await listingOf(one.id)).toMatchObject({ isListed: false, listedAt: null });
-    expect(await retailOf(w, one.id)).toBe('13.9900');
+    expect(await retailOf(w, one.id)).toBeNull();
     expect(await shopSlugs()).toEqual([]);
     expect((await publishedAudits())[0]!.after).toMatchObject({ isListed: false });
     expect(await listingEvents(one.id)).toBe(1);
   });
 
-  it('audits a typed and a kept price with no rule id, one row each, and never as a change of the retail price', async () => {
+  it('audits a kept typed price and the cost, one row each, and never as a change of the retail price', async () => {
     const w = await world();
-    const rule = await createRule();
     const manual = await service(w);
     const typed = await service(w);
     expect((await typedPrice(w, typed.id, '20.0000')).status).toBe(200);
-    const following = await service(w);
-    await followingPrice(following.id, rule.id, '13.9900');
     const cases: Array<[One, PublishInput, string, string]> = [
-      [
-        manual,
-        await preparedInput(t, manual.id, { price: { mode: 'manual', override: m('15') } }),
-        'manual',
-        '15.0000',
-      ],
+      // Nothing typed (decision 083): the shop sells at the cost.
+      [manual, await preparedInput(t, manual.id), 'cost', '10.0000'],
       [typed, await preparedInput(t, typed.id), 'kept', '20.0000'],
-      [following, await preparedInput(t, following.id), 'kept', '13.9900'],
     ];
     for (const [one, input, pricing, retailPrice] of cases) {
       const actionsBefore = await auditActions();
@@ -417,80 +355,46 @@ describe('ListingPublisher: one service', () => {
         country: '',
         retailPrice,
         pricing,
-        ruleId: null,
         isListed: true,
       });
       expect(await listingEvents(one.id)).toBe(1);
     }
+    expect(await retailOf(w, manual.id)).toBeNull();
+    expect(await retailOf(w, typed.id)).toBe('20.0000');
   });
 });
 
-describe('ListingPublisher: the price table of apply', () => {
-  it('manual: writes the typed price over a following one and stops following; under the cost of now it refuses below_floor', async () => {
+describe('ListingPublisher: the shop price (decision 083: nothing is written)', () => {
+  it('writes no price: the service sells at its typed price, else at its cost', async () => {
     const w = await world();
-    const rule = await createRule();
-    const one = await service(w);
-    await followingPrice(one.id, rule.id, '13.9900');
-    const input = await preparedInput(t, one.id, { price: { mode: 'manual', override: m('15') } });
-    const outcome = published(await publishOne(t, input));
-    expect(outcome).toMatchObject({ pricing: 'manual', priceWritten: true });
-    expect(await retailOf(w, one.id)).toBe('15.0000');
-    expect(await followOf(one.id)).toBeUndefined();
-
-    // A typed price that fell under the floor since the preview: the cost rose to 12.50, and the floor with it (decision 081).
-    const two = await service(w);
-    const typed = await preparedInput(t, two.id, { price: { mode: 'manual', override: m('12') } });
-    await syncCost(two.id, two.supplierServiceId, '12.5000');
-    expect(await publishNothing(typed)).toEqual({
-      result: 'refused',
-      reason: 'below_floor',
-      detail: 'Below the cost of $12.50. Enter the cost or more.',
-    });
-  });
-
-  it('manual: replaces a typed price, and prices a service that has none, with no follow row', async () => {
-    const w = await world();
-    await createRule();
-    const typed = await service(w);
-    expect((await typedPrice(w, typed.id, '20.0000')).status).toBe(200);
-    const over = await preparedInput(t, typed.id, { price: { mode: 'manual', override: m('15') } });
-    expect(over.price.existingPrice?.toWire()).toBe('20.0000');
-    const replaced = published(await publishOne(t, over));
-    expect(replaced).toMatchObject({ pricing: 'manual', priceWritten: true, detail: null });
-    expect(replaced.price.toWire()).toBe('15.0000');
-    expect(await retailOf(w, typed.id)).toBe('15.0000');
-    expect(await followOf(typed.id)).toBeUndefined();
-
     const none = await service(w);
-    const first = published(
-      await publishOne(t, await preparedInput(t, none.id, { price: { mode: 'manual', override: m('11.66') } })),
-    );
-    expect(first).toMatchObject({ pricing: 'manual', priceWritten: true, detail: null });
-    expect(await retailOf(w, none.id)).toBe('11.6600');
-    expect(await followOf(none.id)).toBeUndefined();
-  });
+    const input = await preparedInput(t, none.id);
+    const atCost = published(await publishOne(t, input));
+    expect(atCost).toMatchObject({ pricing: 'cost', detail: null });
+    expect(atCost.price.toWire()).toBe('10.0000');
+    expect(await retailOf(w, none.id)).toBeNull();
 
-  it('keep: a typed price and a following price stay as they are; a price gone since the preview is priced by the rule', async () => {
-    const w = await world();
-    const rule = await createRule();
     const typed = await service(w);
     expect((await typedPrice(w, typed.id, '20.0000')).status).toBe(200);
-    const keepTyped = await preparedInput(t, typed.id);
-    expect(keepTyped.price.mode).toBe('keep');
-    expect(published(await publishOne(t, keepTyped))).toMatchObject({
-      pricing: 'kept',
-      priceWritten: false,
-      detail: null,
-    });
+    const over = await preparedInput(t, typed.id);
+    expect(published(await publishOne(t, over))).toMatchObject({ pricing: 'kept', detail: null });
     expect(await retailOf(w, typed.id)).toBe('20.0000');
-    expect(await followOf(typed.id)).toBeUndefined();
+  });
 
-    const following = await service(w);
-    await followingPrice(following.id, rule.id, '13.9900');
-    const before = await followOf(following.id);
-    expect(published(await publishOne(t, await preparedInput(t, following.id)))).toMatchObject({ pricing: 'kept' });
-    expect(await followOf(following.id)).toEqual(before);
+  it('keeps a typed price under a cost that rose since: no below_floor refusal (the shop charges the floor over it)', async () => {
+    const w = await world();
+    const one = await service(w);
+    expect((await typedPrice(w, one.id, '12.0000')).status).toBe(200);
+    const input = await preparedInput(t, one.id);
+    await syncCost(one.id, one.supplierServiceId, '12.5000');
+    const outcome = published(await publishOne(t, input));
+    expect(outcome).toMatchObject({ pricing: 'kept', detail: null });
+    expect(outcome.price.toWire()).toBe('12.0000');
+    expect(await retailOf(w, one.id)).toBe('12.0000');
+  });
 
+  it('a typed price removed since the preview: the cost, saying the price is not the one of the preview', async () => {
+    const w = await world();
     const gone = await service(w);
     expect((await typedPrice(w, gone.id, '20.0000')).status).toBe(200);
     const keepGone = await preparedInput(t, gone.id);
@@ -498,70 +402,27 @@ describe('ListingPublisher: the price table of apply', () => {
     expect((await admin.put(`/admin/services/${gone.id}/group-prices`, { prices: [] })).status).toBe(200);
     const outcome = published(await publishOne(t, keepGone));
     expect(outcome).toMatchObject({
-      pricing: 'rule',
-      priceWritten: true,
-      detail: 'The price is $13.99, not the $20.00 of the preview.',
+      pricing: 'cost',
+      detail: 'The price is $10.00, not the $20.00 of the preview.',
     });
-    expect(await retailOf(w, gone.id)).toBe('13.9900');
-    expect(await followOf(gone.id)).toMatchObject({ ruleId: rule.id, appliedPrice: '13.9900' });
-  });
-
-  it('rule: a following price now is not written; the follow pass keeps it', async () => {
-    const w = await world();
-    const rule = await createRule();
-    const one = await service(w);
-    const input = await preparedInput(t, one.id);
-    expect(input.price.mode).toBe('rule');
-    await followingPrice(one.id, rule.id, '14.5000');
-    const outcome = published(await publishOne(t, input));
-    expect(outcome).toMatchObject({ pricing: 'kept', priceWritten: false });
-    expect(outcome.price.toWire()).toBe('14.5000');
-    expect(await followOf(one.id)).toMatchObject({ appliedPrice: '14.5000' });
+    expect(await retailOf(w, gone.id)).toBeNull();
   });
 });
 
-describe('ListingPublisher: the publish limit', () => {
-  it('refuses cost_moved when a sync raised the cost 10 times since the preview, writing no listing and no price', async () => {
+describe('ListingPublisher: a moved cost (no publish limit since decision 083)', () => {
+  it('publishes at the new cost after a sync raised it 10 times, and says so', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     const input = await preparedInput(t, one.id);
     await syncCost(one.id, one.supplierServiceId, '100.0000');
-    expect(await publishNothing(input)).toEqual(COST_MOVED_10X);
-  });
-
-  it('publishes at the rule price of the new cost after a rise of 10 % (limit 25), never under the new floor', async () => {
-    const w = await world();
-    await createRule();
-    const one = await service(w);
-    const input = await preparedInput(t, one.id);
-    await syncCost(one.id, one.supplierServiceId, '11.0000');
     const outcome = published(await publishOne(t, input));
-    // 11 x 1.30 = 14.30, then 14.99; the new floor is the new cost, 11.
-    expect(outcome.price.toWire()).toBe('14.9900');
-    expect(outcome.detail).toBe('The price is $14.99, not the $13.99 of the preview.');
-    const quote = (await t.app.get(RetailPrices).quotes(await db(), [one.id])).get(one.id)!;
-    expect(outcome.price.cmp(quote.floor)).toBeGreaterThanOrEqual(0);
-    expect(await followOf(one.id)).toMatchObject({ appliedPrice: '14.9900', appliedCost: '11.0000' });
+    expect(outcome.price.toWire()).toBe('100.0000');
+    expect(outcome.detail).toBe('The price is $100.00, not the $10.00 of the preview.');
+    expect(await retailOf(w, one.id)).toBeNull();
   });
 
-  it('refuses cost_moved when the cost fell by 50 %', async () => {
+  it('a cost gone to 0 with nothing typed is no cost: price_missing, nothing written', async () => {
     const w = await world();
-    await createRule();
-    const one = await service(w, { importedCost: '5.0000' });
-    const input = await preparedInput(t, one.id);
-    await syncCost(one.id, one.supplierServiceId, '5.0000');
-    expect(await publishNothing(input)).toMatchObject({ result: 'refused', reason: 'cost_moved' });
-  });
-
-  it('a missing rule or cost comes first: a cost gone to 0 is no cost and a moved cost without a rule is no rule, never cost_moved', async () => {
-    const w = await world();
-    const noRule = await service(w);
-    const moved = await preparedInput(t, noRule.id);
-    await syncCost(noRule.id, noRule.supplierServiceId, '100.0000');
-    expect(await publishNothing(moved)).toEqual(NO_RULE);
-
-    await createRule();
     const noCost = await service(w, { importedCost: '0.0000' });
     const previewed = await preparedInput(t, noCost.id);
     expect(previewed.price.cost.toWire()).toBe('10.0000');
@@ -570,45 +431,23 @@ describe('ListingPublisher: the publish limit', () => {
   });
 });
 
-describe('ListingPublisher: a typed price is never overwritten unasked', () => {
+describe('ListingPublisher: a typed price is never touched', () => {
   it('keeps a price typed on the group price page after a row was prepared with no price, and says so', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     const input = await preparedInput(t, one.id, { brand: 'Edited brand' });
-    expect(input.price).toMatchObject({ mode: 'rule', replacesPrice: null });
+    expect(input.price).toMatchObject({ existingPrice: null });
     expect((await typedPrice(w, one.id, '20.0000')).status).toBe(200);
     const outcome = published(await publishOne(t, input));
-    expect(outcome).toMatchObject({ pricing: 'kept', priceWritten: false, detail: TYPED_SINCE_DETAIL });
+    expect(outcome).toMatchObject({ pricing: 'kept', detail: 'The price is $20.00, not the $10.00 of the preview.' });
     expect(await retailOf(w, one.id)).toBe('20.0000');
-    expect(await followOf(one.id)).toBeUndefined();
     expect((await listingOf(one.id))!.brand).toBe('Edited brand');
-  });
-
-  it('replaces the typed price with the rule price when staff chose exactly that price, and not after it changed', async () => {
-    const w = await world();
-    const rule = await createRule();
-    const chosen = await service(w);
-    expect((await typedPrice(w, chosen.id, '20.0000')).status).toBe(200);
-    const input = await preparedInput(t, chosen.id, { price: { mode: 'rule', replacesPrice: m('20') } });
-    expect(published(await publishOne(t, input))).toMatchObject({ pricing: 'rule', priceWritten: true });
-    expect(await retailOf(w, chosen.id)).toBe('13.9900');
-    expect(await followOf(chosen.id)).toMatchObject({ ruleId: rule.id, appliedPrice: '13.9900' });
-
-    const changed = await service(w);
-    expect((await typedPrice(w, changed.id, '20.0000')).status).toBe(200);
-    const stale = await preparedInput(t, changed.id, { price: { mode: 'rule', replacesPrice: m('20') } });
-    expect((await typedPrice(w, changed.id, '21.0000')).status).toBe(200);
-    expect(published(await publishOne(t, stale))).toMatchObject({ pricing: 'kept', detail: TYPED_SINCE_DETAIL });
-    expect(await retailOf(w, changed.id)).toBe('21.0000');
-    expect(await followOf(changed.id)).toBeUndefined();
   });
 });
 
 describe('ListingPublisher: every refusal writes nothing', () => {
   it('refuses on the locked service with the reason of the blocking list', async () => {
     const w = await world();
-    await createRule();
     const cases: Array<[string, (one: One) => Promise<unknown>, RefusalReason]> = [
       [
         'archived',
@@ -676,19 +515,20 @@ describe('ListingPublisher: every refusal writes nothing', () => {
     }
   });
 
-  it('refuses price_missing without a rule and at a cost of 0, saying which is absent', async () => {
+  it('refuses price_missing only for a service with no cost and no typed price; a typed price sells it', async () => {
     const w = await world();
-    const noRule = await service(w);
-    expect(await publishNothing(await preparedInput(t, noRule.id))).toEqual(NO_RULE);
-
-    await createRule();
     const free = await service(w, { cost: '0.0000', values: { basePrice: '0.0200' } });
     expect(await publishNothing(await preparedInput(t, free.id))).toEqual(NO_COST);
+
+    const priced = await service(w, { cost: '0.0000', values: { basePrice: '0.0200' } });
+    expect((await typedPrice(w, priced.id, '4.0000')).status).toBe(200);
+    const outcome = published(await publishOne(t, await preparedInput(t, priced.id)));
+    expect(outcome).toMatchObject({ pricing: 'kept' });
+    expect(outcome.price.toWire()).toBe('4.0000');
   });
 
   it('refuses an empty title and a title over 200 characters, and publishes one of exactly 200', async () => {
     const w = await world();
-    await createRule();
     const untitled = await service(w);
     expect(await publishNothing(await preparedInput(t, untitled.id, { title: '  ' }))).toEqual({
       result: 'refused',
@@ -706,9 +546,8 @@ describe('ListingPublisher: every refusal writes nothing', () => {
     expect((await listingOf(longest.id))!.publicTitle).toHaveLength(200);
   });
 
-  it('skips a service listed since the preview: no price, no follow row, no audit row, no search event, the listing untouched', async () => {
+  it('skips a service listed since the preview: no price, no audit row, no search event, the listing untouched', async () => {
     const w = await world();
-    await createRule();
     const listed = await service(w);
     const input = await preparedInput(t, listed.id);
     await insertListingRow(await db(), listed.id, { slug: 'by-hand' });
@@ -716,14 +555,13 @@ describe('ListingPublisher: every refusal writes nothing', () => {
     expect(await publishNothing(input)).toEqual(ALREADY_LISTED);
     expect(await listingOf(listed.id)).toEqual(before);
     expect(await retailOf(w, listed.id)).toBeNull();
-    expect(await followOf(listed.id)).toBeUndefined();
     expect(await publishedAudits()).toEqual([]);
     expect(await listingEvents(listed.id)).toBe(0);
   });
 
-  it('puts already_listed before every other refusal: a listed service that is disabled and has no rule is skipped', async () => {
+  it('puts already_listed before every other refusal: a listed service that is disabled and has no cost is skipped', async () => {
     const w = await world();
-    const listed = await service(w);
+    const listed = await service(w, { cost: '0.0000', values: { basePrice: '0.0200' } });
     const input = await preparedInput(t, listed.id);
     await insertListingRow(await db(), listed.id, { slug: 'by-hand' });
     await (await db()).update(s.services).set({ status: 'disabled' }).where(eq(s.services.id, listed.id));
@@ -732,7 +570,6 @@ describe('ListingPublisher: every refusal writes nothing', () => {
 
   it('lets a manual service without a usable supplier through', async () => {
     const w = await world();
-    await createRule();
     const manual = await service(w, { values: { fulfillment: 'manual' } });
     await (await db()).update(s.suppliers).set({ status: 'disabled' }).where(eq(s.suppliers.id, manual.supplierId));
     published(await publishOne(t, await preparedInput(t, manual.id)));
@@ -742,7 +579,6 @@ describe('ListingPublisher: every refusal writes nothing', () => {
 describe('ListingPublisher: slugs', () => {
   it('gives a proposed slug taken since the preview the next suffix, and refuses a typed slug that is taken', async () => {
     const w = await world();
-    await createRule();
     const other = await service(w);
     const one = await service(w);
     const input = await preparedInput(t, one.id, { title: 'Unlock Pro', slug: 'unlock-pro' });
@@ -766,7 +602,6 @@ describe('ListingPublisher: slugs', () => {
 
   it('refuses a typed slug of the wrong form as slug_taken, even when nothing holds it', async () => {
     const w = await world();
-    await createRule();
     for (const slug of ['Not A Slug', 'double--hyphen', 'x'.repeat(121)]) {
       const one = await service(w);
       expect(await publishNothing(await preparedInput(t, one.id, { slug, slugSource: 'staff' })), slug).toEqual({
@@ -779,7 +614,6 @@ describe('ListingPublisher: slugs', () => {
 
   it('refuses title_missing for a proposed row with no usable address: neither its title nor its slug gives one', async () => {
     const w = await world();
-    await createRule();
     for (const slug of ['', 'Not A Slug']) {
       const one = await service(w);
       expect(await publishNothing(await preparedInput(t, one.id, { title: '***', slug })), slug).toEqual({
@@ -792,7 +626,6 @@ describe('ListingPublisher: slugs', () => {
 
   it('makes the address of a proposed row from its title when its slug is unusable, and from its slug when the title gives none', async () => {
     const w = await world();
-    await createRule();
     const noSlug = await service(w);
     expect(
       published(await publishOne(t, await preparedInput(t, noSlug.id, { title: 'Unlock Pro', slug: '' }))),
@@ -811,7 +644,6 @@ describe('ListingPublisher: slugs', () => {
 
   it('two publishes racing for one slug end with two listings and two different slugs', async () => {
     const w = await world();
-    await createRule();
     const first = await service(w);
     const second = await service(w);
     const inputs = await Promise.all(
@@ -836,7 +668,6 @@ describe('ListingPublisher: a race lost at the insert (a rolled-back savepoint k
 
   it('a proposed slug a writer commits during the insert: the next suffix is taken', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     const input = await preparedInput(t, one.id, { title: 'Race Title', slug: 'race-title' });
     const writer = await slugHolder(w, 'race-title');
@@ -851,7 +682,6 @@ describe('ListingPublisher: a race lost at the insert (a rolled-back savepoint k
 
   it('stops at 3 tries: a proposed slug lost three times is slug_taken, with nothing written', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     const input = await preparedInput(t, one.id, { title: 'Busy Title', slug: 'busy-title' });
     const writers = [
@@ -878,7 +708,6 @@ describe('ListingPublisher: a race lost at the insert (a rolled-back savepoint k
 
   it('a typed slug a writer commits during the insert is slug_taken: staff decide again, nothing is written', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     const input = await preparedInput(t, one.id, { slug: 'my-address', slugSource: 'staff' });
     const writer = await slugHolder(w, 'my-address');
@@ -899,7 +728,6 @@ describe('ListingPublisher: a race lost at the insert (a rolled-back savepoint k
 
   it('a listing of the same service committed during the insert (service_listings_service_uq) is already_listed', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     const input = await preparedInput(t, one.id);
     // Every real writer of a listing waits for the service row, its foreign key check included, so the key is only a backstop. This
@@ -921,24 +749,26 @@ describe('ListingPublisher: a race lost at the insert (a rolled-back savepoint k
 });
 
 describe('ListingPublisher: a failure after the insert', () => {
-  it('rolls the whole row back: RetailFloorError from the price writer leaves no listing, price, audit row or event', async () => {
+  it('rolls the whole row back: a failure of the search signal leaves no listing, price, audit row or event', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     const input = await preparedInput(t, one.id);
-    const retail = t.app.get(RetailPrices);
-    // `decidePrice` and the writer read one quote, so the writer's own check is unreachable: this stand-in hands it a floor one cent
-    // over the price, and the real writer refuses it.
-    let listingsAtTheWrite = 0;
-    const failing = Object.create(retail) as RetailPrices;
-    failing.set = async (tx, serviceId, price, write) => {
-      listingsAtTheWrite = (await tx.select().from(s.serviceListings).where(eq(s.serviceListings.serviceId, serviceId)))
-        .length;
-      return retail.set(tx, serviceId, price, { ...write, quote: { ...write.quote, floor: price.add(m('0.01')) } });
+    const signals = t.app.get(SearchSignals, { strict: false });
+    // A stand-in that fails after the insert and the switch, the last step before the audit row.
+    let listingsAtTheSignal = 0;
+    const failing = Object.create(signals) as SearchSignals;
+    failing.listingsChanged = async (tx, serviceIds) => {
+      listingsAtTheSignal = (
+        await tx
+          .select()
+          .from(s.serviceListings)
+          .where(inArray(s.serviceListings.serviceId, [...serviceIds]))
+      ).length;
+      throw new Error('The search signal failed.');
     };
     const before = await rowCounts();
-    await expectRejection(publishOne(t, input, { publisher: publisherOf(t, { retail: failing }) }), RetailFloorError);
-    expect(listingsAtTheWrite).toBe(1);
+    await expectRejection(publishOne(t, input, { publisher: publisherOf(t, { signals: failing }) }), Error);
+    expect(listingsAtTheSignal).toBe(1);
     expect(await rowCounts()).toEqual(before);
     expect(await listingOf(one.id)).toBeUndefined();
   });
@@ -962,12 +792,10 @@ describe('ListingPublisher: the service row lock', () => {
 
   it('waits for a writer holding the row, then refuses on what it committed: the facts are read after the lock', async () => {
     const w = await world();
-    await createRule();
     const off = await insertCategory(await db(), { name: 'Off', isActive: false });
     const cases: Array<
       [string, (one: One, tx: Transaction) => Promise<unknown>, PublishOutcome, ('update' | 'share')?]
     > = [
-      ['a cost raised 10 times', (one, tx) => syncCost(one.id, one.supplierServiceId, '100.0000', tx), COST_MOVED_10X],
       [
         'the service disabled',
         (one, tx) => tx.update(s.services).set({ status: 'disabled' }).where(eq(s.services.id, one.id)),
@@ -1002,39 +830,35 @@ describe('ListingPublisher: the service row lock', () => {
     }
   });
 
-  it('prices from the quote committed while it waited: a new cost inside the limit gives its rule price', async () => {
+  it('prices from the quote committed while it waited: the new cost, with nothing written for the price', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     const input = await preparedInput(t, one.id);
-    const writer = await holder(one, (tx) => syncCost(one.id, one.supplierServiceId, '11.0000', tx));
-    const outcome = published((await publishBehind(writer, input)).outcome);
-    expect(outcome.price.toWire()).toBe('14.9900');
-    expect(outcome.detail).toBe('The price is $14.99, not the $13.99 of the preview.');
-    expect(await followOf(one.id)).toMatchObject({ appliedPrice: '14.9900', appliedCost: '11.0000' });
+    const writer = await holder(one, (tx) => syncCost(one.id, one.supplierServiceId, '100.0000', tx));
+    const { outcome, writes } = await publishBehind(writer, input);
+    expect(published(outcome).price.toWire()).toBe('100.0000');
+    expect(outcome.detail).toBe('The price is $100.00, not the $10.00 of the preview.');
+    expect(writes.service_group_prices).toBeUndefined();
   });
 
-  it('keeps a price typed while it waited, and writes no follow row', async () => {
+  it('keeps a price typed while it waited', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     const input = await preparedInput(t, one.id);
-    expect(input.price).toMatchObject({ mode: 'rule', replacesPrice: null });
+    expect(input.price).toMatchObject({ existingPrice: null });
     const retail = t.app.get(RetailPrices);
     const writer = await holder(one, async (tx) => {
       const quote = (await retail.quotes(tx, [one.id])).get(one.id)!;
-      await retail.set(tx, one.id, m('20'), { origin: { kind: 'manual' }, quote });
+      await retail.set(tx, one.id, m('20'), quote);
     });
     const outcome = published((await publishBehind(writer, input)).outcome);
-    expect(outcome).toMatchObject({ pricing: 'kept', priceWritten: false, detail: TYPED_SINCE_DETAIL });
+    expect(outcome).toMatchObject({ pricing: 'kept', detail: 'The price is $20.00, not the $10.00 of the preview.' });
     expect(outcome.price.toWire()).toBe('20.0000');
     expect(await retailOf(w, one.id)).toBe('20.0000');
-    expect(await followOf(one.id)).toBeUndefined();
   });
 
   it('holds the row to its commit: a sync that arrives after the lock waits, and the price comes from the cost locked', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     const input = await preparedInput(t, one.id);
     let sync!: Promise<void>;
@@ -1050,15 +874,13 @@ describe('ListingPublisher: the service row lock', () => {
       }),
     );
     await sync;
-    expect(outcome.price.toWire()).toBe('13.9900');
-    expect(await followOf(one.id)).toMatchObject({ appliedPrice: '13.9900', appliedCost: '10.0000' });
+    expect(outcome.price.toWire()).toBe('10.0000');
     const [row] = await (await db()).select().from(s.services).where(eq(s.services.id, one.id));
     expect(row!.effectiveCost).toBe('100.0000');
   });
 
   it('takes the service row before the listing row: waiting on the listing, it already holds the service', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     const input = await preparedInput(t, one.id);
     await insertListingRow(await db(), one.id, { slug: 'by-hand' });
@@ -1083,7 +905,6 @@ describe('ListingPublisher: the service row lock', () => {
 describe('ListingPublisher: the supplier links (supplyStates)', () => {
   it('one usable active link is enough, whichever link comes first: the state is ok and the row is published', async () => {
     const w = await world();
-    await createRule();
     for (const [name, spoil] of UNUSABLE) {
       for (const spoilFirst of [true, false]) {
         const one = await service(w);
@@ -1101,7 +922,6 @@ describe('ListingPublisher: the supplier links (supplyStates)', () => {
 
   it('every active link unusable is supplier_unavailable, and an inactive usable link does not count', async () => {
     const w = await world();
-    await createRule();
     const one = await service(w);
     await (await db()).update(s.suppliers).set({ status: 'disabled' }).where(eq(s.suppliers.id, one.supplierId));
     await insertSupplierLink(await db(), one.id, { credit: '10.0000', creditRate: '1', priority: 2, isActive: false });
@@ -1115,7 +935,6 @@ describe('ListingPublisher: the supplier links (supplyStates)', () => {
 
   it('supplies a service delivered from code stock by an available code, and refuses it out_of_stock with neither (decision 069)', async () => {
     const w = await world();
-    await createRule();
     const gift = await service(w, { values: { stockDelivery: true } });
     await (await db()).update(s.suppliers).set({ status: 'paused' }).where(eq(s.suppliers.id, gift.supplierId));
     expect((await supplyStates(await db(), [gift.id])).get(gift.id)).toBe('out_of_stock');
@@ -1135,7 +954,6 @@ describe('ListingPublisher: the supplier links (supplyStates)', () => {
 
   it('never counts the codes of a service that is not delivered from code stock', async () => {
     const w = await world();
-    await createRule();
     const plain = await service(w);
     await (await db()).update(s.suppliers).set({ status: 'paused' }).where(eq(s.suppliers.id, plain.supplierId));
     await insertInventoryCodes(await db(), plain.id, 2);
@@ -1172,69 +990,21 @@ describe('ListingPublisher: a service adopted into server since the preview (fea
     expect(adopted).toMatchObject({ before: { type: 'imei' }, after: { type: 'server' } });
     return adopted!;
   };
-  const SERVER_50 = { scope: 'type', serviceType: 'server', percent: '50', rounding: 'ends_99' } as const;
-
-  it('prices it by the rule of its new type, and says the price is not the one of the preview', async () => {
+  it('publishes it at its cost after the adoption: the type and the category do not price it (decision 083)', async () => {
     const w = await world();
-    await createRule();
-    const serverRule = await createRule(SERVER_50);
     const one = await service(w);
     const input = await preparedInput(t, one.id);
-    expect(input.price.rulePrice?.toWire()).toBe('13.9900');
     const adopted = await adopt(one.id);
     expect(adopted.categoryCreated).toBe(true);
-
-    // 10 x 1.50 = 15.00, then 15.99.
     const outcome = published(await publishOne(t, input));
-    expect(outcome).toMatchObject({
-      pricing: 'rule',
-      priceWritten: true,
-      detail: 'The price is $15.99, not the $13.99 of the preview.',
-    });
-    expect(outcome.price.toWire()).toBe('15.9900');
-    expect(await retailOf(w, one.id)).toBe('15.9900');
-    expect(await followOf(one.id)).toMatchObject({ ruleId: serverRule.id, appliedPrice: '15.9900' });
-    expect((await publishedAudits())[0]!.after).toMatchObject({ pricing: 'rule', ruleId: serverRule.id });
+    expect(outcome).toMatchObject({ pricing: 'cost', detail: null });
+    expect(outcome.price.toWire()).toBe('10.0000');
+    expect(await retailOf(w, one.id)).toBeNull();
     expect(await shopSlugs()).toEqual([input.slug]);
-  });
-
-  it('prices it by the rule of the server category it moved into, before the rule of its type', async () => {
-    const w = await world();
-    await createRule();
-    await createRule(SERVER_50);
-    const serverCategory = await insertCategory(await db(), { name: 'Carrier unlock', type: 'server' });
-    const categoryRule = await createRule({
-      scope: 'category',
-      categoryId: serverCategory,
-      percent: '40',
-      rounding: 'ends_99',
-    });
-    const one = await service(w);
-    const input = await preparedInput(t, one.id);
-    const adopted = await adopt(one.id);
-    expect(adopted).toMatchObject({ categoryCreated: false, after: { categoryId: serverCategory } });
-
-    // 10 x 1.40 = 14.00, then 14.99.
-    const outcome = published(await publishOne(t, input));
-    expect(outcome.detail).toBe('The price is $14.99, not the $13.99 of the preview.');
-    expect(outcome.price.toWire()).toBe('14.9900');
-    expect(await followOf(one.id)).toMatchObject({ ruleId: categoryRule.id, appliedPrice: '14.9900' });
-  });
-
-  it('refuses price_missing when no rule covers its new type or category', async () => {
-    const w = await world();
-    await createRule();
-    const one = await service(w);
-    const input = await preparedInput(t, one.id);
-    expect(input.price.rulePrice).not.toBeNull();
-    await adopt(one.id);
-    expect(await publishNothing(input)).toEqual(NO_RULE);
   });
 
   it('judges the server category it moved into: closed to the retail group is b2b_only, switched off is category_inactive', async () => {
     const w = await world();
-    await createRule();
-    await createRule(SERVER_50);
     const cases: Array<[Partial<typeof s.serviceCategories.$inferInsert>, RefusalReason]> = [
       [{ allowedGroupIds: [w.groups.standard] }, 'b2b_only'],
       [{ isActive: false }, 'category_inactive'],
@@ -1253,7 +1023,6 @@ describe('ListingPublisher: a service adopted into server since the preview (fea
 describe('ListingPublisher: concurrency', () => {
   it('against a staff create of the same service: one listing; the publisher skips or the staff call answers 409', async () => {
     const w = await world();
-    await createRule();
     for (let round = 0; round < 3; round += 1) {
       const one = await service(w);
       const input = await preparedInput(t, one.id);
@@ -1276,7 +1045,6 @@ describe('ListingPublisher: concurrency', () => {
 
   it('against a staff disable of the service: either published then disabled, or refused with nothing written', async () => {
     const w = await world();
-    await createRule();
     for (let round = 0; round < 3; round += 1) {
       const one = await service(w);
       const input = await preparedInput(t, one.id);
@@ -1289,14 +1057,13 @@ describe('ListingPublisher: concurrency', () => {
         expect(await listingOf(one.id)).toBeDefined();
       } else {
         expect(outcome).toMatchObject({ result: 'refused', reason: 'service_disabled' });
-        expect(await publishTrace(await db(), one.id)).toEqual({ listings: [], prices: [], follows: [] });
+        expect(await publishTrace(await db(), one.id)).toEqual({ listings: [], prices: [] });
       }
     }
   });
 
-  it('against a supplier sync raising the costs inside the limit: no deadlock, each price the rule price of the cost it committed against', async () => {
+  it('against a supplier sync raising the costs: no deadlock, each price the cost it committed against, no price written', async () => {
     const w = await world();
-    await createRule();
     const first = await service(w);
     // Five more services of the same supplier.
     const ids = [first.id];
@@ -1333,11 +1100,9 @@ describe('ListingPublisher: concurrency', () => {
     const outcomes = await Promise.all([...inputs.map((input) => publishOne(t, input)), sync]);
     for (const [index, id] of ids.entries()) {
       const outcome = published(outcomes[index] as PublishOutcome);
-      const follow = await followOf(id);
-      // The price and the cost it was worked out from agree: 13.99 at 10.00, 14.99 at 11.00 (the floor is the cost, 10.00 or 11.00).
-      expect(['10.0000', '11.0000']).toContain(follow!.appliedCost);
-      expect(outcome.price.toWire()).toBe(follow!.appliedCost === '10.0000' ? '13.9900' : '14.9900');
-      expect(outcome.price.cmp(m(follow!.appliedCost))).toBeGreaterThanOrEqual(0);
+      // The cost before the sync or after it, whichever the publish locked; never a price row.
+      expect(['10.0000', '11.0000']).toContain(outcome.price.toWire());
+      expect(await retailOf(w, id)).toBeNull();
     }
   });
 });

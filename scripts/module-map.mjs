@@ -80,7 +80,8 @@ export const modules = [
       'client_groups', 'service_categories', 'services', 'service_fields', 'service_options', 'service_group_prices',
       'service_client_prices', 'pricing_rules', 'inventory_codes', 'tac_catalog',
     ],
-    // Feature 31 (decision 040): the retail price rules, the record of which retail prices follow them, and what the follow pass did.
+    // Feature 31 (decision 040): the retail price rules, the record of which retail prices follow them, and what the follow pass did;
+    // read and written by nothing since decision 083 (emptied or soft-deleted by migration 0077), kept for a later contract release.
     additionalTables: ['listed_prices', 'retail_price_rules', 'retail_price_follows', 'retail_price_changes'],
     retiredTables: [],
     rows: [

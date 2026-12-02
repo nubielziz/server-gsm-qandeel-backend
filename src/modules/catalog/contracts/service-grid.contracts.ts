@@ -1,5 +1,6 @@
 // Route contracts of the console's service page beyond the map (decision 063, scripts/map-additions/47.mjs): the price grid (one read of
-// the figures of a page of services: cost, base, shop and per-group prices with their margins) and the stored order of services.
+// the figures of a page of services: cost, base, shop and per-group prices with their margins) and the stored order of services. Decision
+// 083: `allowBelowCost` on the grid row, and the shop price source is `manual` or `null`.
 import { z } from 'zod';
 import { defineRoute, listQuery, zId, zMoney, zSignedMoney } from '../../../common/contract';
 import { SERVICE_TYPES } from '../db/schema';
@@ -52,16 +53,27 @@ const GridRow = z.object({
   basePrice: zMoney,
   baseMargin: zSignedMoney.nullable().describe('`basePrice` minus the cost; `null` when the cost is not on record.'),
   floorPrice: zMoney.describe(
-    'The effective cost, the lowest price a merchant is charged (decision 081); 0.0001 when the service costs nothing.',
+    'The effective cost, the lowest price a merchant is charged (decision 081); 0.0001 when the service costs nothing or while ' +
+      '`allowBelowCost` is on (decision 083).',
   ),
   belowFloor: z.boolean(),
-  retailPrice: zMoney.nullable().describe('The shop price (net USD before VAT); `null` when the service has none.'),
-  retailPriceSource: z
-    .enum(['rule', 'manual'])
+  allowBelowCost: z
+    .boolean()
+    .describe(
+      'Clearance (decision 083): while on, every price of the service may be under the cost (the floor is `0.0001`); only an Owner ' +
+        'changes it (`PATCH /admin/services/:id`).',
+    ),
+  retailPrice: zMoney
     .nullable()
     .describe(
-      '`rule` when the shop price follows a retail price rule, `manual` when a person typed it, `null` without a shop price: ' +
-        'the words of the service rows (decision 060).',
+      'The shop price staff typed (net USD before VAT); `null` when nothing is typed: the shop sells at `cost` (decision 083).',
+    ),
+  retailPriceSource: z
+    .enum(['manual'])
+    .nullable()
+    .describe(
+      '`manual` when a person typed the shop price, `null` when nothing is typed: the words of the service rows (decisions 060 ' +
+        'and 083).',
     ),
   retailMargin: zSignedMoney
     .nullable()
@@ -85,6 +97,7 @@ const GRID_ROW_EXAMPLE = {
   baseMargin: '3.7800',
   floorPrice: '13.5000',
   belowFloor: false,
+  allowBelowCost: false,
   retailPrice: '25.9900',
   retailPriceSource: 'manual',
   retailMargin: '12.4900',

@@ -16,8 +16,10 @@ export interface PricedService {
   readonly categoryId: number;
   readonly categoryName: string;
   readonly basePrice: Money;
-  /** The effective cost (RESOLUTIONS catalog-1): no price goes under it (decision 081). */
+  /** The effective cost (RESOLUTIONS catalog-1): no price goes under it (decision 081) unless the service is on clearance. */
   readonly effectiveCost: Money;
+  /** Clearance (decision 083): the floor is the least amount, so a price under the cost is never lifted to it. */
+  readonly allowBelowCost: boolean;
 }
 
 /** What the resolver needs to know about a merchant group. */
@@ -232,8 +234,8 @@ function ruleNote(rule: PricingRuleInput): string {
  *
  * Why: user rule 8 and RESOLUTIONS catalog-4, step by step: a client price wins, else a group price, else the base price; one
  * pricing rule (margin adds, discount and promo subtract) and the group discount adjust a price that no fixed price decided;
- * the result is rounded half-up to cents; the rule's own rounding follows; then the floor (the effective cost, decision 081)
- * clamps it. Fixed prices skip the rule, the discount and both roundings. Every step is reported in the order and with the
+ * the result is rounded half-up to cents; the rule's own rounding follows; then the floor (the effective cost, decision 081; the
+ * least amount while the service is on clearance, decision 083) clamps it. Fixed prices skip the rule, the discount and both roundings. Every step is reported in the order and with the
  * ids the console's trace draws.
  *
  * @param input the service, group, fixed prices, rules and the moment
@@ -360,7 +362,7 @@ export function resolveServicePrice(input: ResolveInput): PriceResolution {
   }
 
   const rawPrice = Money.of(raw.toFixed(4));
-  const floor = floorPrice(service.effectiveCost);
+  const floor = floorPrice(service.effectiveCost, service.allowBelowCost);
   const clamped = rawPrice.cmp(floor) < 0;
   const price = clamped ? floor : rawPrice;
   const margin = price.sub(service.effectiveCost);

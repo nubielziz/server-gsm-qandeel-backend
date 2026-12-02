@@ -1,5 +1,5 @@
-// PublishFromQuickAdd: the storefront's side of the Quick add hand-over (feature 31, decision 040, plan 31 section 6.3): makes the one
-// automatic publish run of a Quick add run that asked to publish, and prepares it in the same job.
+// PublishFromQuickAdd: the storefront's side of the Quick add hand-over (feature 31, plan 31 section 6.3; decision 083): makes the one
+// automatic publish run of a Quick add run that created active services, and prepares it in the same job.
 import { Inject, Injectable } from '@nestjs/common';
 import { CLOCK, type Clock } from '../../../../common/clock';
 import { DbService } from '../../../../infra/db';
@@ -11,7 +11,7 @@ import { type PublishPrepareOutcome, PublishPreparer } from './publish-preparer'
 export interface QuickAddHandOver {
   /** The `supplier_import_runs` row that ended. */
   readonly quickAddRunId: number;
-  /** The staff member who started the Quick add (they held `storefront:publish`), or `null`. */
+  /** The staff member who started the Quick add (recorded as `requested_by`; no `storefront:publish` is needed, decision 083), or `null`. */
   readonly requestedBy: number | null;
   /** Whether the publish switches the listings on. */
   readonly listed: boolean;
@@ -23,14 +23,14 @@ export type PublishFromQuickAddOutcome = PublishPrepareOutcome | 'exists';
 /**
  * Makes and prepares the publish run of a finished Quick add run.
  *
- * Why: plan 31 section 6.3, the owner's "one step from Quick add": the services a Quick add created are named, priced and, for the ready
- * rows, published without another click. The run is `auto` (its apply starts when the preview closes with a row ticked) and `source =
- * quick_add`; the hard flags keep every doubtful name out until a person ticks it, and the run switch takes the whole run off the shop. The
- * staff member who started the Quick add held `storefront:publish` (checked at the start); the worker acts as `system` and records them as
- * `requested_by`.
+ * Why: plan 31 section 6.3 and decision 083 (the owner's one Active switch): the active services a Quick add created are named and, for
+ * the ready rows, published at their cost without another click. The run is `auto` (its apply is always queued when the preparation
+ * closes) and `source = quick_add`; a row with a hard flag or a blocking reason is not published and ends `skipped` with its reason, which
+ * the service's `publishFailure` shows. No permission beyond starting the Quick add is checked (decision 083: `storefront:publish` is not
+ * needed); the worker acts as `system` and records the staff member who started it as `requested_by`.
  *
- * Side effects: inserts one `listing_publish_runs` row, then everything {@link PublishPreparer.run} writes (its rows, and for a run with a
- * row ticked the apply event and the start audit row by `system`). Nothing is written when the Quick add run already has its publish run.
+ * Side effects: inserts one `listing_publish_runs` row, then everything {@link PublishPreparer.run} writes (its rows, the apply event and
+ * the start audit row by `system`). Nothing is written when the Quick add run already has its publish run.
  *
  * @see docs/briefs/31-bulk-publish.md (section 6.3)
  * @see docs/queues.md (imports)
@@ -50,8 +50,8 @@ export class PublishFromQuickAdd {
    * nothing and does nothing more; the first delivery's preparer claims its run once.
    *
    * @param handOver the Quick add run and what it asked for
-   * @returns `exists` when the Quick add run already had its run; else how the preparation ended (`draft` when no row is ticked, `queued`
-   *   when the automatic apply was asked for)
+   * @returns `exists` when the Quick add run already had its run; else how the preparation ended (`queued`: the automatic apply was asked
+   *   for)
    * @throws {Error} what the preparer threw after it closed the run `failed`; a database error of the insert
    */
   async run(handOver: QuickAddHandOver): Promise<PublishFromQuickAddOutcome> {

@@ -31,7 +31,7 @@ Everything a supplier says is untrusted text and is cleaned and bounded where th
 
 ## Dispatch, poll and sync
 
-See `docs/queues.md` (`supplier-dispatch`, `supplier-poll`, `supplier-sync`). In short: the dispatch job claims the order with a guarded update before the call and never sends twice; the claim moves it to the dispatch state `dispatching` with `sent_at` (decision 044), so the actions that would change it wait for the answer (`409 ALREADY_SENT`), and the answer applies only to its own claim; a REFERENCEID gives `sent`, a refusal, a timeout or no eligible link gives `needs_attention` with the reason and the hold kept (an order of a service delivered from code stock with no usable supplier reads "No codes in stock and no supplier: deliver it by hand.", `noLinkReason`, decision 069); nothing is re-sent automatically. An acceptance that arrives after the order moved on is recorded in its own transaction (the reference where the order has none, a `review` line, a waiting order moved to `needs_attention`, an error log line and an error report); so is one whose own answer could not be recorded (the order keeps its claim and the original error fails the job), and a call log row that cannot be written is logged and reported without stopping the answer (`writeCallLogSafely`, decision 051). Limits that cannot be read (`SupplierThrottle.admit` answers `unavailable`) count as a busy supplier: the queue retries and the last attempt stops the order in `needs_attention`. The `dispatch_sweep` (maintenance queue, every minute, `DispatchSweep`) moves an order `dispatching` for longer than its supplier's timeout plus 2 minutes to `needs_attention`, and asks again, through the outbox, for a `pending` order whose dispatch request was lost (`DispatchRequests` tells whether a request is still live; at most 3 times, never after 24 hours; an order that never had a request is left alone). One order that cannot be moved does not stop the others: the sweep moves the rest, then throws one error with the counts, so the run is recorded as failed. Choosing another supplier with `change-supplier` always forgets the old reference, and a poll or fetch answer applies only while the order still names the supplier and reference it was asked about. The automatic dispatch never fails over to a link that costs more than the price charged (user rule 9, B117 (6)); a staff `dispatch` or `change-supplier` may (the `supplier_changed` event records `costAbovePrice`). The poll tick (every minute) finds the sent orders that are due and queues a `poll` job each; STATUS 4 completes the order, STATUS 3 rejects it. `price_sync` (every 15 minutes) and `balance_check` (every 30 minutes) go through every supplier that is not disabled; staff's `POST /admin/suppliers/:id/sync` runs the same sync in the worker and waits for its counts (`504 SUPPLIER_TIMEOUT` after `timeout_ms + 5 s`).
+See `docs/queues.md` (`supplier-dispatch`, `supplier-poll`, `supplier-sync`). In short: the dispatch job claims the order with a guarded update before the call and never sends twice; the claim moves it to the dispatch state `dispatching` with `sent_at` (decision 044), so the actions that would change it wait for the answer (`409 ALREADY_SENT`), and the answer applies only to its own claim; a REFERENCEID gives `sent`, a refusal, a timeout or no eligible link gives `needs_attention` with the reason and the hold kept (an order of a service delivered from code stock with no usable supplier reads "No codes in stock and no supplier: deliver it by hand.", `noLinkReason`, decision 069); nothing is re-sent automatically. An acceptance that arrives after the order moved on is recorded in its own transaction (the reference where the order has none, a `review` line, a waiting order moved to `needs_attention`, an error log line and an error report); so is one whose own answer could not be recorded (the order keeps its claim and the original error fails the job), and a call log row that cannot be written is logged and reported without stopping the answer (`writeCallLogSafely`, decision 051). Limits that cannot be read (`SupplierThrottle.admit` answers `unavailable`) count as a busy supplier: the queue retries and the last attempt stops the order in `needs_attention`. The `dispatch_sweep` (maintenance queue, every minute, `DispatchSweep`) moves an order `dispatching` for longer than its supplier's timeout plus 2 minutes to `needs_attention`, and asks again, through the outbox, for a `pending` order whose dispatch request was lost (`DispatchRequests` tells whether a request is still live; at most 3 times, never after 24 hours; an order that never had a request is left alone). One order that cannot be moved does not stop the others: the sweep moves the rest, then throws one error with the counts, so the run is recorded as failed. Choosing another supplier with `change-supplier` always forgets the old reference, and a poll or fetch answer applies only while the order still names the supplier and reference it was asked about. The automatic dispatch never fails over to a link that costs more than the price charged (user rule 9, B117 (6)), except for an order of a service on clearance (`allow_below_cost`, decision 083: sold under the cost on purpose, so the first usable link takes it; `dispatchFactsOf`); a staff `dispatch` or `change-supplier` may (the `supplier_changed` event records `costAbovePrice`). The poll tick (every minute) finds the sent orders that are due and queues a `poll` job each; STATUS 4 completes the order, STATUS 3 rejects it. `price_sync` (every 15 minutes) and `balance_check` (every 30 minutes) go through every supplier that is not disabled; staff's `POST /admin/suppliers/:id/sync` runs the same sync in the worker and waits for its counts (`504 SUPPLIER_TIMEOUT` after `timeout_ms + 5 s`).
 
 ### The cancel window (decision 075)
 
@@ -68,7 +68,7 @@ Cost basis (user rule 9): no route sets `credit_rate` (it stays 1), so a supplie
 a run `queued` whose newest `supplier.quick_add` request has had no live job for 10 minutes gets the event again
 (`QuickAddOutbox.requested` with `reconcile: true`), under the run's lock while it is still `queued`, at most three times. Then nothing is
 written: the run reads as stalled and staff start it again (the start closes the old run, so its late job claims nothing). The hand-over
-to the bulk publish (`supplier.quick_add_done`) is not asked for again: the Quick add progress offers to prepare the preview by hand.
+to the shop (`supplier.quick_add_done`) is not asked for again; a stalled publish run is taken up by the storefront's own pass (decision 083).
 
 ## Public API (`index.ts`)
 
@@ -84,7 +84,7 @@ Only this module reads and writes these 5 tables (`scripts/module-map.mjs`; `sup
 | `supplier_services` | A copy of a supplier's services after a sync. |
 | `service_supplier_links` | Links your service to a supplier service, in priority order. `import_run_id` (feature 31) names the quick add run that created the service. |
 | `supplier_api_logs` | A log of every request sent to a supplier. |
-| `supplier_import_runs` | The record of one quick add (feature 26): scope, counts, progress and heartbeat; one live run per supplier. `publish_mode` (feature 31) says whether it also puts what it creates on the shop. |
+| `supplier_import_runs` | The record of one quick add (feature 26): scope, counts, progress and heartbeat; one live run per supplier. `publish_mode` (feature 31) says whether it also puts what it creates on the shop (decision 083: `listed` for active services, `none` for disabled ones). |
 
 ## Routes
 
@@ -103,7 +103,7 @@ Only this module reads and writes these 5 tables (`scripts/module-map.mjs`; `sup
 | `POST /admin/suppliers/:id/sync` | staff-permission · `suppliers:update` | Sync services and balance now (through the worker). | 6 |
 | `GET /admin/suppliers/:id/services` | staff-permission · `suppliers:read` | The supplier's services after syncing; filters `imported`, `remoteGroup`, `type`, `isAvailable` (the last three: feature 26, B215). | 6 |
 | `POST /admin/suppliers/:id/import/preview` | staff-permission · `catalog:create` | Preview the import: new, matching and changed services with the suggested price. With `status` or `categoryId` (decision 063) every item also says the `status` and `category` a new service would get. | 6 |
-| `POST /admin/suppliers/:id/import` | staff-permission · `catalog:create` | Import the selected items as services, fields and links; `createdServiceIds` names the services the call created, in creation order, `[]` when it created none; it is always sent (decision 060). Optional `status` (`active` or `disabled`) and `categoryId` (a category of the type of every new service, else `422` on `categoryId` naming the supplier services that do not fit) say what the new services become (decision 063). | 6 |
+| `POST /admin/suppliers/:id/import` | staff-permission · `catalog:create` | Import the selected items as services, fields and links; `createdServiceIds` names the services the call created, in creation order, `[]` when it created none; it is always sent (decision 060). The services a call created active go on the shop by themselves: one automatic publish run of them per call, made in the import's transaction through the catalog's `ShopHandOver` (decision 083). Optional `status` (`active` or `disabled`) and `categoryId` (a category of the type of every new service, else `422` on `categoryId` naming the supplier services that do not fit) say what the new services become (decision 063). | 6 |
 | `GET /admin/suppliers/:id/service-groups` | staff-permission · `suppliers:read` | The supplier's service groups with counts, and its latest quick add (beyond the map, B214). | 26 |
 | `POST /admin/suppliers/:id/quick-add` | staff-permission · `catalog:create` | Quick add: add the supplier's services by group, or all of them, in the background (`202`; beyond the map, B214). | 26 |
 | `GET /admin/suppliers/:id/quick-add/:runId` | staff-permission · `suppliers:read` | The state and progress of a quick add (beyond the map, B214). | 26 |
@@ -142,7 +142,7 @@ Staff permissions the routes need: `suppliers:read`, `suppliers:create`, `suppli
 
 ## Events
 
-Outbox events produced: `supplier.quick_add` (queue `imports`, job `supplier_quick_add`, payload `{ runId, supplierId }`, aggregate `supplier_import_runs`; `QuickAddOutbox`, written by `POST /admin/suppliers/:id/quick-add`) and `supplier.quick_add_done` (feature 31: payload `{ runId, supplierId, requestedBy, listed }`, aggregate `supplier_import_runs`; written by the transaction that closes a run that asked to publish and created services; its route and job `publish_from_quick_add` belong to the storefront). Consumed: `order.dispatch_requested` (queue `supplier-dispatch`, payload `{ orderId }`, written by the orders module) and `supplier.quick_add` (queue `imports`, `QuickAddProcessor` in the worker). Audit phrases written (the console prints `<actor> <action> <entityLabel>`): `added supplier`, `edited supplier`, `paused supplier`, `resumed supplier`, `disabled supplier`, `enabled supplier`, `deleted supplier`, `tested connection to`, `synced services from`, `imported services from`, `started quick add from` (the staff member, when the run is queued), `quick added services from` (the system, when the run ends), `changed supplier links of` (entity `service`), `adopted the supplier's input` and `made the supplier's required fields required` (entity `service`, the system, by the sync: feature 33), and on orders `dispatched order`, `changed supplier of`, `fetched supplier result of`.
+Outbox events produced: `supplier.quick_add` (queue `imports`, job `supplier_quick_add`, payload `{ runId, supplierId }`, aggregate `supplier_import_runs`; `QuickAddOutbox`, written by `POST /admin/suppliers/:id/quick-add`) and `supplier.quick_add_done` (feature 31: payload `{ runId, supplierId, requestedBy, listed }`, aggregate `supplier_import_runs`; written by the transaction that closes a run that created active services, `listed` always `true` since decision 083; its route and job `publish_from_quick_add` belong to the storefront). Consumed: `order.dispatch_requested` (queue `supplier-dispatch`, payload `{ orderId }`, written by the orders module) and `supplier.quick_add` (queue `imports`, `QuickAddProcessor` in the worker). Audit phrases written (the console prints `<actor> <action> <entityLabel>`): `added supplier`, `edited supplier`, `paused supplier`, `resumed supplier`, `disabled supplier`, `enabled supplier`, `deleted supplier`, `tested connection to`, `synced services from`, `imported services from`, `started quick add from` (the staff member, when the run is queued), `quick added services from` (the system, when the run ends), `changed supplier links of` (entity `service`), `adopted the supplier's input` and `made the supplier's required fields required` (entity `service`, the system, by the sync: feature 33), and on orders `dispatched order`, `changed supplier of`, `fetched supplier result of`.
 
 ## Jobs and schedules
 
@@ -280,20 +280,20 @@ order; the supplier's newest run rides along as `latestRun`), `POST .../quick-ad
   `jobs/quick-add.processor.ts`, `contracts/quick-add.contracts.ts`, `controllers/quick-add.controller.ts`. `GET .../services` gained
   the filters `remoteGroup`, `type` (exact text) and `isAvailable` (B215).
 
-### Quick add also publishes (feature 31, decision 040, plan 31 sections 4.3, 5.5 and 6.3)
+### Quick add also publishes (feature 31, decisions 040 and 083, plan 31 sections 4.3 and 6.3)
 
-- **The body** takes `publish?: { listed: boolean }`. The run stores `publish_mode` (`none`, `listed`, `unlisted`) and every run view
-  carries it as `publish` (also inside `service-groups.latestRun`). A staff member without `storefront:publish` gets `403 FORBIDDEN`
-  naming it (the controller checks with `grants`; the route's own permission stays `catalog:create`). `422` on `publish`: code
-  `needs_active` when `serviceStatus` is `disabled` ("Services added switched off cannot go on the shop."), code `no_rule` when no retail
-  price rule is active ("Set a retail pricing rule first."). Both are decided before the first write.
+- **The body** still takes `publish?: { listed: boolean }` (checked for its shape), and decision 083 ignores it: a run whose services start
+  `active` always hands them to the shop, switched on, with no `storefront:publish` check and no `needs_active` refusal. The run stores
+  `publish_mode` from its `serviceStatus` (`publishModeFor`: `listed` for `active`, `none` for `disabled`; `unlisted` only on older runs);
+  the audit row of its close names it. No run view carries it any more (the console stopped reading `publish`, decision 083). The shop
+  sells the published services at their cost.
 - **What a run made.** `createImportedService` passes the run's id to `insertFirstLink`, which writes `service_supplier_links.import_run_id`:
   the exact record of what the run created (the storefront's scope `quickAddRun` reads it through the catalog). `replaceChain` keeps the
   `import_run_id` of a link that stays, or saving a chain would drop the service from its run.
-- **The hand-over.** A run that asked to publish and has `created_count > 0` writes `supplier.quick_add_done` (ids and `listed` only) in the
-  transaction that closes it: the runner's `close` (succeeded or failed) and the start that closes a stalled run. The storefront's
-  `publish_from_quick_add` job makes the one automatic publish run of it and prepares it; the suppliers module never imports the storefront.
-  A run that created nothing, or did not ask, writes no event.
+- **The hand-over.** A run whose services start `active` and has `created_count > 0` (`handsOver`) writes `supplier.quick_add_done` (ids and
+  `listed: true` only) in the transaction that closes it: the runner's `close` (succeeded or failed) and the start that closes a stalled run.
+  The storefront's `publish_from_quick_add` job makes the one automatic publish run of it and prepares it; the suppliers module never
+  imports the storefront. A run that created nothing, or whose services start switched off, writes no event.
 
 ## Import options: the state and the category of the new services (decision 063, B242)
 
@@ -319,8 +319,11 @@ before (the preview items carry no new field, the audit row has no new key).
   the supplier's group by the same lookups as its `create` (the group text, then its cleaned name, by type and name ignoring case), else the
   cleaned name the import makes a category under, with `id` `null`. Both are `null` for an item the import would not create. The same
   `422`s as the import.
-- **Not done here:** the quick add takes no category (a group is its own unit there), and nothing is published: the console reads
-  `createdServiceIds` for that (decision 060).
+- **Not done here:** the quick add takes no category (a group is its own unit there).
+- **The shop (decision 083).** The services a call created `active` are handed to the shop in the import's transaction:
+  `ShopHandOver.servicesAdded` (the catalog's port, filled by the storefront) inserts one automatic publish run of them (scope `services`)
+  and its outbox event, so each call makes exactly one run; the controller passes the staff member, whom the run names (`requested_by`).
+  Services created `disabled` wait for their switch: switching one on hands it over then.
 
 ## Audit resolutions
 

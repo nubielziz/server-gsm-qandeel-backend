@@ -411,7 +411,8 @@ describe('POST /store/v1/checkout-sessions', () => {
       999_999,
       await mk({ status: 'disabled' }),
       await mk({ status: 'disabled', archivedAt: new Date('2026-01-01T00:00:00.000Z') }),
-      await mk({}, { priced: false }),
+      // Decision 083: unpriced is no typed price and no cost (with a cost the shop sells at it).
+      await mk({ cost: '0', effectiveCost: '0' }, { priced: false }),
       await mk({}, { categoryId: b2b[0]!.id }),
       // catalog-3: a service with a retail price but no switched-on `service_listings` row is not public, so it cannot be bought
       // by guessing its id.

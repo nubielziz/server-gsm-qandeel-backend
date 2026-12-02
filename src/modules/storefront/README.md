@@ -39,14 +39,13 @@ tables).
 
 - **What is public** (`application/storefront-catalog.service.ts`): a listing is public only when `is_listed` is on AND its service is
   one the catalog says the retail group may buy (live, `active`, in an active category whose allowed groups are empty or include the
-  retail group: catalog's `StorefrontServices`, the merchant catalog's visibility rule, catalog-3) AND staff priced it for the
-  retail group (a `service_group_prices` row: without it the shop would fall back to the B2B base price, which is not a retail
-  price). `StorefrontQuotes.listedSellable` is the one rule behind the list, the page and the checkout:
+  retail group: catalog's `StorefrontServices`, the merchant catalog's visibility rule, catalog-3) AND it has a shop price (decision 083:
+  the price staff typed for the retail group, else its effective cost; never the B2B base price; a service with neither is not sold). `StorefrontQuotes.listedSellable` is the one rule behind the list, the page and the checkout:
   sellable for the retail group AND its one `service_listings` row with `is_listed` on, so an unlisted service cannot be
   bought by guessing its id. The search asks the same `listedServiceIds`, so what it shows and what can be bought agree. The list's total is exact (the sellable ids go into the SQL). Nothing staff-only is ever sent: no cost, supplier, floor,
   `locked` flag or supplier field name.
-- **The price** (`application/storefront-quotes.ts`, `domain/retail-quote.ts`): the retail price staff set for the `b2c_retail` group,
-  lifted to the storefront floor, as net USD. The floor is the one catalog's `RetailPrices.quotes` works out, the effective
+- **The price** (`application/storefront-quotes.ts`, `domain/retail-quote.ts`): the shop price of `RetailQuote.shopPrice` (the retail price
+  staff typed for the `b2c_retail` group, else the effective cost, decision 083), lifted to the storefront floor, as net USD. The floor is the one catalog's `RetailPrices.quotes` works out, the effective
   cost (catalog-12, b2c-7, decision 081: no 1.10 x base price and no minimum profit): the same function the console's listing admin
   shows, so the console, the public list, the service page and the checkout never disagree. Tax is the window of the buyer's country
   at the moment (`StorefrontMoney.taxInForce`, rounded half up to cents like the demo's `taxFor`; no country or no window means no
@@ -98,7 +97,7 @@ routes; it needs the database) and `StorefrontContentModule` (the admin and publ
 app built without one leaves it out, like `CatalogAdminModule`). Other modules import only `src/modules/storefront/index.ts` (lint
 rule `gsm/module-boundaries`); the customers module prices and locks a checkout session with these.
 
-Cross-module calls: catalog's `RetailPrices` and `RetailPricing` (feature 31: the rule of a service and its price) (the retail price, the storefront floor, the service lock; the console's listings and
+Cross-module calls: catalog's `RetailPrices` (the shop price, the storefront floor, the service lock; the console's listings and
 the public prices both use it), `StorefrontServices`, `CatalogPriceVersion`, money's `StorefrontMoney`, platform's `AuditService`
 and `SettingsService`, identity's `CurrentStaff`. The reads of `services`, `service_categories`, `client_groups`, `orders` and
 `consent_records` are plain selects in one file with a note (`infra/foreign-reads.repository.ts`); the retail price is only
@@ -126,10 +125,10 @@ Only this module reads and writes these tables (`scripts/module-map.mjs`); other
 
 | Route | Permission | What it does |
 |---|---|---|
-| `GET /admin/service-listings` | `storefront:read` | Listings with the service join, retail price (and, feature 31, `retailPriceSource`, `retailPriceRule`, `retailPriceWaiting`), storefront floor, margin, 30-day storefront sales (`orders30d`, `revenue30d`: the non-rejected orders of the shop's door, `orders.source = 'store'`, whatever rank the buyer holds now, decision 064), the lock and the content fields (no Markdown bodies); filters `isListed`, `locked`, `isFeatured`; sorts include `listedAt`, `sort`. |
+| `GET /admin/service-listings` | `storefront:read` | Listings with the service join, the typed retail price with `retailPriceSource` (`manual`, or `null`: the shop sells at the cost, decision 083), storefront floor, margin, 30-day storefront sales (`orders30d`, `revenue30d`: the non-rejected orders of the shop's door, `orders.source = 'store'`, whatever rank the buyer holds now, decision 064), the lock and the content fields (no Markdown bodies); filters `isListed`, `locked`, `isFeatured`; sorts include `listedAt`, `sort`. |
 | `GET /admin/service-listings/:id` | `storefront:read` | One listing with `descriptionMd` and `requirementsMd`. |
 | `POST /admin/service-listings` | `storefront:create` | A service on the storefront, not on the site yet, with optional content (`LISTING_EXISTS`: the service already has a listing, or the slug is taken; `LISTING_LOCKED`). |
-| `PATCH /admin/service-listings/:id` | `storefront:update` | The "On the site" switch, the retail price (floor 422, `SERVICE_DISABLED`, `LISTING_LOCKED`; feature 31: `retailPricing: 'rule'` prices by the retail price rule and follows it, 422 on `retailPricing` `conflict`, `no_rule`, `no_cost`; a typed price stops following) and the content: title, slug (`LISTING_EXISTS` on `slug`), summary, description, requirements, delivery note, SEO, brand, carrier, country, featured, position. Switching on also needs `storefront:publish`; `retailPrice` and `retailPricing` also need `pricing:update` (decision 046). An `isListed` equal to what the listing holds writes nothing for the switch (decision 074: no audit row, `listedAt` kept, no search signal of its own); the answer is still `200`. |
+| `PATCH /admin/service-listings/:id` | `storefront:update` | The "On the site" switch, the retail price (floor 422, `SERVICE_DISABLED`, `LISTING_LOCKED`; the floor is `0.0001` while the service is on clearance, decision 083; `retailPrice: null` removes the typed price, so the shop sells at the cost again, audited `changed retail price of`; nothing typed: nothing changes) and the content: title, slug (`LISTING_EXISTS` on `slug`), summary, description, requirements, delivery note, SEO, brand, carrier, country, featured, position. Switching on also needs `storefront:publish`; `retailPrice` also needs `pricing:update` (decision 046). An `isListed` equal to what the listing holds writes nothing for the switch (decision 074: no audit row, `listedAt` kept, no search signal of its own); the answer is still `200`. |
 | `POST /admin/service-listings/:id/image` | `storefront:update` | (22) Multipart part `file`: a JPEG, PNG or WebP of at most 2 MiB, 200 to 4096 px, checked and cleaned by `PublicImages`; becomes the picture of the service. `422` on `file` with the refusal code, `413` over 2 MiB. Audited `uploaded image for`. |
 | `DELETE /admin/service-listings/:id/image` | `storefront:update` | (22) Removes the picture of the service (`204`, also when there was none); the file stays. Audited `removed image of`. |
 | `GET /admin/content-pages` | `storefront:read` | Static pages and blog posts; filters `kind` (repeatable), `status`; `q` over title and slug. |
@@ -160,16 +159,13 @@ Only this module reads and writes these tables (`scripts/module-map.mjs`); other
 
 ## Rules built
 
-- **Retail price and floor** (b2c-7, catalog-12): `floorPrice` = the effective cost (decision 081) from `RetailPrices.quotes`, the same function the group-price page uses for its retail row; `service.cost` is
+- **Retail price and floor** (b2c-7, catalog-12): `floorPrice` = the effective cost (decision 081; `0.0001` on clearance, decision 083) from `RetailPrices.quotes`, the same function the group-price page uses for its retail row; `service.cost` is
   the effective cost, so cost, `marginPct` and `floorPrice` agree. `retailPrice` is the retail group row of `service_group_prices`
   (it belongs to the service and its one listing). A price of zero or less, or under the floor, is 422 on `retailPrice`.
-- **Typed or following** (feature 31, decision 040, B229): every write goes through catalog's `RetailPrices.set` with its origin: a
-  typed `retailPrice` is `manual` (the service stops following a rule); `retailPricing: 'rule'` reads `RetailPricing.targets` under
-  the service lock and writes the rule price of now with the origin `rule` (the price then follows the rule: catalog's follow pass).
-  The refusals (`conflict` with `retailPrice`, `no_rule`, `no_cost`, `LISTING_LOCKED`) come before the first write; the
-  audit row `changed retail price of` adds `pricing: 'rule'`, the rule id and the cost. Each row says `retailPriceSource` (`rule`,
-  `manual`, or `null` without a price), `retailPriceRule` (`{ id, label }` of the rule a following price came from, also after the
-  rule was deleted) and `retailPriceWaiting` (a proposal for the price waits for staff), read with `RetailPrices.sources` for the page.
+- **Typed, or the cost** (decision 083): every write goes through catalog's `RetailPrices.set` with the quote read under the service
+  lock; the refusals (`LISTING_LOCKED`, the floor) come before the first write and the audit row is `changed retail price of`. Each row
+  says `retailPriceSource`: `manual` for a typed price, `null` without one (the shop then sells at the cost). The shop price rules of
+  feature 31 (`retailPricing: 'rule'`, `retailPriceRule`, `retailPriceWaiting`) are gone.
 - **Locked** (B53): the service's category lists groups and the retail group is not among them ("B2B only ..."), or the service is
   not active ("Service disabled"). Create is 409 `LISTING_LOCKED`; switching a disabled service on is `SERVICE_DISABLED` (checked
   first), a B2B-only one `LISTING_LOCKED`; pricing a locked service is `LISTING_LOCKED`; switching off is always allowed. The SQL
@@ -330,20 +326,18 @@ unchanged) instead of deleting it, and migration 0037 keeps `legal_documents.loc
   not `en`; `acceptedCount` is its consents) and `GET /admin/legal-documents/:id` (its text). `/store/v1/config`, `/store/v1/pages/<type>`
   and the checkout consents read the version in force, which is English. Evidence packs and the data export print type and version only.
 
-## Feature 31: bulk publish (`publish/`, decision 040, `docs/briefs/31-bulk-publish.md`)
+## Feature 31: the automatic publish (`publish/`, decisions 040 and 083, `docs/briefs/31-bulk-publish.md`)
 
-Staff put services on the shop in bulk: a **draft** kept on the server (a run in `listing_publish_runs` and its rows in
-`listing_publish_items`) is prepared by a background job, corrected row by row, and applied by a second job that publishes one service per
-transaction. The module is `publish/` (see its `README.md`); its routes are the nine of `/admin/publish-runs` (spec B228,
-`scripts/map-additions/31.mjs`): create (`POST`, also "Check again"), list, show, the rows (`GET .../items`), edit a row (`PATCH
-.../items/:itemId`), change many rows (`POST .../items/bulk`), apply (with the resume), cancel and the run switch (`POST .../listed`).
-Permissions: `storefront:read` to read, `storefront:create` to prepare, edit and cancel a preview, `storefront:publish` to apply, to switch
-and to stop a run that is publishing; a price key of a row edit also needs `pricing:update`. Events written: `storefront.publish_prepare`,
-`storefront.publish_apply`, `storefront.publish_set_listed` (ids and one flag only), consumed by the `imports` queue
-(`publish/jobs/publish-outbox-routes.ts`; `docs/queues.md`); consumed from the suppliers module: `supplier.quick_add_done` (a Quick add run
-that asked to publish; job `publish_from_quick_add` makes and prepares the automatic run of it). A preview (create, edit, bulk, "Check again") writes only the two publish
-tables, plus the audit row of the draft "Check again" cancels; apply, cancel and the run switch are audited (`publish_run`). A published
-service writes what a hand-made listing writes (the listing, its retail price, `storefront.listing_changed`), in one transaction.
+Services go on the shop by themselves (decision 083 removed the staff screens and every route under `/admin/publish-runs`): an automatic
+run (`listing_publish_runs` and its rows in `listing_publish_items`) is prepared by a background job and applied by a second job that
+publishes one service per transaction. The module is `publish/` (see its `README.md`). A run is made by a Quick add that created active
+services (`supplier.quick_add_done`, job `publish_from_quick_add`), by an import that created active services and by a service switched on
+(both through the catalog's `ShopHandOver`, which `AutomaticPublish` fills: the run and its `storefront.publish_prepare` event in the writer's
+transaction; a service switched on whose listing exists gets its listing switched on instead). Only ready rows are published; every other
+row ends `skipped` with its reason, which the catalog's `publishFailure` shows. Events written: `storefront.publish_prepare`,
+`storefront.publish_apply` (ids only), consumed by the `imports` queue (`publish/jobs/publish-outbox-routes.ts`; `docs/queues.md`). A published
+service writes what a hand-made listing writes (the listing and its switch, `storefront.listing_changed`, the audit row), in one
+transaction; no price.
 
 ## Scenarios
 
@@ -360,7 +354,7 @@ As built (CRUD rows expand per ALIGNMENT § 4): `storefront:read`, `storefront:c
 ## Events
 
 Outbox events produced (feature 29; payloads are ids only): `storefront.listing_changed { serviceIds }` (`ListingAdminService` create and
-update and every service a publish run publishes or switches, at most 50 ids an event) and
+update, every service a publish run publishes, and every listing a service switched on puts back on the shop, at most 50 ids an event) and
 `search.rebuild_requested { staffId, runId }` (`POST /admin/search/index/rebuild`). Consumed: both, by the worker's
 `search-index` and `maintenance` queues (`search/jobs/search-outbox-routes.ts`); catalog's `catalog.services_changed` and
 `catalog.category_changed` also reach the `search-index` queue.

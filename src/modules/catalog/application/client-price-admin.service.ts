@@ -181,11 +181,18 @@ export class ClientPriceAdminService {
    * @param changes the keys to change
    * @returns the updated price with its joins
    * @throws {AppError} `NOT_FOUND` (404: unknown, or its service is archived); `VALIDATION_FAILED` (422 on `clientId` when
-   *   the account is of the retail rank now: `retail_rank`; on `price` under the effective cost)
+   *   the account is of the retail rank now: `retail_rank`; on `price` under the floor: the effective cost, or the least amount while the
+   *   service is on clearance)
    */
   async update(id: number, changes: UpdateClientPriceInput): Promise<ClientPriceView> {
     return this.db.runInTransaction(async (work) => {
       const { tx } = work;
+      const found = await findClientPriceRow(tx, id);
+      if (!found) throw notFound();
+      // Lock order (CLAUDE.md): the service row first, FOR SHARE, then the price row. A change of the service's floor holds the service
+      // row FOR UPDATE until it commits (turning clearance off raises the prices under the cost, decision 083), so this save waits for it
+      // and judges the price against the floor it committed, never the one it is replacing.
+      if (!(await lockLiveService(tx, found.service.id, 'share'))) throw notFound();
       const row = await lockClientPriceRow(tx, id);
       if (!row) throw notFound();
       const merchant = await merchantOf(tx, row.price.clientId);

@@ -321,7 +321,8 @@ describe('the sync (search_sync through the alias)', () => {
 
     expect((await admin.put(`/admin/services/${world.att.serviceId}/group-prices`, { prices: [] })).status).toBe(200);
     await runSearchOutbox(t);
-    expect(await indexedIds(t.prefix)).toEqual([]);
+    // Decision 083: with no typed price the shop sells at the cost (13.50), so the service stays searchable.
+    expect(await indexedIds(t.prefix)).toEqual([att]);
     expect(
       (
         await admin.put(`/admin/services/${world.att.serviceId}/group-prices`, {

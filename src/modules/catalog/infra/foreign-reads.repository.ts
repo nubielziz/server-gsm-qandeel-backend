@@ -289,16 +289,23 @@ export const isListedSql: SQL<boolean> = sql`(exists (
 const LATEST_RESULT_ORDER = sql`coalesce(i.finished_at, i.updated_at) desc, i.id desc`;
 
 /**
- * The service's latest publish row with a result was `refused`.
- *
- * Why: decision 060: one part of the reason `publish_failed`. A later `published` or `skipped` row clears it; rows never tried
- * have no result and do not count.
+ * The rows of automatic publish runs only (decision 083): the attempts of the old console screens, which staff ran by hand, do not count.
  */
-export const latestPublishRefusedSql: SQL<boolean> = sql`(coalesce((
+const AUTOMATIC_RUN = sql`exists (select 1 from ${s.listingPublishRuns} r where r.id = i.run_id and r.auto)`;
+
+/**
+ * The service's latest automatic publish attempt with a result did not publish it, whatever its result (`refused` or `skipped`).
+ *
+ * Why: decisions 060 and 083: one part of the reason `publish_failed` ("publish what you can and let the owner fix the error"): a row an
+ * automatic run left out (with its blocking reason or the first flag that needs a person) is as much a failure as one it refused. A
+ * later `published` row clears it; rows never tried have no result, and rows of runs staff made by hand are not attempts, so neither
+ * counts. The caller adds "the service has no listing".
+ */
+export const latestPublishFailedSql: SQL<boolean> = sql`(coalesce((
   select i.result from ${s.listingPublishItems} i
-  where i.service_id = "services"."id" and i.result is not null
+  where i.service_id = "services"."id" and i.result is not null and ${AUTOMATIC_RUN}
   order by ${LATEST_RESULT_ORDER}
-  limit 1) = 'refused', false))`;
+  limit 1) <> 'published', false))`;
 
 /** The listing of a service, as the catalog row shows it. */
 export interface ListingRef {
@@ -325,7 +332,7 @@ export async function listingsOf(db: DbExecutor, serviceIds: readonly number[]):
   return new Map(rows.map((row) => [row.serviceId, { id: row.id, isListed: row.isListed }]));
 }
 
-/** The latest publish attempt of a service that has a result. */
+/** The latest automatic publish attempt of a service that has a result. */
 export interface PublishAttempt {
   readonly runId: number;
   readonly result: string;
@@ -337,9 +344,10 @@ export interface PublishAttempt {
 }
 
 /**
- * Reads the latest publish attempt with a result of several services, in the order of {@link latestPublishRefusedSql}.
+ * Reads the latest automatic publish attempt with a result of several services, in the order of {@link latestPublishFailedSql}.
  *
- * Why: decision 060: the detail's `publishFailure` says why the last attempt was refused and in which run, so staff can open it.
+ * Why: decisions 060 and 083: the detail's `publishFailure` says why the last automatic attempt did not publish the service and in which
+ * run.
  *
  * @param db the database or a transaction
  * @param serviceIds the services
@@ -362,7 +370,7 @@ export async function latestPublishAttemptsOf(
     select distinct on (i.service_id) i.service_id, i.run_id, i.result, i.result_reason as reason, i.result_detail as detail,
            coalesce(i.finished_at, i.updated_at) as at
     from ${s.listingPublishItems} i
-    where i.result is not null and i.service_id in (${sql.join(
+    where i.result is not null and ${AUTOMATIC_RUN} and i.service_id in (${sql.join(
       ids.map((id) => sql`${id}`),
       sql`, `,
     )})

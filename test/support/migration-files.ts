@@ -28,6 +28,9 @@ export const IMEI_MAIN_INPUT_SUFFIX = '_imei_main_input_field.sql';
 /** The end of the file name of the migration that adds the field type `imei` and gives it to the IMEI fields (decision 073). */
 export const IMEI_FIELD_TYPE_SUFFIX = '_imei_field_type.sql';
 
+/** The end of the file name of the migration of the shop at the API cost, the clearance switch and the automatic publish (decision 083). */
+export const SHOP_COST_PRICES_SUFFIX = '_shop_cost_prices.sql';
+
 /**
  * The file name of the migration that ends with a suffix.
  *

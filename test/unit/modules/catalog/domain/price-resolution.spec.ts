@@ -28,6 +28,7 @@ const att: PricedService = {
   categoryName: 'Carrier unlock',
   basePrice: m('17.28'),
   effectiveCost: m('13.5'),
+  allowBelowCost: false,
 };
 /** The demo's iCloud check: cost 0.08, price 0.13 (floor 0.08, the cost). */
 const icloud: PricedService = {
@@ -37,6 +38,7 @@ const icloud: PricedService = {
   categoryName: 'Apple',
   basePrice: m('0.13'),
   effectiveCost: m('0.08'),
+  allowBelowCost: false,
 };
 const standard: PricedGroup = { id: 1, name: 'Standard', discountPercent: '0.0000' };
 const wholesale: PricedGroup = { id: 2, name: 'Wholesale', discountPercent: '4.0000' };
@@ -343,10 +345,10 @@ describe('the floor is the effective cost (decision 081)', () => {
   });
 
   it('is what floorPrice gives: the cost itself, with no profit added', () => {
-    expect(floorPrice(m('13.5')).toWire()).toBe('13.5000');
-    expect(floorPrice(m('0.08')).toWire()).toBe('0.0800');
-    expect(resolve(att, standard).floor.toWire()).toBe(floorPrice(att.effectiveCost).toWire());
-    expect(resolve(icloud, standard).floor.toWire()).toBe(floorPrice(icloud.effectiveCost).toWire());
+    expect(floorPrice(m('13.5'), false).toWire()).toBe('13.5000');
+    expect(floorPrice(m('0.08'), false).toWire()).toBe('0.0800');
+    expect(resolve(att, standard).floor.toWire()).toBe(floorPrice(att.effectiveCost, false).toWire());
+    expect(resolve(icloud, standard).floor.toWire()).toBe(floorPrice(icloud.effectiveCost, false).toWire());
   });
 
   it('clamps the resolved price to the cost, not above it', () => {
@@ -370,9 +372,30 @@ describe('the floor is the effective cost (decision 081)', () => {
     expect(exact.clamped).toBe(false);
   });
 
+  it('is 0.0001 while the service is on clearance: a price under the cost is never lifted (decision 083)', () => {
+    const clearance = { ...att, allowBelowCost: true };
+    // A group price typed under the cost stays as typed.
+    const typed = resolve(clearance, standard, { groupPrice: '9.99' });
+    expect(typed.floor.toWire()).toBe('0.0001');
+    expect(typed.price.toWire()).toBe('9.9900');
+    expect(typed.clamped).toBe(false);
+    expect(typed.margin.toWire()).toBe('-3.5100');
+    // A base price under the cost, and a promo that takes it lower, stay too.
+    const base = { ...clearance, basePrice: m('10') };
+    const promo = resolve(base, standard, {
+      rules: [rule({ scope: 'category', targetId: CARRIER, kind: 'promo', percent: '0.0000', fixed: '1.0000' })],
+    });
+    expect(promo.price.toWire()).toBe('9.0000');
+    expect(promo.clamped).toBe(false);
+    // The same service off clearance: the price is lifted to the cost.
+    const off = resolve({ ...base, allowBelowCost: false }, standard);
+    expect(off.price.toWire()).toBe('13.5000');
+    expect(off.clamped).toBe(true);
+  });
+
   it('is 0.0001 for a service that costs nothing, so a price never goes to zero', () => {
     const free = { ...icloud, effectiveCost: m('0') };
-    expect(floorPrice(free.effectiveCost).toWire()).toBe('0.0001');
+    expect(floorPrice(free.effectiveCost, false).toWire()).toBe('0.0001');
     const result = resolve(free, standard, { groupPrice: '0' });
     expect(result.floor.toWire()).toBe('0.0001');
     expect(result.rawPrice.toWire()).toBe('0.0000');

@@ -3,7 +3,7 @@
 // locked checks. One rule each, so the console and a publish run never decide differently.
 import type { Money } from '../../../common/money';
 import { type DbExecutor, isUniqueViolation } from '../../../infra/db';
-import type { RetailPrices, RetailWrite } from '../../catalog';
+import type { RetailPrices, RetailQuote } from '../../catalog';
 import type { NewServiceListing, ServiceListing } from '../db/schema';
 import { type Lock, retailPriceProblem } from '../domain/listing-rules';
 import { insertListing, listingConflict, setListed } from '../infra/listing.repository';
@@ -41,22 +41,23 @@ export async function createListingRow(db: DbExecutor, values: NewServiceListing
   }
 }
 
-/** The answer of {@link checkTypedPrice}: the write to make, or the sentence of the refusal. */
+/** The answer of {@link checkTypedPrice}: the quote to write with, or the sentence of the refusal. */
 export type TypedPriceCheck =
-  { readonly ok: true; readonly write: RetailWrite } | { readonly ok: false; readonly message: string };
+  { readonly ok: true; readonly quote: RetailQuote } | { readonly ok: false; readonly message: string };
 
 /**
  * Judges a retail price a person typed against the storefront floor of now.
  *
  * Why: RESOLUTIONS catalog-12 and b2c-7: a typed retail price under the floor is refused with the group price page's words; the
  * quote is read in the caller's transaction after the service row lock, so the floor cannot move before the write, and the write
- * carries that quote to `RetailPrices.set` (decision 040: it refuses a price under the floor itself).
+ * carries that quote to `RetailPrices.set` (decision 040: it refuses a price under the floor itself). The floor is the least amount
+ * while the service is on clearance (decision 083), so a typed price under the cost is then accepted.
  *
  * @param retail the catalog's retail price provider
  * @param db the caller's transaction (it holds the service row lock)
  * @param serviceId the live service
  * @param price the typed price
- * @returns the typed write with its quote, or the message for the `retailPrice` field
+ * @returns the quote to write with, or the message for the `retailPrice` field
  * @throws {Error} when the service is not live (the caller locked it, so it is)
  */
 export async function checkTypedPrice(
@@ -68,9 +69,7 @@ export async function checkTypedPrice(
   const quote = (await retail.quotes(db, [serviceId])).get(serviceId);
   if (quote === undefined) throw new Error(`Service ${serviceId} has no quote: it is not live.`);
   const problem = retailPriceProblem(price, quote.floor);
-  return problem === null
-    ? { ok: true, write: { origin: { kind: 'manual' }, quote } }
-    : { ok: false, message: problem };
+  return problem === null ? { ok: true, quote } : { ok: false, message: problem };
 }
 
 /** Why a listing cannot be switched on: its service is disabled, or the lock rule keeps it off the shop (B2B only). */

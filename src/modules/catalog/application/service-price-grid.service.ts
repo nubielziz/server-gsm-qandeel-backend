@@ -89,6 +89,7 @@ export class ServicePriceGridService {
             basePrice: Money.of(service.basePrice),
             floorPrice: Money.of(floorPrice),
             belowFloor,
+            allowBelowCost: service.allowBelowCost,
           },
           retail: { price: source?.price ?? null, source: source?.source ?? null },
           groups: cells,

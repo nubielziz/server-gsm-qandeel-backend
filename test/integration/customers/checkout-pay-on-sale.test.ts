@@ -67,16 +67,22 @@ const SWITCH_OFFS: ReadonlyArray<[string, () => Promise<unknown>]> = [
     () => db.update(s.serviceListings).set({ isListed: false }).where(eq(s.serviceListings.id, world.icloud.listingId)),
   ],
   [
-    'its retail price is removed',
-    () =>
-      db
+    // Decision 083: without a typed price the shop sells at the cost, so the service has no price only with no cost either.
+    'its retail price is removed and it has no cost',
+    async () => {
+      await db
         .delete(s.serviceGroupPrices)
         .where(
           and(
             eq(s.serviceGroupPrices.serviceId, world.icloud.serviceId),
             eq(s.serviceGroupPrices.groupId, world.groups.retail),
           ),
-        ),
+        );
+      await db
+        .update(s.services)
+        .set({ cost: '0', effectiveCost: '0' })
+        .where(eq(s.services.id, world.icloud.serviceId));
+    },
   ],
 ];
 

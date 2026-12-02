@@ -80,8 +80,9 @@ const IMMUTABLE = new Set([
  * kyc_submissions.submitted_note (migration 0009), and services.sort, the stored order of services (decision 063, migration 0063), and
  * the columns of the one account type (decision 064): the five new columns of `clients` and the `account_id` buyer column of every table
  * that named a customer (the old columns keep their SQL names and stay in the map's lists until the contract release drops them), and
- * service_fields.is_main_input, the flag of a service's main input (decision 065, migration 0068), and services.stock_delivery,
- * "Delivered from code stock" (decision 069, migration 0070).
+ * service_fields.is_main_input, the flag of a service's main input (decision 065, migration 0068), services.stock_delivery,
+ * "Delivered from code stock" (decision 069, migration 0070), and services.allow_below_cost, the clearance switch (decision 083,
+ * migration 0077).
  */
 const ADDITIONS: Record<string, string[]> = {
   sessions: ['stage'],
@@ -95,6 +96,7 @@ const ADDITIONS: Record<string, string[]> = {
     'archived_at',
     'sort',
     'stock_delivery',
+    'allow_below_cost',
   ],
   pricing_rules: ['starts_at', 'ends_at'],
   inventory_codes: ['code_hash', 'code_last4'],

@@ -15,7 +15,7 @@
       "name": "iCloud Clean / Lost Check",
       "type": "imei",
       "basePrice": "0.1300",
-      "floorPrice": "0.1000"
+      "floorPrice": "0.0800"
     },
     "groupPrice": "0.1196"
   }

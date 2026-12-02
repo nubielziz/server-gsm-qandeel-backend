@@ -1,13 +1,13 @@
 // ListingAdminService: the use cases of the storefront listing routes (map domain H, stage 15): list, show, create, the "On the site"
 // switch, the retail price and content edits of PATCH, and the service picture (feature 22). Rules: B53 (locked services), b2c-7 and
-// catalog-12 (the retail floor), catalog-3 (an archived service is gone), decision 040 (a typed or a following retail price).
+// catalog-12 (the retail floor), catalog-3 (an archived service is gone), decision 083 (a shop price is typed, or the shop sells at the cost).
 import { Inject, Injectable } from '@nestjs/common';
 import { CLOCK, type Clock } from '../../../common/clock';
 import type { ParsedListQuery } from '../../../common/contract';
 import { AppError, type FieldError } from '../../../common/errors';
 import { Money } from '../../../common/money';
 import { DbService, type DbExecutor, isUniqueViolation } from '../../../infra/db';
-import { CatalogPriceVersion, type RetailWrite, RetailPrices, RetailPricing, marginPercent } from '../../catalog';
+import { CatalogPriceVersion, RetailPrices, type RetailQuote, marginPercent } from '../../catalog';
 import { type PermissionHolder, requirePermission } from '../../identity';
 import type { UploadedFile } from '../../../common/multipart';
 import { AuditService, PUBLIC_MEDIA_PATH, PublicImages } from '../../platform';
@@ -30,8 +30,13 @@ import {
   slugTaken,
   updateListingFields,
 } from '../infra/listing.repository';
-import { PRICE_PERMISSION, PUBLISH_PERMISSION } from '../publish/application/publish-permissions';
 import { checkTypedPrice, createListingRow, switchListing, switchRefusal } from './listing-writes';
+
+/** What a shop price needs besides the route's permission: the permission of the group price page (decision 046). */
+const PRICE_PERMISSION = 'pricing:update';
+
+/** What putting a listing on the shop needs besides the route's permission (decision 046). */
+const PUBLISH_PERMISSION = 'storefront:publish';
 
 const DAY_MS = 86_400_000;
 /** The window of `orders30d` and `revenue30d`. */
@@ -63,12 +68,10 @@ export interface ListingView {
     readonly basePrice: string;
     readonly cost: string;
   };
+  /** The shop price staff typed, or `null` when nothing is typed (the shop sells at the cost, decision 083). */
   readonly retailPrice: string | null;
-  /** `rule` (follows a retail price rule), `manual` (typed), `null` (no price): decision 040. */
-  readonly retailPriceSource: 'rule' | 'manual' | null;
-  readonly retailPriceRule: { readonly id: number; readonly label: string } | null;
-  /** A proposal for the following price waits for staff (`retail_price_changes`, decision 040). */
-  readonly retailPriceWaiting: boolean;
+  /** `manual` (typed) or `null` (nothing typed): decision 083. */
+  readonly retailPriceSource: 'manual' | null;
   readonly floorPrice: string;
   readonly marginPct: string | null;
   readonly orders30d: number;
@@ -108,9 +111,8 @@ export interface CreateListingInput extends ListingContentInput {
 /** The fields `PATCH /admin/service-listings/:id` may change. */
 export interface UpdateListingInput extends ListingContentInput {
   readonly isListed?: boolean | undefined;
-  readonly retailPrice?: string | undefined;
-  /** `rule`: price by the retail price rule now and follow it (decision 040). */
-  readonly retailPricing?: 'rule' | undefined;
+  /** A typed shop price, or `null` to remove the typed one (the shop sells at the cost again, decision 083). */
+  readonly retailPrice?: string | null | undefined;
   readonly publicTitle?: string | undefined;
   readonly slug?: string | undefined;
 }
@@ -165,10 +167,11 @@ function invalid(field: string, message: string, code = 'invalid'): AppError {
  * interleave.
  *
  * Side effects: writes `service_listings` (the content, the facts and the picture of the service's one listing, `listed_at` on the first
- * switch-on), the retail row of `service_group_prices` and the follow row of `retail_price_follows` (through `RetailPrices.set`,
- * decision 040: a typed price stops following, `retailPricing: 'rule'` starts it) and `audit_logs` (entity `listing`); a picture upload
+ * switch-on), the retail row of `service_group_prices` (the typed shop price, through `RetailPrices.set`, or removed through
+ * `RetailPrices.clear`: decisions 040 and 083) and `audit_logs`
+ * (entity `listing`); a picture upload
  * stores an object under `media/` and a `files` row (through `PublicImages`); moves the catalog price version after the commit when the
- * retail price changed. No cache key is touched: nothing is cached for the store catalog.
+ * retail price changed or was removed. No cache key is touched: nothing is cached for the store catalog.
  *
  * @see docs/contract/endpoints/storefront.md (the `/admin/service-listings` sections)
  */
@@ -178,7 +181,6 @@ export class ListingAdminService {
     private readonly db: DbService,
     private readonly audit: AuditService,
     private readonly retail: RetailPrices,
-    private readonly pricing: RetailPricing,
     private readonly priceVersion: CatalogPriceVersion,
     private readonly images: PublicImages,
     private readonly signals: SearchSignals,
@@ -273,7 +275,8 @@ export class ListingAdminService {
   /**
    * Switches a listing on or off the site, sets the retail price of its service and/or edits its content.
    *
-   * Why: the console sends `isListed` (the switch), `retailPrice` (the price dialog) or the content fields of the editor. The
+   * Why: the console sends `isListed` (the switch), `retailPrice` (the price dialog; `null` removes the typed price, so the shop sells at
+   * the cost again: decision 083) or the content fields of the editor. The
    * service row is locked first, then the listing row; every refusal is decided before the first write, so a request with several
    * fields never half applies. The content and the facts of the service (`brand`, `carrier`, `country`, `isFeatured`, `sort`) live
    * on the service's one listing. The first switch-on sets `listedAt`, which never resets. Decision 074: `isListed` sent with the value
@@ -281,22 +284,19 @@ export class ListingAdminService {
    * `unlisted from storefront`, no `listedAt`, and, when it is all the request holds, no search signal either; the answer is still
    * `200` with the listing, and every other key of the request is handled as before.
    *
-   * @param caller the signed-in staff member (`retailPrice` and `retailPricing` need `pricing:update`, switching a listing on needs
+   * @param caller the signed-in staff member (`retailPrice` needs `pricing:update`, switching a listing on needs
    *   `storefront:publish`, decision 046)
    * @param id the listing id
    * @param changes the fields to change
    * @returns the updated listing, with its figures worked out again
    * @throws {AppError} `FORBIDDEN` (403: a price key without `pricing:update`, or a real switch-on without `storefront:publish`);
-   *   `NOT_FOUND` (404); `VALIDATION_FAILED` (422 on `retailPrice`: zero or less, or under the floor; on
-   *   `retailPricing`: `conflict` with `retailPrice`, `no_rule`, `no_cost`; on `slug`: not a valid form); `LISTING_EXISTS` (409 on
+   *   `NOT_FOUND` (404); `VALIDATION_FAILED` (422 on `retailPrice`: zero or less, or under the floor; on `slug`: not a valid form); `LISTING_EXISTS` (409 on
    *   `slug`: used by another listing); `SERVICE_DISABLED` (409: switching a disabled service on); `LISTING_LOCKED` (409:
    *   switching on or pricing a service that can never be public)
    */
   async update(caller: PermissionHolder, id: number, changes: UpdateListingInput): Promise<ListingDetailView> {
     // Decision 046: a retail price is a pricing decision, here as on the group price page.
-    if (changes.retailPrice !== undefined || changes.retailPricing !== undefined) {
-      requirePermission(caller, PRICE_PERMISSION);
-    }
+    if (changes.retailPrice !== undefined) requirePermission(caller, PRICE_PERMISSION);
     return this.db.runInTransaction(async (work) => {
       const { tx } = work;
       const listing = await findListing(tx, id);
@@ -326,33 +326,15 @@ export class ListingAdminService {
         }
         if (refusal === 'locked') throw new AppError('LISTING_LOCKED', { detail: lockedDetail(lock.reason!) });
       }
-      if (changes.retailPricing !== undefined && changes.retailPrice !== undefined) {
-        throw invalid('retailPricing', 'Send a price or ask for the rule, not both.', 'conflict');
-      }
       let price: Money | undefined;
-      let write: RetailWrite | undefined;
-      if (changes.retailPrice !== undefined) {
+      let quote: RetailQuote | undefined;
+      if (changes.retailPrice !== undefined && changes.retailPrice !== null) {
         price = Money.of(changes.retailPrice);
         if (!price.isPositive()) throw invalid('retailPrice', 'Enter a price greater than zero.');
         if (lock.locked) throw new AppError('LISTING_LOCKED', { detail: lockedDetail(lock.reason!) });
         const checked = await checkTypedPrice(this.retail, tx, service.id, price);
         if (!checked.ok) throw invalid('retailPrice', checked.message, 'below_floor');
-        write = checked.write;
-      }
-      let ruleId: number | undefined;
-      if (changes.retailPricing === 'rule') {
-        if (lock.locked) throw new AppError('LISTING_LOCKED', { detail: lockedDetail(lock.reason!) });
-        // Read under the service lock: the cost, the floor and the rule of now (decision 040).
-        const target = (await this.pricing.targets(tx, [service.id])).get(service.id)!;
-        if (target.rule === null || target.rulePrice === null) {
-          throw invalid('retailPricing', 'No pricing rule covers this service.', 'no_rule');
-        }
-        if (target.rulePrice.kind === 'no_cost') {
-          throw invalid('retailPricing', 'This service has no cost, so a rule cannot price it.', 'no_cost');
-        }
-        price = target.rulePrice.price;
-        ruleId = target.rule.id;
-        write = { origin: { kind: 'rule', ruleId, cost: target.quote.cost }, quote: target.quote };
+        quote = checked.quote;
       }
       const contentChanges = definedOf(changes, CONTENT_KEYS) as ListingChanges;
       if (changes.slug !== undefined) {
@@ -367,8 +349,9 @@ export class ListingAdminService {
       }
       const edited = Object.keys(definedOf(changes, CONTENT_KEYS)).length > 0;
 
-      if (price !== undefined && write !== undefined) {
-        const before = await this.retail.set(tx, service.id, price, write);
+      let priced = false;
+      if (price !== undefined && quote !== undefined) {
+        const before = await this.retail.set(tx, service.id, price, quote);
         this.priceVersion.bumpAfterCommit(work);
         await this.audit.record(tx, {
           action: 'changed retail price of',
@@ -376,11 +359,24 @@ export class ListingAdminService {
           entityId: id,
           entityLabel: service.name,
           before: { retailPrice: before?.toWire() ?? null },
-          after:
-            ruleId === undefined
-              ? { retailPrice: price.toWire() }
-              : { retailPrice: price.toWire(), pricing: 'rule', ruleId, cost: write.quote.cost.toWire() },
+          after: { retailPrice: price.toWire() },
         });
+        priced = true;
+      } else if (changes.retailPrice === null) {
+        // Decision 083: `null` removes the typed price; the shop sells at the cost again. Nothing typed: nothing to remove or audit.
+        const before = await this.retail.clear(tx, service.id);
+        if (before !== null) {
+          this.priceVersion.bumpAfterCommit(work);
+          await this.audit.record(tx, {
+            action: 'changed retail price of',
+            entityType: 'listing',
+            entityId: id,
+            entityLabel: service.name,
+            before: { retailPrice: before.toWire() },
+            after: { retailPrice: null },
+          });
+          priced = true;
+        }
       }
       // Decision 074: a switch to the value the row holds under the locks changes nothing and writes nothing (no audit row, no
       // `listed_at`, no search signal of its own); the refusals above still judged it, as before.
@@ -425,8 +421,9 @@ export class ListingAdminService {
           after: Object.fromEntries(changedKeys.map((key) => [key, auditValue(key, sent[key])])),
         });
       }
-      if (!switching && price === undefined && !edited) {
-        // Only a switch to the value the listing already has was sent: nothing was written, so there is nothing to audit or signal.
+      if (!switching && !priced && !edited) {
+        // Only a switch to the value the listing already has (or a `null` price where none is typed) was sent: nothing was written, so
+        // there is nothing to audit or signal.
         this.audit.nothingChanged();
       } else {
         // Any field (the switch, the retail price of the same request, the content, the facts) can change the search document (feature 29).
@@ -534,7 +531,6 @@ export class ListingAdminService {
     const serviceIds = rows.map((row) => row.service.id);
     const since = new Date(this.clock.nowMs() - SALES_WINDOW_DAYS * DAY_MS);
     const quotes = await this.retail.quotes(db, serviceIds);
-    const sources = await this.retail.sources(db, serviceIds);
     const sales = await salesOf(db, serviceIds, since);
     const images = await this.images.urlsOf(
       db,
@@ -551,7 +547,6 @@ export class ListingAdminService {
         retailGroupId: row.retailGroupId ?? undefined,
       });
       const figures = sales.get(row.service.id);
-      const source = sources.get(row.service.id);
       return [
         {
           id: row.listing.id,
@@ -579,10 +574,8 @@ export class ListingAdminService {
             cost: quote.cost.toWire(),
           },
           retailPrice: quote.retailPrice?.toWire() ?? null,
-          // The price and its source are two reads: a price written in between cannot change the answer's shape, only its age.
-          retailPriceSource: quote.retailPrice === null ? null : (source?.source ?? 'manual'),
-          retailPriceRule: quote.retailPrice === null ? null : (source?.rule ?? null),
-          retailPriceWaiting: source?.waiting ?? false,
+          // Decision 083: a shop price is only ever typed; without one the shop sells at the cost.
+          retailPriceSource: quote.retailPrice === null ? null : 'manual',
           floorPrice: quote.floor.toWire(),
           marginPct: quote.retailPrice?.isPositive() ? marginPercent(quote.retailPrice, quote.cost) : null,
           orders30d: figures?.orders ?? 0,

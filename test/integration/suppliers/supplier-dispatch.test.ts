@@ -301,6 +301,26 @@ describe('the choice of the supplier (user rule 9, B117 (6))', () => {
     expect(await orderRow(world.db, orderId)).toMatchObject({ supplierId: null, dispatchState: 'needs_attention' });
   });
 
+  it('sends an order of a service on clearance to a supplier that costs more than the price charged (decision 083)', async () => {
+    await freshRoute();
+    // On clearance the base price is under the cost (13.50) on purpose: the merchant pays 10.00 and the supplier still gets the order.
+    await world.db
+      .update(s.services)
+      .set({ allowBelowCost: true, basePrice: '10.0000' })
+      .where(eq(s.services.id, serviceId));
+    const orderId = await place();
+    expect((await orderRow(world.db, orderId)).unitPrice).toBe('10.0000');
+
+    expect((await run(orderId)).status).toBe('sent');
+    expect(await orderRow(world.db, orderId)).toMatchObject({
+      dispatchState: 'sent',
+      supplierId,
+      unitPrice: '10.0000',
+      unitCost: '13.5000',
+    });
+    expect(fake.callsOf('placeimeiorder')).toHaveLength(1);
+  });
+
   it('an order of a service delivered from code stock with no usable supplier is to be delivered by hand (decision 069)', async () => {
     await freshRoute({ supplier: { status: 'disabled' } });
     await markStockService(world.db, serviceId);

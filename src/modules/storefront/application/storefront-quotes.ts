@@ -30,7 +30,7 @@ export interface QuoteContext {
 /** A service with its price for one unit. */
 export interface PricedService {
   readonly service: SellableService;
-  /** The retail net price of one unit in USD (never under the storefront floor). */
+  /** The net price of one unit in USD: the typed shop price, else the cost (decision 083), never under the storefront floor. */
   readonly unitNet: Money;
 }
 
@@ -52,10 +52,10 @@ export interface QuoteInput {
 /**
  * Prices services for the storefront.
  *
- * Why: RESOLUTIONS b2c-7 and catalog-3, user rule 9: the price is the retail price staff set for the `b2c_retail` group, never
- * under the storefront floor, and the floor is the one `RetailPrices.quotes` works out (the function the console's listing admin
- * uses, so the console, the public list and the checkout never disagree); only services staff priced for that group, switched a
- * listing on for, and the catalog says may be sold have a price; tax is the window of the buyer's country at the moment; the
+ * Why: RESOLUTIONS b2c-7 and catalog-3, user rule 9, decision 083: the price is the shop price of `RetailPrices.quotes` (the price
+ * staff typed for the `b2c_retail` group, else the effective cost: the shop sells at the API cost), never under the storefront floor
+ * that the same quote carries (the function the console's listing admin uses, so the console, the public list, the search and the
+ * checkout never disagree); only services with a shop price, a switched-on listing, and that the catalog says may be sold have a price; tax is the window of the buyer's country at the moment; the
  * exchange rate is the currency's with its markup, locked on the session.
  *
  * Side effects: none (reads only).
@@ -142,7 +142,8 @@ export class StorefrontQuotes {
   }
 
   /**
-   * Finds which of some services are on sale now: sellable for the retail group, listed, and with a retail price.
+   * Finds which of some services are on sale now: sellable for the retail group, listed, and with a shop price (typed, or a cost above
+   * zero: decision 083).
    *
    * Why: the rule that serves `GET /store/v1/services/:slug` (`price` answers for exactly these), without a buyer: the buyer's
    * currency and tax change the price shown, never whether the page exists. An old address of a service (decision 039, plan 30
@@ -156,8 +157,8 @@ export class StorefrontQuotes {
   async onSale(db: DbExecutor, serviceIds: readonly number[], retailGroupId: number): Promise<Set<number>> {
     const sellable = await this.listedSellable(db, serviceIds, retailGroupId);
     const quotes = await this.retail.quotes(db, [...sellable.keys()], this.clock.now());
-    // The same test as `pricedSellable`: only a price staff set for the retail group is a retail price.
-    return new Set([...sellable.keys()].filter((id) => (quotes.get(id)?.retailPrice ?? null) !== null));
+    // The same test as `pricedSellable`: the quote's shop price (typed, else the cost).
+    return new Set([...sellable.keys()].filter((id) => (quotes.get(id)?.shopPrice ?? null) !== null));
   }
 
   /**
@@ -166,7 +167,7 @@ export class StorefrontQuotes {
    * @param db the database or a transaction
    * @param context the buyer's context
    * @param serviceIds the services to price
-   * @returns the services that can be sold, are listed and have a retail price, by id (the others are absent)
+   * @returns the services that can be sold, are listed and have a shop price, by id (the others are absent)
    */
   async priced(
     db: DbExecutor,
@@ -185,7 +186,7 @@ export class StorefrontQuotes {
    * @param db the database or a transaction
    * @param context the buyer's context
    * @param sellable the services that may be sold, by id (from `listedSellable`, or the search's own rule)
-   * @returns those with a retail price, by id (the others are absent)
+   * @returns those with a shop price, by id (the others are absent)
    */
   async pricedSellable(
     db: DbExecutor,
@@ -196,10 +197,11 @@ export class StorefrontQuotes {
     const out = new Map<number, PricedService>();
     for (const [id, service] of sellable) {
       const quote = quotes.get(id);
-      // Only a price staff set for the retail group is a retail price: without the row the shop would fall back to the B2B
-      // base price, which is not something to sell to the public. A service archived since the sellable read has no quote.
-      if (quote === undefined || quote.retailPrice === null) continue;
-      out.set(id, { service, unitNet: retailNet(quote.retailPrice, quote.floor) });
+      // Decision 083: the shop price is the typed one, else the effective cost (never the B2B base price); a service with neither
+      // has none. A service archived since the sellable read has no quote. Charged as `retailNet`: never under the quote's floor,
+      // which is the least amount while the service is on clearance, so a typed price under the cost is charged as typed.
+      if (quote === undefined || quote.shopPrice === null) continue;
+      out.set(id, { service, unitNet: retailNet(quote.shopPrice, quote.floor) });
     }
     return out;
   }
@@ -210,7 +212,7 @@ export class StorefrontQuotes {
    * @param db the database or a transaction
    * @param context the buyer's context
    * @param serviceId the service
-   * @returns the priced service, or `undefined` when it cannot be sold, is not listed or has no retail price
+   * @returns the priced service, or `undefined` when it cannot be sold, is not listed or has no shop price
    */
   async price(db: DbExecutor, context: QuoteContext, serviceId: number): Promise<PricedService | undefined> {
     return (await this.priced(db, context, [serviceId])).get(serviceId);

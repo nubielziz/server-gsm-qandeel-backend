@@ -77,7 +77,10 @@ describe('GET /store/v1/legacy-slugs/:kind/:slug', () => {
     expect(body(await get('/store/v1/legacy-slugs/service/old-att'))).toEqual(list);
     await db.update(s.services).set({ status: 'active' }).where(eq(s.services.id, world.att.serviceId));
     expect(body(await get('/store/v1/legacy-slugs/service/old-att')).slug).toBe(world.att.slug);
+    // Decision 083: with no typed price the shop sells at the cost; only no typed price and no cost is no price.
     await db.delete(s.serviceGroupPrices).where(eq(s.serviceGroupPrices.serviceId, world.att.serviceId));
+    expect(body(await get('/store/v1/legacy-slugs/service/old-att')).slug).toBe(world.att.slug);
+    await db.update(s.services).set({ cost: '0', effectiveCost: '0' }).where(eq(s.services.id, world.att.serviceId));
     expect(body(await get('/store/v1/legacy-slugs/service/old-att'))).toEqual(list);
     expect((await get(`/store/v1/services/${world.att.slug}`)).statusCode).toBe(404);
   });

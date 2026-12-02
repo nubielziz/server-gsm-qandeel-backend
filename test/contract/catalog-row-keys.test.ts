@@ -16,18 +16,19 @@ import {
 } from '@src/modules/suppliers/contracts/supplier-links-logs.contracts';
 import { importServices } from '@src/modules/suppliers/contracts/suppliers.contracts';
 
-/** The keys only some readers get: the rule and the proposal (pricing:read), the shop page facts (storefront:read). */
-const PERMISSION_KEYS = [
-  'retailPriceRule',
-  'retailPriceWaiting',
-  'listingId',
-  'isListed',
-  'shopBlocked',
-  'publishFailure',
-];
+/** The keys only some readers get: the shop page facts (storefront:read). The rule and proposal keys went with decision 083. */
+const PERMISSION_KEYS = ['listingId', 'isListed', 'shopBlocked', 'publishFailure'];
 
-/** The keys every reader of a service row gets, whatever its permissions (the merchant switches since the console reads them). */
-const ALWAYS_KEYS = ['attention', 'retailPrice', 'retailPriceSource', 'allowCancel', 'allowVerify', 'verifyWindowH'];
+/** The keys every reader of a service row gets, whatever its permissions (the merchant switches since the console reads them; the clearance switch, decision 083). */
+const ALWAYS_KEYS = [
+  'attention',
+  'retailPrice',
+  'retailPriceSource',
+  'allowCancel',
+  'allowVerify',
+  'verifyWindowH',
+  'allowBelowCost',
+];
 
 /** The example answer of a route, as one row. */
 const exampleRow = (route: { examples?: { response?: unknown } }): Record<string, unknown> => {
@@ -42,7 +43,7 @@ describe('the service row of decision 060', () => {
       const row = (Array.isArray(example) ? example[0] : example) as Record<string, unknown>;
       const schema = route.success.schema as z.ZodType;
       expect(schema.safeParse(row).success, route.key).toBe(true);
-      for (const key of ['listingId', 'isListed', 'shopBlocked', 'retailPriceRule', 'retailPriceWaiting']) {
+      for (const key of ['listingId', 'isListed', 'shopBlocked']) {
         expect(row, `${route.key} example`).toHaveProperty(key);
       }
       const plain = Object.fromEntries(Object.entries(row).filter(([key]) => !PERMISSION_KEYS.includes(key)));

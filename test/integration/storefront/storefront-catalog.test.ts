@@ -210,7 +210,8 @@ describe('GET /store/v1/services', () => {
     };
     await mk('Disabled one', { status: 'disabled' });
     await mk('Archived one', { status: 'disabled', archivedAt: new Date('2026-01-01T00:00:00.000Z') });
-    await mk('Unpriced one', {}, null);
+    // Decision 083: unpriced is no typed price and no cost (with a cost the shop sells at it).
+    await mk('Unpriced one', { cost: '0', effectiveCost: '0' }, null);
     const hidden = await mk('Switched off');
     await db.update(s.serviceListings).set({ isListed: false }).where(eq(s.serviceListings.serviceId, hidden));
     const b2bCategory = await db
@@ -681,7 +682,8 @@ describe('GET /store/v1/categories', () => {
     await insertListing(db, await make(b2b, 'a'), { slug: 'a' });
     await insertListing(db, await make(off, 'b'), { slug: 'b' });
     await insertListing(db, await make(open, 'c', { status: 'disabled' }), { slug: 'c' });
-    await insertListing(db, await make(open, 'd', {}, false), { slug: 'd' });
+    // Decision 083: unpriced is no typed price and no cost (with a cost the shop sells at it).
+    await insertListing(db, await make(open, 'd', { cost: '0', effectiveCost: '0' }, false), { slug: 'd' });
     await insertListing(db, await make(open, 'e'), { slug: 'e', isListed: false });
     const ok = await make(open, 'f');
     await insertListing(db, ok, { slug: 'f' });

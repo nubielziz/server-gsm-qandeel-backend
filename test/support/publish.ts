@@ -1,11 +1,11 @@
-// Helpers for the bulk publish tests (feature 31, plan 31 section 8.3): the publisher of a test app, the input of a row prepared
-// now (the preview's cost and price as the database holds them), one row published in its own transaction, as the runner does, what
-// that transaction wrote, and a run seeded straight into its two tables with the moves the routes make (queue, cancel, switch).
+// Helpers for the publish run tests (feature 31, plan 31 section 8.3; decision 083): the publisher of a test app, the input of a row
+// prepared now (the preview's cost and price as the database holds them), one row published in its own transaction, as the runner does,
+// what that transaction wrote, and a run seeded straight into its two tables.
 import { asc, eq, sql } from 'drizzle-orm';
 import { CLOCK, type Clock } from '@src/common/clock';
 import { Money } from '@src/common/money';
 import { type Database, type DbExecutor, DbService, type Transaction, schema as s } from '@src/infra/db';
-import { RetailPrices, RetailPricing } from '@src/modules/catalog';
+import { RetailPrices } from '@src/modules/catalog';
 import { AuditService } from '@src/modules/platform';
 import {
   ListingPublisher,
@@ -17,49 +17,36 @@ import type {
   NewListingPublishItem,
   NewListingPublishRun,
 } from '@src/modules/storefront/db/schema';
-import { PublishOutbox } from '@src/modules/storefront/publish/application/publish-outbox';
 import { NAMING_RULES_VERSION } from '@src/modules/storefront/publish/domain/naming';
-import {
-  type PriceRow,
-  SWITCH_STALLED_ERROR,
-  normalisePriceMode,
-} from '@src/modules/storefront/publish/domain/publish-item';
-import {
-  cancelRunRow,
-  closeStalledSwitch,
-  countItemResults,
-  lockRun,
-  moveRunToQueued,
-  queueRunSwitch,
-  reopenFailedItems,
-} from '@src/modules/storefront/publish/infra/publish.repository';
+import type { PriceShown } from '@src/modules/storefront/publish/domain/publish-item';
 import { SearchSignals } from '@src/modules/storefront/search/application/search-signals';
 import type { TestApp } from './app';
 
-/** The fields of a {@link PublishInput} a test may set; `price` takes any part of the row's price choice and figures. */
-export type PublishInputOverrides = Partial<Omit<PublishInput, 'price'>> & { readonly price?: Partial<PriceRow> };
+/** The fields of a {@link PublishInput} a test may set; `price` takes any part of the figures of the row's preview. */
+export type PublishInputOverrides = Partial<Omit<PublishInput, 'price'>> & { readonly price?: Partial<PriceShown> };
 
 /**
  * The publisher of a test app, built from the app's providers (the publish module of a later slice registers it).
  *
  * @param t the test app
- * @param overrides a stand-in for a collaborator (a test that makes the price writer fail)
+ * @param overrides a stand-in for a collaborator (a test that makes a step after the insert fail)
  * @returns the publisher
  */
-export function publisherOf(t: TestApp, overrides: { readonly retail?: RetailPrices } = {}): ListingPublisher {
+export function publisherOf(
+  t: TestApp,
+  overrides: { readonly retail?: RetailPrices; readonly signals?: SearchSignals } = {},
+): ListingPublisher {
   const get = <T>(token: abstract new (...args: never[]) => T): T => t.app.get(token, { strict: false });
   return new ListingPublisher(
     overrides.retail ?? get(RetailPrices),
-    get(RetailPricing),
     get(AuditService),
-    get(SearchSignals),
+    overrides.signals ?? get(SearchSignals),
     t.app.get<Clock>(CLOCK, { strict: false }),
   );
 }
 
 /**
- * Builds the input of a row prepared now: the preview's cost is the service's effective cost, its rule price the price the rules
- * give now, its existing price the stored retail price, and the price mode the default (`keep` with a price, else `rule`).
+ * Builds the input of a row prepared now: the preview's cost is the service's effective cost, its existing price the typed shop price.
  *
  * @param t the test app
  * @param serviceId the service
@@ -72,14 +59,12 @@ export async function preparedInput(
   overrides: PublishInputOverrides = {},
 ): Promise<PublishInput> {
   const db = t.app.get(DbService).db;
-  const target = (await t.app.get(RetailPricing).targets(db, [serviceId])).get(serviceId);
+  const quote = (await t.app.get(RetailPrices).quotes(db, [serviceId])).get(serviceId);
   const [service] = await db
     .select({ effectiveCost: s.services.effectiveCost })
     .from(s.services)
     .where(eq(s.services.id, serviceId));
-  const stored = target?.quote.retailPrice ?? null;
-  const choice = normalisePriceMode(null, { price: stored, following: target?.source === 'rule' });
-  const rulePrice = target?.rulePrice?.kind === 'price' ? target.rulePrice.price : null;
+  const stored = quote?.retailPrice ?? null;
   const { price, ...rest } = overrides;
   return {
     serviceId,
@@ -94,9 +79,7 @@ export async function preparedInput(
     country: '',
     ...rest,
     price: {
-      ...choice,
       cost: Money.of(service?.effectiveCost ?? '0'),
-      rulePrice,
       existingPrice: stored,
       ...price,
     },
@@ -184,17 +167,16 @@ export async function publishOne(
 }
 
 /**
- * Counts the rows a publish writes for a service: its listings, its retail rows and its follow rows.
+ * Reads the rows a publish could write for a service: its listings and its price rows (decision 083: a publish writes no price).
  *
  * @param db the test database
  * @param serviceId the service
- * @returns the three counts
+ * @returns the listings and the group price rows
  */
 export async function publishTrace(db: Database, serviceId: number) {
   const listings = await db.select().from(s.serviceListings).where(eq(s.serviceListings.serviceId, serviceId));
   const prices = await db.select().from(s.serviceGroupPrices).where(eq(s.serviceGroupPrices.serviceId, serviceId));
-  const follows = await db.select().from(s.retailPriceFollows).where(eq(s.retailPriceFollows.serviceId, serviceId));
-  return { listings, prices, follows };
+  return { listings, prices };
 }
 
 /** One row of a seeded run: its service, what its input differs in, and any column of the row itself (its state, tick or result). */
@@ -211,12 +193,12 @@ export interface SeededRun {
 }
 
 /**
- * Seeds a run straight into its two tables, as a prepared draft would hold it: every row `ready` and ticked, with the input of a row
+ * Seeds a run straight into its two tables, as a prepared automatic run holds it: every row `ready` and ticked, with the input of a row
  * prepared now. The tests of the runner need no route (plan 31 section 8.3).
  *
  * @param t the test app
  * @param entries the rows: a service id, or a {@link SeedItem}
- * @param run columns of the run; by default it is `queued`, prepared now, of the source `console`
+ * @param run columns of the run; by default it is `queued`, automatic, prepared now, of the source `console`
  * @returns the run and its rows
  */
 export async function seedRun(
@@ -232,6 +214,7 @@ export async function seedRun(
     .values({
       status: 'queued',
       source: 'console',
+      auto: true,
       scope: { kind: 'services', serviceIds: seeds.map((seed) => seed.serviceId) },
       rulesVersion: NAMING_RULES_VERSION,
       total: seeds.length,
@@ -253,12 +236,8 @@ export async function seedRun(
       brand: input.brand,
       carrier: input.carrier,
       country: input.country,
-      priceMode: input.price.mode,
-      priceOverride: input.price.override?.toWire() ?? null,
-      replacesPrice: input.price.replacesPrice?.toWire() ?? null,
       existingPrice: input.price.existingPrice?.toWire() ?? null,
       cost: input.price.cost.toWire(),
-      rulePrice: input.price.rulePrice?.toWire() ?? null,
       state: 'ready',
       included: true,
       evaluatedAt: now,
@@ -282,67 +261,4 @@ export function publishItemsOf(db: Database, runId: number): Promise<ListingPubl
     .from(s.listingPublishItems)
     .where(eq(s.listingPublishItems.runId, runId))
     .orderBy(asc(s.listingPublishItems.id));
-}
-
-/**
- * Applies a run as the apply route's transaction does (plan 31 section 5.2): the run row `FOR UPDATE`, a switch that stalled closed, the
- * guarded move to `queued`, the rows `refused: failed` set back to no result, the outbox event. It waits for a row in flight, and can run
- * from a worker's hook.
- *
- * @param t the test app
- * @param runId the run
- * @param options how the run publishes, when the test sets it
- * @throws {Error} when the run cannot be queued
- */
-export async function queueRun(t: TestApp, runId: number, options: { readonly listed?: boolean } = {}): Promise<void> {
-  const outbox = t.app.get(PublishOutbox, { strict: false });
-  await t.app.get(DbService).runInTransaction(async ({ tx }) => {
-    await lockRun(tx, runId);
-    await closeStalledSwitch(tx, runId, SWITCH_STALLED_ERROR);
-    const moved = await moveRunToQueued(tx, runId, { now: t.clock.now(), ...options });
-    if (moved === undefined) throw new Error(`Publish run ${runId} cannot be queued.`);
-    await reopenFailedItems(tx, runId);
-    await outbox.applyRequested(tx, runId);
-  });
-}
-
-/**
- * Cancels a run as the cancel route's transaction does (plan 31 section 5.2): the run row `FOR UPDATE`, `cancelled`, the counters from
- * the rows. It waits for a row in flight, and can run from a worker's hook.
- *
- * @param t the test app
- * @param runId the run
- * @throws {Error} when the run is finished
- */
-export async function cancelRun(t: TestApp, runId: number): Promise<void> {
-  await t.app.get(DbService).runInTransaction(async ({ tx }) => {
-    await lockRun(tx, runId);
-    const counts = await countItemResults(tx, runId);
-    const cancelled = await cancelRunRow(tx, runId, counts, t.clock.now());
-    if (cancelled === undefined) throw new Error(`Publish run ${runId} cannot be cancelled.`);
-  });
-}
-
-/**
- * Queues a run switch as the `listed` route's transaction does (plan 31 section 5.2).
- *
- * @param t the test app
- * @param runId the run
- * @param listed the target
- * @param requestedBy the staff member who pressed the button
- * @throws {Error} when the run is not finished
- */
-export async function queueSwitch(
-  t: TestApp,
-  runId: number,
-  listed: boolean,
-  requestedBy: number | null = null,
-): Promise<void> {
-  const outbox = t.app.get(PublishOutbox, { strict: false });
-  await t.app.get(DbService).runInTransaction(async ({ tx }) => {
-    await lockRun(tx, runId);
-    const queued = await queueRunSwitch(tx, runId, listed, t.clock.now());
-    if (queued === undefined) throw new Error(`Publish run ${runId} cannot be switched.`);
-    await outbox.switchRequested(tx, runId, listed, requestedBy);
-  });
 }

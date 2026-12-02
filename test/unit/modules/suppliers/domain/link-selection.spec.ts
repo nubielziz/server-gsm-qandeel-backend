@@ -57,6 +57,22 @@ describe('pickLink', () => {
     expect(refused.ok ? '' : refused.message).toContain('12.0001');
   });
 
+  it('takes a link that costs more than the price for a service on clearance, and still skips an unusable one (decision 083)', () => {
+    const costly = [
+      link({ supplierStatus: 'paused' }),
+      link({ linkId: 2, priority: 2, supplierServiceId: 20, credit: '15.0000' }),
+    ];
+    expect(pickLink(costly, price)).toMatchObject({ ok: false, reason: 'costs_more' });
+    const choice = pickLink(costly, price, { allowBelowCost: true });
+    expect(choice).toMatchObject({ ok: true, link: { supplierServiceId: 20 } });
+    expect(choice.ok ? choice.unitCost.toWire() : '').toBe('15.0000');
+    expect(pickLink([link({ supplierStatus: 'disabled' })], price, { allowBelowCost: true })).toMatchObject({
+      ok: false,
+      reason: 'supplier_unavailable',
+    });
+    expect(pickLink([], price, { allowBelowCost: true })).toMatchObject({ ok: false, reason: 'no_link' });
+  });
+
   it('says why nothing fits: no link, or every supplier unavailable', () => {
     expect(pickLink([], price)).toMatchObject({ ok: false, reason: 'no_link' });
     expect(pickLink([link({ supplierStatus: 'disabled' })], price)).toMatchObject({

@@ -1,21 +1,18 @@
-// PublishOutbox: the outbox events that start a publish run's work in the worker (feature 31, plan 31 section 6): ids and one flag only,
-// written in the transaction that moves the run.
+// PublishOutbox: the outbox events that start a publish run's work in the worker (feature 31, plan 31 section 6): ids only, written in the
+// transaction that inserts or moves the run.
 import { Injectable } from '@nestjs/common';
 import type { DbExecutor } from '../../../../infra/db';
 import { OutboxService } from '../../../platform';
 
-/** The outbox event that starts the preparation of a new run's draft (`{ runId }`, aggregate `listing_publish_runs`). */
+/** The outbox event that starts the preparation of a new run (`{ runId }`, aggregate `listing_publish_runs`). */
 export const PUBLISH_PREPARE_EVENT = 'storefront.publish_prepare';
 
 /** The outbox event that starts the apply of a queued run (`{ runId }`, aggregate `listing_publish_runs`). */
 export const PUBLISH_APPLY_EVENT = 'storefront.publish_apply';
 
-/** The outbox event that starts a queued run switch (`{ runId, listed, requestedBy }`, aggregate `listing_publish_runs`). */
-export const PUBLISH_SET_LISTED_EVENT = 'storefront.publish_set_listed';
-
 /**
- * The outbox event a Quick add run writes when it ends having created services and asked to publish them (`{ runId, supplierId,
- * requestedBy, listed }`, aggregate `supplier_import_runs`).
+ * The outbox event a Quick add run writes when it ends having created active services (`{ runId, supplierId, requestedBy, listed }`,
+ * aggregate `supplier_import_runs`; `listed` is always `true` since decision 083).
  *
  * Why: plan 31 section 6.3: the suppliers module writes it and never imports the storefront (fact 17), so this module registers its route
  * and consumes it. The suppliers module's `QUICK_ADD_DONE_EVENT` is the same text; the integration test of the hand-over pins it.
@@ -30,7 +27,6 @@ export const QUICK_ADD_DONE_EVENT = 'supplier.quick_add_done';
 export const PUBLISH_JOBS = {
   prepare: 'publish_prepare',
   apply: 'publish_apply',
-  setListed: 'publish_set_listed',
   fromQuickAdd: 'publish_from_quick_add',
 } as const;
 
@@ -40,7 +36,8 @@ const RUN_AGGREGATE = 'listing_publish_runs';
 /**
  * Writes the events of a publish run.
  *
- * Why: decision 020 and plan 31 section 6: the API only moves the run and writes the event in one commit; the worker does the slow work.
+ * Why: decision 020 and plan 31 section 6: the hand-over only inserts the run and writes the event in one commit; the worker does the slow
+ * work.
  * A payload carries ids only (fact 14): the worker re-reads everything else from the run. The lost-work reconcile writes the same
  * events again with `reconcile: true` when a job was lost (decision 055).
  *
@@ -53,7 +50,7 @@ export class PublishOutbox {
   constructor(private readonly outbox: OutboxService) {}
 
   /**
-   * Asks for the preparation of a new run's draft.
+   * Asks for the preparation of a new run.
    *
    * @param tx the transaction that inserted the run (`preparing`)
    * @param runId the run
@@ -81,30 +78,6 @@ export class PublishOutbox {
       aggregateType: RUN_AGGREGATE,
       aggregateId: runId,
       payload: { runId, ...(options.reconcile === true ? { reconcile: true } : {}) },
-    });
-  }
-
-  /**
-   * Asks for a queued run switch.
-   *
-   * @param tx the transaction that queued the switch
-   * @param runId the run
-   * @param listed the target: on the shop, or off it
-   * @param requestedBy the staff member who pressed the button (the audit rows carry it; the worker acts as `system`)
-   * @param options `reconcile`: the lost-work reconcile asks again (decision 055)
-   */
-  async switchRequested(
-    tx: DbExecutor,
-    runId: number,
-    listed: boolean,
-    requestedBy: number | null,
-    options: { readonly reconcile?: boolean } = {},
-  ): Promise<void> {
-    await this.outbox.add(tx, {
-      type: PUBLISH_SET_LISTED_EVENT,
-      aggregateType: RUN_AGGREGATE,
-      aggregateId: runId,
-      payload: { runId, listed, requestedBy, ...(options.reconcile === true ? { reconcile: true } : {}) },
     });
   }
 }

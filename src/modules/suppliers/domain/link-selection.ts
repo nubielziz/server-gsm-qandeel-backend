@@ -38,18 +38,30 @@ export type LinkChoice =
   | { readonly ok: true; readonly link: RoutingLink; readonly unitCost: Money }
   | { readonly ok: false; readonly reason: NoLinkReason; readonly message: string };
 
+/** What {@link pickLink} knows of the order's service besides its links. */
+export interface PickOptions {
+  /**
+   * The service is on clearance (`services.allow_below_cost`, decision 083): it is sold under its cost on purpose, so a link that costs
+   * more than the price charged is not refused for that.
+   */
+  readonly allowBelowCost?: boolean;
+}
+
 /**
  * Picks the first eligible link by priority for an automatic dispatch.
  *
  * Why: orders-suppliers-11 and user rule 9 (B117 (6)): the dispatch job takes the first active link whose supplier is `active`
  * (not paused, not disabled), whose service the supplier still lists, and whose unit cost is not above the price the merchant was
  * charged for one unit; it never fails over to a costlier link, the order goes to `needs_attention` with the reason instead.
+ * Decision 083: an order of a service on clearance was sold under the cost on purpose (the loss is the margin), so for it the cost test
+ * is skipped and the first usable link by priority takes the order; the other tests stay.
  *
  * @param links the service's active links, ordered by priority then id
  * @param unitPrice the price charged for one unit of the order
+ * @param options `allowBelowCost`: the service is on clearance
  * @returns the chosen link and its unit cost, or why none fits
  */
-export function pickLink(links: readonly RoutingLink[], unitPrice: Money): LinkChoice {
+export function pickLink(links: readonly RoutingLink[], unitPrice: Money, options: PickOptions = {}): LinkChoice {
   if (links.length === 0) {
     return { ok: false, reason: 'no_link', message: 'No active supplier is linked to this service.' };
   }
@@ -63,7 +75,7 @@ export function pickLink(links: readonly RoutingLink[], unitPrice: Money): LinkC
   }
   for (const link of usable) {
     const unitCost = linkUnitCost(link);
-    if (unitCost.cmp(unitPrice) <= 0) return { ok: true, link, unitCost };
+    if (options.allowBelowCost === true || unitCost.cmp(unitPrice) <= 0) return { ok: true, link, unitCost };
   }
   const cheapest = usable.map(linkUnitCost).reduce((low, cost) => (cost.cmp(low) < 0 ? cost : low));
   return {

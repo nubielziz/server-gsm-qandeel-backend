@@ -15,15 +15,16 @@ export interface Amounts {
 }
 
 /**
- * The retail price the shop charges for one unit: the larger of the staff retail price and the storefront floor, in whole cents.
+ * The retail price the shop charges for one unit: the larger of the shop price and the storefront floor, in whole cents.
  *
- * Why: RESOLUTIONS b2c-7 and catalog-12, decision 081: a retail price is never under the floor, and the floor of the storefront
- * group is the effective cost (no 1.10 x base price and no minimum profit above it). The floor comes from catalog's `RetailPrices.quotes`
+ * Why: RESOLUTIONS b2c-7 and catalog-12, decisions 081 and 083: a retail price is never under the floor, and the floor of the storefront
+ * group is the effective cost (no 1.10 x base price and no minimum profit above it), or the least amount while the service is on
+ * clearance (then a typed price under the cost is charged as typed). The shop price is the typed one, else the cost (`RetailQuote.shopPrice`). The floor comes from catalog's `RetailPrices.quotes`
  * (the function the console's listing admin uses), so a cost rise or a later edit can never sell under it and the console and
  * the checkout always agree. A floor-clamped price can carry four decimals and a buyer is charged cents, so the price is
  * rounded UP to the cent (MISMATCHES B169's open point, closed by feature 16): what is shown and charged is never below it.
  *
- * @param retailPrice the retail price staff set for the retail group (net, USD)
+ * @param retailPrice the shop price (`RetailQuote.shopPrice`: the typed price, else the cost; net, USD)
  * @param floor the storefront floor of the service (`RetailQuote.floor`)
  * @returns the unit net price, a whole number of cents
  */

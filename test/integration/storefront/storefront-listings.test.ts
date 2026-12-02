@@ -101,8 +101,6 @@ describe('GET /admin/service-listings', () => {
         retailPrice: '25.9900',
         // Feature 31 (decision 040): a price with no follow row is a typed one.
         retailPriceSource: 'manual',
-        retailPriceRule: null,
-        retailPriceWaiting: false,
         // The effective cost: no 1.10 x base price, no minimum profit (decision 081).
         floorPrice: '13.5000',
         // (25.99 - 13.50) / 25.99 x 100
@@ -715,19 +713,19 @@ describe('PATCH /admin/service-listings/:id (the switch)', () => {
 });
 
 describe('PATCH /admin/service-listings/:id (the retail price)', () => {
-  it('a retail price or the rule needs pricing:update (decision 046)', async () => {
+  it('a retail price needs pricing:update (decision 046); the rule key is gone (decision 083)', async () => {
     const { db } = await testDb();
     const world = await listingWorld(db);
     const id = await insertListingRow(db, world.att);
     const editor = await adminWith(t, ['storefront:read', 'storefront:update', 'storefront:publish'], {
       name: 'Editor',
     });
-    for (const change of [{ retailPrice: '25.9900' }, { retailPricing: 'rule' }]) {
-      const refused = await editor.patch(`/admin/service-listings/${id}`, change);
-      expect(refused.status, JSON.stringify(change)).toBe(403);
-      expect(refused.body.code).toBe('FORBIDDEN');
-      expect(refused.body.detail).toBe('You need the pricing:update permission to do this.');
-    }
+    const refused = await editor.patch(`/admin/service-listings/${id}`, { retailPrice: '25.9900' });
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe('FORBIDDEN');
+    expect(refused.body.detail).toBe('You need the pricing:update permission to do this.');
+    // No shop price rule any more: the key `retailPricing` is not part of the body, whoever sends it.
+    expect((await admin.patch(`/admin/service-listings/${id}`, { retailPricing: 'rule' })).status).toBe(422);
     expect(await retailRow(world.att)).toHaveLength(0);
     expect(await auditRows()).toHaveLength(0);
   });
@@ -858,6 +856,41 @@ describe('PATCH /admin/service-listings/:id (the retail price)', () => {
     const rows = await retailRow(world.att);
     expect(rows).toHaveLength(1);
     expect(prices).toContain(rows[0]!.price);
+  });
+
+  it('removes the typed price with null: the shop sells at the cost again, audited, and the catalog price version moves (decision 083)', async () => {
+    const { db } = await testDb();
+    const world = await listingWorld(db);
+    const id = await insertListingRow(db, world.att);
+    await insertRetailPrice(db, world.att, world.groups.retail, '25.9900');
+    const version = await catalogVersionOf(t);
+
+    const res = await admin.patch(`/admin/service-listings/${id}`, { retailPrice: null });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ retailPrice: null, retailPriceSource: null, marginPct: null });
+    expect(await retailRow(world.att)).toEqual([]);
+    const [audit] = await auditRows();
+    expect(audit).toMatchObject({ action: 'changed retail price of', entityType: 'listing', entityId: id });
+    expect(audit?.before).toEqual({ retailPrice: '25.9900' });
+    expect(audit?.after).toEqual({ retailPrice: null });
+    expect(await catalogVersionOf(t)).not.toBe(version);
+  });
+
+  it('a null with nothing typed changes nothing and writes no row; null still needs pricing:update', async () => {
+    const { db } = await testDb();
+    const world = await listingWorld(db);
+    const id = await insertListingRow(db, world.att);
+    const version = await catalogVersionOf(t);
+
+    expect((await admin.patch(`/admin/service-listings/${id}`, { retailPrice: null })).status).toBe(200);
+    expect(await auditRows()).toEqual([]);
+    expect(await catalogVersionOf(t)).toBe(version);
+
+    await insertRetailPrice(db, world.att, world.groups.retail, '25.9900');
+    const editor = await adminWith(t, ['storefront:read', 'storefront:update'], { name: 'Editor' });
+    expect((await editor.patch(`/admin/service-listings/${id}`, { retailPrice: null })).status).toBe(403);
+    expect(await retailRow(world.att)).toHaveLength(1);
   });
 });
 

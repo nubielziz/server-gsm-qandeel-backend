@@ -1,20 +1,24 @@
 // Unit tests of the group price set check: unknown and repeated groups, and every row (the retail row included) against the
-// effective cost, reported together with their dotted paths (decision 081).
+// floor of the service (the effective cost, decision 081; the least amount on clearance, decision 083), reported together with their
+// dotted paths.
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
 import { groupPriceProblems, keepStoredRetailRow, retailRowUntouched } from '@src/modules/catalog/domain/group-prices';
+import { floorPrice } from '@src/modules/catalog/domain/service-figures';
 
 const m = (text: string) => Money.of(text);
 
 /** Two merchant groups and the storefront's retail group (9): the check treats them alike. */
 const GROUPS = new Set([1, 2, 9]);
-/** The effective cost of the demo's AT&T unlock: the floor of every row. */
-const COST = m('13.5');
-const check = (rows: Array<[number, string]>) =>
+/** The effective cost of the demo's AT&T unlock and its floor (the cost), as `PricingContext.floor` gives them. */
+const COST = { cost: m('13.5'), floor: floorPrice(m('13.5'), false) };
+/** The same service on clearance (decision 083): the floor is the least amount. */
+const CLEARANCE = { cost: m('13.5'), floor: floorPrice(m('13.5'), true) };
+const check = (rows: Array<[number, string]>, quote = COST) =>
   groupPriceProblems(
     rows.map(([groupId, price]) => ({ groupId, price: m(price) })),
     GROUPS,
-    COST,
+    quote,
   );
 
 describe('groupPriceProblems', () => {
@@ -83,11 +87,40 @@ describe('groupPriceProblems', () => {
   });
 
   it('holds a service that costs nothing to 0.0001, the least price above zero', () => {
-    const free = (price: string) => groupPriceProblems([{ groupId: 1, price: m(price) }], GROUPS, m('0'));
+    const free = (price: string) =>
+      groupPriceProblems([{ groupId: 1, price: m(price) }], GROUPS, { cost: m('0'), floor: floorPrice(m('0'), false) });
     expect(free('0.0001')).toEqual([]);
     expect(free('0')).toEqual([
       { field: 'prices.0.price', message: 'Below the cost of $0.00. Enter the cost or more.' },
     ]);
+  });
+});
+
+describe('groupPriceProblems on clearance (decision 083)', () => {
+  it('accepts every row under the cost, the retail row included, while the service may be sold below the cost', () => {
+    expect(
+      check(
+        [
+          [1, '1.00'],
+          [2, '0.0001'],
+          [9, '9.99'],
+        ],
+        CLEARANCE,
+      ),
+    ).toEqual([]);
+  });
+
+  it('still names a repeated or unknown group', () => {
+    expect(
+      check(
+        [
+          [1, '1'],
+          [1, '1'],
+          [77, '1'],
+        ],
+        CLEARANCE,
+      ).map((problem) => problem.field),
+    ).toEqual(['prices.1.groupId', 'prices.2.groupId']);
   });
 });
 
@@ -156,5 +189,33 @@ describe('keepStoredRetailRow', () => {
       { groupId: 1, price: '20.0000' },
       { groupId: 2, price: '21.0000' },
     ]);
+  });
+});
+
+describe('a row with price null (decision 083: no fixed price; for the retail group, the typed shop price is removed)', () => {
+  it('has no figure to judge, but its group is still checked', () => {
+    expect(groupPriceProblems([{ groupId: 9, price: null }], GROUPS, COST)).toEqual([]);
+    expect(
+      groupPriceProblems(
+        [
+          { groupId: 404, price: null },
+          { groupId: 1, price: m('15') },
+          { groupId: 1, price: null },
+        ],
+        GROUPS,
+        COST,
+      ),
+    ).toEqual([
+      { field: 'prices.0.groupId', message: 'This group does not exist.' },
+      { field: 'prices.2.groupId', message: 'Listed twice' },
+    ]);
+  });
+
+  it('is never an untouched retail row: an explicit null removes the stored price, whatever the form loaded', () => {
+    const rows = [{ groupId: 9, price: null }];
+    expect(retailRowUntouched(rows, 9, null)).toBe(false);
+    expect(retailRowUntouched(rows, 9, m('25.99'))).toBe(false);
+    // A null row of another group changes nothing of the retail row.
+    expect(retailRowUntouched([{ groupId: 1, price: null }], 9, null)).toBe(true);
   });
 });

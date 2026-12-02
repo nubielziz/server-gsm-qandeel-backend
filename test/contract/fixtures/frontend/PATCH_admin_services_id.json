@@ -21,10 +21,11 @@
     "stockDelivery": false,
     "stockAvailable": 0,
     "costChangedFrom": null,
-    "minProfit": "0.0200",
-    "floorPrice": "0.1000",
+    "minProfit": "0.0000",
+    "floorPrice": "0.0800",
     "marginPct": "38.4615",
     "belowFloor": false,
+    "allowBelowCost": false,
     "slaMinutes": 2,
     "minQty": 1,
     "maxQty": 1,
@@ -42,12 +43,7 @@
     },
     "attention": [],
     "retailPrice": "3.9900",
-    "retailPriceSource": "rule",
-    "retailPriceRule": {
-      "id": 2,
-      "label": "IMEI +30%"
-    },
-    "retailPriceWaiting": false,
+    "retailPriceSource": "manual",
     "listingId": 1,
     "isListed": true,
     "shopBlocked": null

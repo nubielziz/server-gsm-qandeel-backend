@@ -90,6 +90,8 @@ describe('GET /admin/services', () => {
       floorPrice: '13.5000',
       marginPct: '21.8750',
       belowFloor: false,
+      // Decision 083: no clearance until an Owner switches it on.
+      allowBelowCost: false,
       stockDelivery: false,
       stockAvailable: 0,
       slaMinutes: 1440,
@@ -146,7 +148,7 @@ describe('GET /admin/services', () => {
     for (const row of res.body) {
       const cost = Money.of(ids.get(row.id)!);
       expect(row.minProfit).toBe('0.0000');
-      expect(row.floorPrice).toBe(floorPrice(cost).toWire());
+      expect(row.floorPrice).toBe(floorPrice(cost, false).toWire());
     }
   });
 

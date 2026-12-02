@@ -380,6 +380,11 @@ export const services = pgTable(
      * codes from the stock at placement; turned off only when no code is available. A column beyond the map (migration 0070).
      */
     stockDelivery: boolean().notNull().default(false),
+    /**
+     * clearance (decision 083): while true the floor of every price of the service (base, group, client, shop) is the least amount
+     * (0.0001) instead of its cost, so it may be sold at a loss; only an Owner turns it on or off. A column beyond the map (migration 0077).
+     */
+    allowBelowCost: boolean().notNull().default(false),
     /** set when staff delete a service that orders already use; an archived service is disabled (RESOLUTIONS catalog-3) */
     archivedAt: timestampTz(),
     createdAt: createdAt(),
@@ -625,7 +630,10 @@ export type NewPricingRule = typeof pricingRules.$inferInsert;
  * Retail price rules: the shop's price as the effective cost plus a percent and a fixed amount, rounded up, never under the
  * storefront floor, which is the effective cost (decision 081; feature 31, a table beyond the map).
  *
- * Why: decision 040: a store of their own, not rows of the B2B `pricing_rules` (those adjust the base price for merchants and
+ * Retired by decision 083 (no shop price rules): migration 0077 soft-deleted every rule; nothing reads or writes the table any more. It
+ * stays in the schema until a later contract release drops it.
+ *
+ * Why (decision 040, as it was): a store of their own, not rows of the B2B `pricing_rules` (those adjust the base price for merchants and
  * never read the cost). At most one rule per target among the rules that are not deleted. A delete is soft (`deleted_at`): the
  * history keeps the rule's name, and a delete never waits on, or deadlocks with, a transaction whose foreign key check reads the
  * rule row (plan 31 section 4.1). Every read of the rules filters `deleted_at IS NULL`, except the label of history rows.
@@ -695,7 +703,9 @@ export type NewRetailPriceRule = typeof retailPriceRules.$inferInsert;
  * The services whose retail price follows the rules: a row means "a rule wrote this price last" (feature 31, a table beyond
  * the map).
  *
- * Why: decision 040: a price is typed (no row) or following (a row). `RetailPrices.set` keeps the row in step (a typed price
+ * Retired by decision 083: migration 0077 emptied it; nothing reads or writes it any more (kept until a later contract release).
+ *
+ * Why (decision 040, as it was): a price is typed (no row) or following (a row). `RetailPrices.set` keeps the row in step (a typed price
  * deletes it, a rule price upserts it) and the group price page deletes it when it changes or removes the retail row, so a rule
  * never overwrites a price a person typed. `applied_price` and `applied_cost` are what the follow pass compares with.
  */
@@ -732,7 +742,9 @@ export type NewRetailPriceFollow = typeof retailPriceFollows.$inferInsert;
  * What the follow pass did or proposes for following retail prices: the console's "Price changes" (feature 31, a table beyond the
  * map).
  *
- * Why: decision 040 and plan 31 section 3.4: a following price moves without a staff action, so every move, every proposal and every
+ * Retired by decision 083: migration 0077 emptied it; nothing reads or writes it any more (kept until a later contract release).
+ *
+ * Why (decision 040, as it was) and plan 31 section 3.4: a following price moves without a staff action, so every move, every proposal and every
  * price found changed elsewhere is a row staff can read and resolve. One proposal waits per service at most; `notified_at` is what
  * keeps the hourly message from repeating a row.
  */

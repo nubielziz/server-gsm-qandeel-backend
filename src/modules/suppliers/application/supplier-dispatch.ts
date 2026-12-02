@@ -11,7 +11,7 @@ import { ORDER_OUTBOX_EVENTS, OrderSupplierMoves, PAYMENT_STOP_REASONS, isOpen }
 import type { LateAcceptanceCause, Order, SupplierMoveAction } from '../../orders';
 import type { Supplier } from '../db/schema';
 import { linkUnitCost, noLinkReason, pickLink } from '../domain/link-selection';
-import { isStockDeliveryService, serviceFieldMaps } from '../infra/foreign-reads.repository';
+import { dispatchFactsOf, serviceFieldMaps } from '../infra/foreign-reads.repository';
 import { dispatchTarget, routingLinks } from '../infra/supplier-catalogue.repository';
 import { findSupplier } from '../infra/supplier.repository';
 import { SupplierClient, SupplierThrottle } from './supplier-client';
@@ -64,8 +64,8 @@ export class SupplierBusyError extends Error {
  * Sends orders to suppliers.
  *
  * Why: orders-suppliers-11, CLAUDE.md "Orders" and decision 044: the job re-reads the order and picks the first active link by priority
- * that is eligible (supplier active, service still listed, cost not above the charged price: B117 (6), never a costlier failover); an
- * order that already names a supplier service (a staff choice) goes there as it is. It claims the order with a guarded update BEFORE the
+ * that is eligible (supplier active, service still listed, cost not above the charged price: B117 (6), never a costlier failover; an order
+ * of a service on clearance skips the cost test, decision 083); an order that already names a supplier service (a staff choice) goes there as it is. It claims the order with a guarded update BEFORE the
  * call (`dispatch_state = 'pending' AND sent_at IS NULL`; the claim sets `dispatching` and `sent_at`), so a second run never sends
  * twice, then calls `placeimeiorder` outside any transaction. A REFERENCEID moves the order to `sent` (status `processing`, the
  * reference stored once); an explicit refusal or a timeout moves it to `needs_attention` with the reason, the hold kept and nothing
@@ -323,11 +323,14 @@ export class SupplierDispatch {
         fieldMap: chosen.fieldMap,
       };
     }
-    const choice = pickLink(await routingLinks(db, order.serviceId), Money.of(order.unitPrice));
+    // Decision 083: an order of a service on clearance was sold under the cost on purpose, so no link is refused for costing more.
+    const facts = await dispatchFactsOf(db, order.serviceId);
+    const choice = pickLink(await routingLinks(db, order.serviceId), Money.of(order.unitPrice), {
+      allowBelowCost: facts.allowBelowCost,
+    });
     if (!choice.ok) {
-      // Decision 069: an order of a stock service with no usable supplier is delivered by hand (the flag is read only then).
-      const stockDelivery = choice.reason !== 'costs_more' && (await isStockDeliveryService(db, order.serviceId));
-      return { ok: false, reason: noLinkReason(choice, stockDelivery) };
+      // Decision 069: an order of a stock service with no usable supplier is delivered by hand.
+      return { ok: false, reason: noLinkReason(choice, facts.stockDelivery) };
     }
     const supplier = await findSupplier(db, choice.link.supplierId);
     const chosen = await dispatchTarget(db, order.serviceId, choice.link.supplierServiceId);

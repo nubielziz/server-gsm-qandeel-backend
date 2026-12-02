@@ -15,7 +15,7 @@
       "name": "Apple Warranty & Activation Date",
       "type": "imei",
       "basePrice": "0.1000",
-      "floorPrice": "0.0700"
+      "floorPrice": "0.0500"
     },
     "groupPrice": "0.0920"
   }

@@ -1,7 +1,8 @@
 // Route contracts of the storefront listings (map domain H, stage 15): the "Services on sale" tab of the console, and the service picture
 // of feature 22 (upload and removal, routes beyond the map). Shapes match the console's ServiceListing (docs/contract/endpoints/storefront.md,
 // RESOLUTIONS b2c-7 and catalog-12, ANSWERS storefront Q1 and Q10). English only (decision 039, B224): one listing per service, no
-// language field. Feature 31 (decision 040, B229): whether the retail price follows a rule, and `retailPricing: 'rule'`.
+// language field. Decision 083: no shop price rules, so a retail price is typed (`retailPriceSource` `manual`) or absent (the shop sells
+// at the cost); the rule keys of feature 31 (`retailPriceRule`, `retailPriceWaiting`, `retailPricing`) are gone.
 import { z } from 'zod';
 import {
   defineRoute,
@@ -60,19 +61,18 @@ const ListingRow = z.object({
   service: ListingService,
   retailPrice: zMoney
     .nullable()
-    .describe('The storefront price of the service, net USD before VAT; `null` when unset.'),
-  retailPriceSource: z
-    .enum(['rule', 'manual'])
-    .nullable()
     .describe(
-      '`rule` when the retail price follows a retail price rule (it moves with the cost), `manual` when a person typed it, `null` without a price (decision 040).',
+      'The shop price staff typed, net USD before VAT; `null` when nothing is typed: the shop then sells at `service.cost` ' +
+        '(decision 083).',
     ),
-  retailPriceRule: z
-    .object({ id: zId, label: z.string() })
+  retailPriceSource: z
+    .enum(['manual'])
     .nullable()
-    .describe('The rule a following price came from (its name stays after the rule is deleted); `null` otherwise.'),
-  retailPriceWaiting: z.boolean().describe('A proposed change of the following price waits for staff approval.'),
-  floorPrice: zMoney.describe('The lowest retail price accepted: the effective cost (decision 081).'),
+    .describe('`manual` when a person typed the shop price, `null` when nothing is typed (decision 083).'),
+  floorPrice: zMoney.describe(
+    'The lowest retail price accepted: the effective cost (decision 081), or `0.0001` while the service may be sold below the cost ' +
+      '(`allowBelowCost`, decision 083).',
+  ),
   marginPct: zDecimal
     .nullable()
     .describe('`(retail - cost) / retail x 100`, 4 decimals; `null` without a retail price.'),
@@ -109,8 +109,6 @@ const LISTING_EXAMPLE = {
   service: { id: 5, name: 'AT&T USA Premier Unlock', code: 'IMEI-ATT-USA', basePrice: '17.2800', cost: '13.5000' },
   retailPrice: '25.9900',
   retailPriceSource: 'manual',
-  retailPriceRule: null,
-  retailPriceWaiting: false,
   floorPrice: '13.5000',
   marginPct: '48.0569',
   orders30d: 12,
@@ -231,10 +229,9 @@ export const updateListing = defineRoute({
     'Any of the fields below; at least one. `isListed` and `retailPrice` (4-decimal net USD before VAT) work as before: ' +
     '`retailPrice` writes the retail group price of the service, so it applies only to new storefront checkouts; a price of zero ' +
     'or less, or under `floorPrice`, is `422` on `retailPrice` ("Below the cost ' +
-    'of $X. Enter the cost or more."); a typed price stops the price following a rule. `retailPricing: "rule"` writes the price the retail price rule ' +
-    'of the service gives now and makes it follow the rule from then on (decision 040); it is `422` on `retailPricing` with the ' +
-    'code `conflict` when `retailPrice` is sent too, `no_rule` when no active rule covers the service, `no_cost` when the ' +
-    'service has no cost, and `409 LISTING_LOCKED` as for a price. Switching a disabled service on is `409 SERVICE_DISABLED`; switching on or pricing a service that can never be ' +
+    'of $X. Enter the cost or more."; never while the service may be sold below the cost, decision 083). Without a typed price the ' +
+    'shop sells at the cost (decision 083): `retailPrice: null` removes the typed price, so the shop sells at the cost again (audited ' +
+    '`changed retail price of` with `retailPrice: null` after; nothing typed: nothing changes). Switching a disabled service on is `409 SERVICE_DISABLED`; switching on or pricing a service that can never be ' +
     'public is `409 LISTING_LOCKED`. Switching off is always allowed. Switching on for the first time sets `listedAt`; it never ' +
     'resets. Content: `publicTitle`, `slug` (a form that is not lower-case words joined by hyphens is `422` on `slug`; one used by ' +
     'another listing is `409 LISTING_EXISTS` on `slug`; changing it changes the public link), `summary`, `descriptionMd`, ' +
@@ -243,8 +240,7 @@ export const updateListing = defineRoute({
     '`changed retail price of`, `edited listing of`; the audit row keeps the length of the Markdown bodies, not their text). ' +
     'An `isListed` equal to what the listing already holds (decision 074) changes nothing: no audit row, `listedAt` untouched, no search ' +
     'signal, and the answer is still `200` with the listing; the other keys of the request are handled as usual. ' +
-    'Every row also says whether its price follows a rule (`retailPriceSource`, `retailPriceRule`, `retailPriceWaiting`). ' +
-    'Besides `storefront:update`: switching a listing on (`isListed` true while it is off) also needs `storefront:publish`; `retailPrice` and `retailPricing` also need `pricing:update` (`403 FORBIDDEN`, decision 046).',
+    'Besides `storefront:update`: switching a listing on (`isListed` true while it is off) also needs `storefront:publish`; `retailPrice` also needs `pricing:update` (`403 FORBIDDEN`, decision 046).',
   tags: ['storefront-listings'],
   surface: 'admin',
   access: 'staff-permission',
@@ -253,11 +249,12 @@ export const updateListing = defineRoute({
   body: z
     .object({
       isListed: z.boolean().optional(),
-      retailPrice: zMoney.optional(),
-      retailPricing: z
-        .literal('rule', 'Send "rule" to price by the retail price rule.')
+      retailPrice: zMoney
+        .nullable()
         .optional()
-        .describe('`rule`: price the service by its retail price rule now, and follow the rule from then on.'),
+        .describe(
+          'The typed shop price (net USD before VAT); `null` removes it, so the shop sells at the cost again (decision 083).',
+        ),
       publicTitle: titleField('Enter the title customers see.').optional(),
       slug: SlugField.optional(),
       ...CONTENT_FIELDS,

@@ -30,12 +30,6 @@ export const TOO_MANY_FAILURES_ERROR = `Too many services could not be added (${
 /** The longest error text a run keeps. */
 export const MAX_RUN_ERROR_LENGTH = 500;
 
-/** What a Quick add that asks to publish says when its services start switched off: they cannot go on the shop. */
-export const PUBLISH_NEEDS_ACTIVE_MESSAGE = 'Services added switched off cannot go on the shop.';
-
-/** What a Quick add that asks to publish says when no retail price rule is active: the shop would have no price for them. */
-export const PUBLISH_NO_RULE_MESSAGE = 'Set a retail pricing rule first.';
-
 /** A supplier group: the pair `(type, remoteGroup)` exactly as `supplier_services` stores it. */
 export interface QuickAddGroup {
   readonly type: string;
@@ -80,7 +74,6 @@ export interface QuickAddRunView {
   readonly scope: SupplierImportScope;
   readonly groups: QuickAddGroup[];
   readonly serviceStatus: SupplierImportServiceStatus;
-  readonly publish: QuickAddPublishMode;
   readonly status: SupplierImportRunStatus;
   readonly total: number;
   readonly processed: number;
@@ -97,29 +90,32 @@ export interface QuickAddRunView {
 }
 
 /**
- * The stored mode of a request's `publish` choice.
+ * The stored publish mode of a run: what happens to the services it creates.
  *
- * Why: plan 31 section 5.5: the body says `publish: { listed }` or nothing; the run keeps `listed`, `unlisted` or `none`.
+ * Why: decision 083 (point 4a): a run that creates `active` services always hands them to the shop, switched on; the request's `publish`
+ * key is accepted and ignored. The run keeps `listed` for that, `none` for services added switched off (they go on the shop when they are
+ * switched on); the audit row of its close names it. `unlisted` is no longer stored, and the run view no longer carries the mode (the
+ * console stopped reading it).
  *
- * @param publish the body's choice, or `undefined` when the request did not ask to publish
- * @returns `none` without a choice, else `listed` or `unlisted`
+ * @param serviceStatus the state the run's services start in
+ * @returns `listed` for `active`, `none` for `disabled`
  */
-export function publishModeOf(publish: { readonly listed: boolean } | undefined): QuickAddPublishMode {
-  if (publish === undefined) return 'none';
-  return publish.listed ? 'listed' : 'unlisted';
+export function publishModeFor(serviceStatus: SupplierImportServiceStatus): QuickAddPublishMode {
+  return serviceStatus === 'active' ? 'listed' : 'none';
 }
 
 /**
- * Tells whether a run that just ended hands its services to the bulk publish.
+ * Tells whether a run that just ended hands its services to the shop.
  *
- * Why: plan 31 section 6.3: a run that asked to publish and created at least one service writes `supplier.quick_add_done` in the
- * transaction that closes it, succeeded or failed, so the services of the chunks that did commit are not left out.
+ * Why: plan 31 section 6.3 and decision 083 (point 4a): a run that created at least one `active` service writes `supplier.quick_add_done`
+ * in the transaction that closes it, succeeded or failed, so the services of the chunks that did commit are not left out; what the
+ * request said of `publish` does not count.
  *
  * @param run the closed run
- * @returns true when it asked to publish and created something
+ * @returns true when its services start `active` and it created something
  */
-export function handsOver(run: Pick<QuickAddRunRecord, 'publishMode' | 'createdCount'>): boolean {
-  return run.publishMode !== 'none' && run.createdCount > 0;
+export function handsOver(run: Pick<QuickAddRunRecord, 'serviceStatus' | 'createdCount'>): boolean {
+  return run.serviceStatus === 'active' && run.createdCount > 0;
 }
 
 /**
@@ -176,7 +172,6 @@ export function runView(run: QuickAddRunRecord, nowMs: number): QuickAddRunView 
     scope: run.scope,
     groups: run.groups.map((group) => ({ type: group.type, remoteGroup: group.remoteGroup })),
     serviceStatus: run.serviceStatus,
-    publish: run.publishMode,
     status: stalled ? 'failed' : run.status,
     total: run.total,
     processed: run.createdCount + run.skippedCount + run.failedCount,

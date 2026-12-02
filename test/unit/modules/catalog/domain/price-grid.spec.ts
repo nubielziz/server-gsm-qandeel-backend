@@ -1,5 +1,5 @@
 // Unit tests of the price grid row (decision 063): the figures come from fixed inputs, the group prices from the price resolver's own
-// result: a fixed price, no fixed price (the discount applies), a cost that is not on record, a shop price from a rule and a typed one.
+// result: a fixed price, no fixed price (the discount applies), a cost that is not on record, a typed shop price and none (decision 083), and the clearance switch.
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
 import {
@@ -32,6 +32,7 @@ const att: PricedService = {
   categoryName: 'Carrier unlock',
   basePrice: m('17.28'),
   effectiveCost: m('13.5'),
+  allowBelowCost: false,
 };
 
 /** The grid's view of a service, as the use case builds it from the list row. */
@@ -46,8 +47,9 @@ const gridService = (priced: PricedService, values: Partial<GridService> = {}): 
   effectiveCost: priced.effectiveCost,
   costChangedFrom: null,
   basePrice: priced.basePrice,
-  floorPrice: floorPrice(priced.effectiveCost),
+  floorPrice: floorPrice(priced.effectiveCost, priced.allowBelowCost),
   belowFloor: false,
+  allowBelowCost: priced.allowBelowCost,
   ...values,
 });
 
@@ -164,7 +166,7 @@ describe('gridRow', () => {
     const dear: PricedService = { ...att, effectiveCost: m('20') };
     const row = gridRow({
       service: gridService(dear, { belowFloor: true }),
-      retail: { price: m('18.0000'), source: 'rule' },
+      retail: { price: m('18.0000'), source: 'manual' },
       groups: [],
     });
     expect(row.cost).toBe('20.0000');
@@ -174,12 +176,31 @@ describe('gridRow', () => {
     expect(row.floorPrice).toBe('20.0000');
   });
 
-  it('names a shop price that follows a rule "rule" and one a person typed "manual" (the service rows\' words), with its margin', () => {
+  it('names a shop price a person typed "manual" (the service rows\' words), with its margin', () => {
     const base = { service: gridService(att), groups: [] };
-    const rule = gridRow({ ...base, retail: { price: m('22.0000'), source: 'rule' } });
-    expect([rule.retailPrice, rule.retailPriceSource, rule.retailMargin]).toEqual(['22.0000', 'rule', '8.5000']);
     const typed = gridRow({ ...base, retail: { price: m('25.9900'), source: 'manual' } });
     expect([typed.retailPrice, typed.retailPriceSource, typed.retailMargin]).toEqual(['25.9900', 'manual', '12.4900']);
+  });
+
+  it('carries the clearance switch with the floor of 0.0001 and the prices under the cost (decision 083)', () => {
+    const clearance: PricedService = { ...att, basePrice: m('10'), allowBelowCost: true };
+    const row = gridRow({
+      service: gridService(clearance),
+      retail: { price: m('9.0000'), source: 'manual' },
+      groups: cells(clearance, [{ group: standard }, { group: vip, fixed: '8.0000' }]),
+    });
+    expect(row.allowBelowCost).toBe(true);
+    expect(row.floorPrice).toBe('0.0001');
+    expect(row.baseMargin).toBe('-3.5000');
+    expect(row.retailMargin).toBe('-4.5000');
+    // The resolver lifts nothing to the cost: the base price and the fixed price are what is charged.
+    expect(row.groupPrices).toEqual([
+      { groupId: 1, fixedPrice: null, price: '10.0000', margin: '-3.5000' },
+      { groupId: 3, fixedPrice: '8.0000', price: '8.0000', margin: '-5.5000' },
+    ]);
+    expect(
+      gridRow({ service: gridService(att), retail: { price: null, source: null }, groups: [] }).allowBelowCost,
+    ).toBe(false);
   });
 
   it('leaves the shop columns null for a service with no shop price', () => {

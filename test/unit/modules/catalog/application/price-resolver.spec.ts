@@ -16,6 +16,7 @@ const service: PricedService = {
   categoryName: 'Carrier unlock',
   basePrice: m('17.28'),
   effectiveCost: m('13.5'),
+  allowBelowCost: false,
 };
 
 const group = (id: number, name: string, sort: number, kind = 'b2b', discountPercent = '0.0000'): PricedGroupRow => ({

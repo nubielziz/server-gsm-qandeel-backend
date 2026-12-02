@@ -8,7 +8,7 @@ import type { ParsedListQuery } from '../../../common/contract';
 import { AppError } from '../../../common/errors';
 import { Money } from '../../../common/money';
 import { DbService, type DbExecutor, isForeignKeyViolation, isUniqueViolation } from '../../../infra/db';
-import { type PermissionHolder, requirePermission } from '../../identity';
+import { type PermissionHolder, requireOwner, requirePermission } from '../../identity';
 import { AuditService } from '../../platform';
 import type {
   FulfillmentMode,
@@ -19,6 +19,7 @@ import type {
   ServiceStatus,
   ServiceType,
 } from '../db/schema';
+import { BELOW_COST_OWNER_DETAIL, type RaisedPrices, clearanceAuditAction, raisedPrice } from '../domain/clearance';
 import { CODES_IN_STOCK, codesInStockMessage } from '../domain/code-stock';
 import { type QuantityChange, type QuantityRule, resolveQuantityRule } from '../domain/quantity-rule';
 import { liveCategoryId } from '../domain/live-category';
@@ -37,7 +38,9 @@ import {
   listingsOf,
   supplierChainsOf,
 } from '../infra/foreign-reads.repository';
+import { raiseClientPricesUnder } from '../infra/client-price.repository';
 import { countAvailableCodes } from '../infra/inventory.repository';
+import { ShopHandOver } from '../ports/shop-hand-over';
 import { type AttentionFlags, attentionFlagsOf } from '../infra/service-attention.sql';
 import {
   type ServiceListSort,
@@ -50,6 +53,7 @@ import {
   listOptionRows,
   listServiceRows,
   lockLiveService,
+  raiseGroupPricesUnder,
   replaceFieldRows,
   reserveServiceId,
   updateServiceRow,
@@ -62,6 +66,12 @@ import { type RetailPriceSource, RetailPrices } from './retail-prices';
 import { firstFreeServiceCode } from './service-code';
 import { ServiceRemoval } from './service-removal';
 import { type ServiceReadAccess, assertListFiltersAllowed, serviceReadAccess } from './service-read-access';
+
+/** The staff id of a caller that is a signed-in staff member, else `null` (the shop hand-over records who switched a service on). */
+function staffIdOf(caller: PermissionHolder): number | null {
+  const staffId = (caller as { readonly staffId?: unknown }).staffId;
+  return typeof staffId === 'number' ? staffId : null;
+}
 
 /** A service as the console reads it. */
 export interface ServiceView {
@@ -83,6 +93,8 @@ export interface ServiceView {
   readonly floorPrice: string;
   readonly marginPct: string;
   readonly belowFloor: boolean;
+  /** Clearance (decision 083): while true the floor is `0.0001` and a price under the cost is saved and charged. */
+  readonly allowBelowCost: boolean;
   /** Decision 069: only such a service holds codes, and only its orders take a code from the stock. */
   readonly stockDelivery: boolean;
   /** How many of its codes are `available` now (0 for a service without codes). */
@@ -101,13 +113,9 @@ export interface ServiceView {
   readonly qtyOptions: number[];
   /** Decision 060: the attention reasons that hold and that the caller may see (`serviceReadAccess`), in their fixed order. */
   readonly attention: AttentionReason[];
-  /** The shop price (net USD before VAT), or `null` when the service has none. */
+  /** The typed shop price (net USD before VAT), or `null` when nothing is typed (the shop sells at the cost, decision 083). */
   readonly retailPrice: string | null;
-  readonly retailPriceSource: 'rule' | 'manual' | null;
-  /** Only for a caller with `pricing:read`. */
-  readonly retailPriceRule?: { readonly id: number; readonly label: string } | null;
-  /** Only for a caller with `pricing:read`. */
-  readonly retailPriceWaiting?: boolean;
+  readonly retailPriceSource: 'manual' | null;
   /** Only for a caller with `storefront:read`. */
   readonly listingId?: number | null;
   /** Only for a caller with `storefront:read`. */
@@ -116,7 +124,7 @@ export interface ServiceView {
   readonly shopBlocked?: ShopBlock | null;
 }
 
-/** Why the last publish attempt of a service was refused, and in which run (decision 060). */
+/** Why the latest automatic publish attempt did not publish a service, and in which run (decisions 060 and 083). */
 export interface PublishFailureView {
   readonly runId: number;
   readonly reason: string;
@@ -199,6 +207,8 @@ export interface UpdateServiceInput {
   readonly stockDelivery?: boolean | undefined;
   /** The service's own cost, 0 or more (decision 069): it moves the effective cost like a supplier cost change. */
   readonly ownCost?: string | undefined;
+  /** Clearance (decision 083): only an Owner with `pricing:update` changes it; turning it off raises the prices under the cost. */
+  readonly allowBelowCost?: boolean | undefined;
 }
 
 /**
@@ -303,6 +313,7 @@ function toView(
     floorPrice: row.floorPrice,
     marginPct: row.marginPct,
     belowFloor: row.belowFloor,
+    allowBelowCost: service.allowBelowCost,
     stockDelivery: service.stockDelivery,
     stockAvailable: row.stockAvailable,
     slaMinutes: service.slaMinutes,
@@ -319,7 +330,6 @@ function toView(
     attention: (flags?.reasons ?? []).filter((reason) => access.reasons.includes(reason)),
     retailPrice: source?.price?.toWire() ?? null,
     retailPriceSource: source?.source ?? null,
-    ...(access.pricing ? { retailPriceRule: source?.rule ?? null, retailPriceWaiting: source?.waiting ?? false } : {}),
     ...(access.listing
       ? {
           listingId: listing?.id ?? null,
@@ -351,6 +361,8 @@ function toView(
  *
  * Side effects: writes `services` (and, on delete, the service's `pricing_rules` and children; on the create of an IMEI service its
  * default `service_fields` row, decision 073) and `audit_logs` (entity `service`); recomputes `services.effective_cost` on create and change (and writes `services.cost` for `ownCost`).
+ * A service switched on is handed to the shop in the same transaction (decision 083, `ShopHandOver`: a listing switched on, or one
+ * automatic publish run with its outbox event).
  *
  * @see docs/contract/endpoints/catalog.md (the `/admin/services` sections)
  */
@@ -364,6 +376,7 @@ export class ServiceAdminService {
     private readonly signals: CatalogSignals,
     private readonly retail: RetailPrices,
     private readonly removal: ServiceRemoval,
+    private readonly shopHandOver: ShopHandOver,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -528,22 +541,39 @@ export class ServiceAdminService {
    *
    * Decision 069: `ownCost` writes `services.cost` and works out the effective cost again (`writeOwnCost`), with every consequence of
    * a supplier cost change: `costChangedFrom` when it rose, the floor of every price, the catalog price version moved after the commit
-   * (cached price lists, the price change scan and the follow pass of a following shop price, decision 040), the search signal and the
-   * audit row. It is written before the floor check, so a `basePrice` sent with it is judged against the new floor. `stockDelivery:
+   * (cached price lists and the price change scan), the search signal and the audit row. It is written before the floor check, so a `basePrice` sent with it is judged against the new floor. `stockDelivery:
    * false` is refused while the service holds available codes (they are counted under the service row lock, which an import takes too).
    *
-   * @param caller the signed-in staff member (`basePrice`, `minProfit` and `ownCost` also need `pricing:update`, decisions 046 and 069)
+   * Decision 083 (clearance): `allowBelowCost` needs `pricing:update` and, to change the stored value, an Owner. It is written before the
+   * floor check too, so a `basePrice` sent with it is judged against the floor it sets (the least amount while on). Turning it off
+   * raises, in this transaction, every stored price of the service under its cost to the cost: the base price (unless one is sent), the
+   * merchant groups' prices, the client prices and the typed shop price (through `RetailPrices.set`); its own audit row
+   * (`allowed selling below cost for` / `stopped selling below cost for`) lists what was raised. Lock order: the service row, then the
+   * group price rows, then the client price rows, then the shop price row.
+   *
+   * Decision 083 (one Active switch, points 4c and 5): a service switched on (`status` from `disabled` to `active`) is handed to the shop in
+   * this transaction (`ShopHandOver.servicesSwitchedOn`): its listing is switched on, or, without one, the service goes into one automatic
+   * publish run. Switching it off needs nothing more: a disabled service's listing is locked off the shop.
+   *
+   * @param caller the signed-in staff member (`basePrice`, `minProfit`, `ownCost` and `allowBelowCost` also need `pricing:update`,
+   *   decisions 046, 069 and 083; a change of `allowBelowCost` also needs an Owner)
    * @param id the service id
    * @param changes the keys to change
    * @returns the updated service with its figures worked out again
-   * @throws {AppError} `FORBIDDEN` (403: `basePrice`, `minProfit` or `ownCost` is sent without `pricing:update`); `NOT_FOUND` (404: unknown or archived); `VALIDATION_FAILED` (422 on `basePrice` under the floor, on
+   * @throws {AppError} `FORBIDDEN` (403: `basePrice`, `minProfit`, `ownCost` or `allowBelowCost` is sent without `pricing:update`, or
+   *   `allowBelowCost` would change and the caller is not an Owner: "Only an Owner can allow selling below the cost."); `NOT_FOUND` (404: unknown or archived); `VALIDATION_FAILED` (422 on `basePrice` under the floor, on
    *   `categoryId` or `type` when they disagree, on `minQty`, `maxQty` or `qtyOptions` for a quantity rule that breaks
    *   `resolveQuantityRule`, on `stockDelivery` with the code `codes_in_stock`); `CODE_TAKEN` (409)
    */
   async update(caller: PermissionHolder, id: number, changes: UpdateServiceInput): Promise<ServiceView> {
-    // The base price, the minimum profit (kept, counting for nothing since decision 081) and the own cost are pricing decisions
-    // (decisions 046 and 069). `minProfit: null` counts as sent.
-    if (changes.basePrice !== undefined || changes.minProfit !== undefined || changes.ownCost !== undefined) {
+    // The base price, the minimum profit (kept, counting for nothing since decision 081), the own cost and the clearance switch are
+    // pricing decisions (decisions 046, 069 and 083). `minProfit: null` counts as sent.
+    if (
+      changes.basePrice !== undefined ||
+      changes.minProfit !== undefined ||
+      changes.ownCost !== undefined ||
+      changes.allowBelowCost !== undefined
+    ) {
       requirePermission(caller, 'pricing:update');
     }
     const access = serviceReadAccess(caller);
@@ -554,6 +584,12 @@ export class ServiceAdminService {
       // Work from the cost the suppliers set now, so the floor check and the figures never use a stale effective cost.
       await recomputeEffectiveCost(tx, [id]);
       const current = (await findServiceRow(tx, id))!.service;
+      // Decision 083: only an Owner changes the clearance switch; the value it already has, sent again, changes nothing.
+      const clearance =
+        changes.allowBelowCost !== undefined && changes.allowBelowCost !== current.allowBelowCost
+          ? changes.allowBelowCost
+          : undefined;
+      if (clearance !== undefined) requireOwner(caller, BELOW_COST_OWNER_DETAIL);
 
       // Decision 069: the codes in stock are voided before the service stops delivering from its stock (the row lock holds imports off).
       if (changes.stockDelivery === false) {
@@ -580,7 +616,12 @@ export class ServiceAdminService {
       }
       // The own cost first: the floor a `basePrice` sent with it is judged against starts from the new effective cost.
       if (changes.ownCost !== undefined) await writeOwnCost(tx, id, ownCostOf(changes.ownCost));
+      // The switch next, so the floor check and the raise below read the floor it sets (decision 083).
+      if (clearance !== undefined) await updateServiceRow(tx, id, { allowBelowCost: clearance });
       if (changes.basePrice !== undefined) await this.assertAboveFloor(tx, current, changes);
+      // Turned off: every stored price under the cost goes up to it, before the columns below (a sent `basePrice` is already checked).
+      const lifted =
+        clearance === false ? await this.raiseUnderCost(tx, id, changes.basePrice === undefined) : undefined;
       // Only a request that sends a quantity key touches (and re-checks) the rule; it then writes all three columns.
       const quantity =
         changes.minQty === undefined && changes.maxQty === undefined && changes.qtyOptions === undefined
@@ -616,16 +657,40 @@ export class ServiceAdminService {
       }
       // Any change can move what merchants see (the price, the status, the category), so cached price lists start over.
       this.priceVersion.bumpAfterCommit(work);
-      // ... and what the shop's search holds (status, category, the name's model codes): feature 29.
-      await this.signals.servicesChanged(tx, [id], 'service');
-      await this.audit.record(tx, {
-        action: 'edited service',
-        entityType: 'service',
-        entityId: id,
-        entityLabel: after!.name,
-        before: snapshot(current),
-        after: snapshot(after!),
-      });
+      // ... and what the shop's search holds (status, category, the name's model codes): feature 29; a clearance change is a price signal.
+      await this.signals.servicesChanged(tx, [id], clearance === undefined ? 'service' : 'price');
+      // A request that only sends the switch has its own audit row below and no edit row.
+      const edited = Object.entries(changes).some(([key, value]) => key !== 'allowBelowCost' && value !== undefined);
+      if (edited || changes.allowBelowCost === undefined) {
+        await this.audit.record(tx, {
+          action: 'edited service',
+          entityType: 'service',
+          entityId: id,
+          entityLabel: after!.name,
+          before: snapshot(current),
+          after: snapshot(after!),
+        });
+      }
+      if (clearance !== undefined) {
+        await this.audit.record(tx, {
+          action: clearanceAuditAction(clearance),
+          entityType: 'service',
+          entityId: id,
+          entityLabel: after!.name,
+          before: { allowBelowCost: current.allowBelowCost },
+          after: {
+            allowBelowCost: clearance,
+            ...(lifted === undefined ? {} : { raisedTo: lifted.floor, raised: lifted.raised }),
+          },
+        });
+      } else if (!edited && changes.allowBelowCost !== undefined) {
+        // Only the switch, at the value it already has: nothing changed.
+        this.audit.nothingChanged();
+      }
+      // Decision 083: one Active switch for merchants and the shop; a service switched on goes back on the shop in this transaction.
+      if (current.status !== 'active' && after!.status === 'active') {
+        await this.shopHandOver.servicesSwitchedOn(tx, { serviceIds: [id], staffId: staffIdOf(caller) });
+      }
       return this.viewOf(tx, id, access);
     });
   }
@@ -653,7 +718,50 @@ export class ServiceAdminService {
   }
 
   /**
-   * Refuses a base price under the effective cost (decision 081).
+   * Raises every stored price of a service under its cost to the cost, once its clearance switch is off (decision 083).
+   *
+   * The floor is the resolver's (`floorPrice` with the switch now off), read after the own cost and the switch were written. The typed
+   * shop price goes through its one writer, `RetailPrices.set` (decision 040), with the quote of now.
+   *
+   * @returns the floor the prices went up to and the prices raised, each with the price it had before
+   */
+  private async raiseUnderCost(
+    tx: DbExecutor,
+    id: number,
+    raiseBase: boolean,
+  ): Promise<{ floor: string; raised: RaisedPrices }> {
+    const context = await this.resolver.context(tx, { serviceIds: [id], at: this.clock.now() });
+    const service = context.service(id)!;
+    const { floor } = context.floor(id)!;
+    let basePrice: string | undefined;
+    const base = raiseBase ? raisedPrice(service.basePrice, floor) : null;
+    if (base !== null) {
+      await updateServiceRow(tx, id, { basePrice: base.toWire() });
+      basePrice = service.basePrice.toWire();
+    }
+    const retailGroupId = await this.retail.retailGroupId(tx);
+    const groups = await raiseGroupPricesUnder(tx, id, floor.toWire(), retailGroupId);
+    const clients = await raiseClientPricesUnder(tx, id, floor.toWire());
+    let shopPrice: string | undefined;
+    const quote = (await this.retail.quotes(tx, [id], context.at)).get(id)!;
+    const shop = quote.retailPrice === null ? null : raisedPrice(quote.retailPrice, quote.floor);
+    if (shop !== null) {
+      await this.retail.set(tx, id, shop, quote);
+      shopPrice = quote.retailPrice!.toWire();
+    }
+    return {
+      floor: floor.toWire(),
+      raised: {
+        ...(basePrice === undefined ? {} : { basePrice }),
+        groupPrices: Object.fromEntries(groups.map((row) => [String(row.groupId), row.before])),
+        clientPrices: Object.fromEntries(clients.map((row) => [String(row.clientId), row.before])),
+        ...(shopPrice === undefined ? {} : { shopPrice }),
+      },
+    };
+  }
+
+  /**
+   * Refuses a base price under the floor: the effective cost (decision 081), or the least amount while on clearance (decision 083).
    */
   private async assertAboveFloor(tx: DbExecutor, current: Service, changes: UpdateServiceInput): Promise<void> {
     const context = await this.resolver.context(tx, { serviceIds: [current.id], at: this.clock.now() });
@@ -696,15 +804,16 @@ export class ServiceAdminService {
   }
 
   /**
-   * The refused last publish attempt of a service while the reason `publish_failed` holds, else `null` (decision 060).
+   * The latest automatic publish attempt that did not publish a service, while the reason `publish_failed` holds, else `null`
+   * (decisions 060 and 083: refused or skipped, whatever its result).
    *
-   * The reason flag and the attempt are read apart, so the attempt is checked on its own: only a `refused` one is a failure.
+   * The reason flag and the attempt are read apart, so the attempt is checked on its own: only one that did not publish is a failure.
    */
   private async publishFailureOf(db: DbExecutor, id: number, facts: HubFacts): Promise<PublishFailureView | null> {
     if (!facts.flags.get(id)?.reasons.includes('publish_failed')) return null;
     const attempt = (await latestPublishAttemptsOf(db, [id])).get(id);
-    // The flag and the attempt are two reads: an attempt that finished in between (published, skipped) is not a failure to show.
-    if (attempt === undefined || attempt.result !== 'refused') return null;
+    // The flag and the attempt are two reads: an attempt that published in between is not a failure to show.
+    if (attempt === undefined || attempt.result === 'published') return null;
     return { runId: attempt.runId, reason: attempt.reason, detail: attempt.detail, at: attempt.at.toISOString() };
   }
 }

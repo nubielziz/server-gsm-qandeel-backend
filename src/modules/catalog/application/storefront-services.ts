@@ -86,7 +86,8 @@ export interface SellableField {
 @Injectable()
 export class StorefrontServices {
   /**
-   * Lists the ids of the services the storefront may sell: visible to the group and priced for it.
+   * Lists the ids of the services the storefront may sell and shows: visible to the group, with a shop price (typed, else a cost above
+   * zero, decision 083) and a listing that is switched on, at most 10 000 of them.
    *
    * @param db the database or a transaction
    * @param groupId the storefront's retail group
@@ -98,7 +99,7 @@ export class StorefrontServices {
   }
 
   /**
-   * Lists one page of the ids the storefront may sell (visible to the group and priced for it), after an id, with no ceiling.
+   * Lists one page of the ids the storefront may sell (visible to the group and with a shop price), after an id, with no ceiling.
    *
    * Why: feature 29, plan section 4.5: the search reconcile and the rebuild walk every searchable service; `priced` stops at 10 000.
    *
@@ -113,9 +114,10 @@ export class StorefrontServices {
   }
 
   /**
-   * Tells which of some services the storefront may sell: visible to the group and priced for it.
+   * Tells which of some services the storefront may sell: visible to the group and with a shop price.
    *
-   * Why: feature 29: the search's one rule (`searchableIds`) needs "a retail price row" for a page of ids.
+   * Why: feature 29: the search's one rule (`searchableIds`) needs "a shop price" for a page of ids: the typed one, else a cost above
+   * zero (decision 083).
    *
    * @param db the database or a transaction
    * @param ids the service ids

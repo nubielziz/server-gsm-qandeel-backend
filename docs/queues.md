@@ -115,8 +115,9 @@ Sends accepted orders to their supplier.
   are never deferred. A worker restart keeps the delayed job (it is in Redis); a lost one is asked for again by the `dispatch_sweep`.
 - **Eligibility** (automatic dispatch only): the first active link by priority whose supplier is `active` (not paused, not disabled), whose
   supplier service is still listed by the supplier and whose cost (`credit x credit_rate`) is not above the price charged for one unit
-  (user rule 9, B117 (6)); never a failover to a costlier link. An order that already names a supplier service (a staff choice) goes there as it
-  is, whatever it costs.
+  (user rule 9, B117 (6)); never a failover to a costlier link. The cost test is skipped for an order of a service on clearance
+  (`services.allow_below_cost`, decision 083: it was sold under the cost on purpose). An order that already names a supplier service (a staff
+  choice) goes there as it is, whatever it costs.
 - **Retry policy:** 3 attempts, exponential backoff from 5 s (jitter 50 %). Only a busy supplier (its semaphore or its rate limit is full, or
   its limits cannot be read because the cache Redis does not answer), or an answer that could not be recorded (after the acceptance was kept,
   and the retry sends nothing), throws, so the queue retries; on the last attempt such a supplier sends the
@@ -305,27 +306,26 @@ Runs bulk imports (service lists, inventory codes) started by staff.
   them, in chunks of 100. Event-driven: the outbox event `supplier.quick_add`, written by `POST /admin/suppliers/:id/quick-add` in the
   same transaction that inserts the run (job id `outbox-<event id>`). The processor is `QuickAddProcessor` (`src/modules/suppliers/jobs/`),
   which calls `QuickAddRunner.run(runId)`. Other bulk imports (service lists from files, inventory codes) are built by their features.
-  `publish_prepare`, `publish_apply` and `publish_set_listed` (storefront module, feature 31, decision 040): the bulk publish.
-  `publish_prepare` prepares the draft of a new run: it takes the services of the run's scope, names and evaluates every one and closes
-  the run as a `draft` (or, for an automatic run with a row ticked, as `queued`, with the apply event); it writes only the run and its
-  rows, so a preview changes nothing a visitor or a merchant can see. `publish_apply` publishes the
-  rows of a queued run, one service per transaction, in chunks of 50; `publish_set_listed` takes everything a run published off the shop,
-  or puts it back. Event-driven: the outbox events `storefront.publish_prepare`, `storefront.publish_apply` and `storefront.publish_set_listed`,
-  written in the transaction that creates or moves the run (job id `outbox-<event id>`). The processors are `PublishPrepareProcessor`,
-  `PublishApplyProcessor` and `PublishSetListedProcessor` (`src/modules/storefront/publish/jobs/`), which call
-  `PublishPreparer.run(runId)`, `PublishRunner.run(runId)` and `PublishSwitch.run(runId, listed, requestedBy)`.
-  `publish_from_quick_add` (storefront module, feature 31, plan 31 section 6.3): the Quick add hand-over. A Quick add run that asked to
-  publish and created at least one service writes the outbox event `supplier.quick_add_done` in the transaction that closes it (succeeded or
-  failed, and the start that closes a stalled run); the job inserts the one automatic publish run of it (`source = quick_add`, scope
-  `quickAddRun`, `auto`) and calls `PublishPreparer.run`, whose close queues `storefront.publish_apply` when a row is ticked. The processor
-  is `PublishFromQuickAddProcessor`, which calls `PublishFromQuickAdd.run`.
+  `publish_prepare` and `publish_apply` (storefront module, feature 31, decisions 040 and 083): the automatic publish. `publish_prepare`
+  prepares a new automatic run: it takes the services of the run's scope, names and evaluates every one and closes the run `queued`, with
+  the apply event; it writes only the run and its rows. `publish_apply` gives the rows nobody ticked (`review`, `blocked`) their result and
+  reason, then publishes the ticked rows of a queued run, one service per transaction, in chunks of 50. Event-driven: the outbox events
+  `storefront.publish_prepare` and `storefront.publish_apply`, written in the transaction that inserts or moves the run (job id
+  `outbox-<event id>`): an import that created active services and a service switched on insert the run and its prepare event in their own
+  transaction (the catalog's `ShopHandOver`, filled by the storefront's `AutomaticPublish`). The processors are `PublishPrepareProcessor` and
+  `PublishApplyProcessor` (`src/modules/storefront/publish/jobs/`), which call `PublishPreparer.run(runId)` and `PublishRunner.run(runId)`.
+  Decision 083 retired `publish_set_listed` (the run switch) with the staff routes.
+  `publish_from_quick_add` (storefront module, feature 31, plan 31 section 6.3): the Quick add hand-over. A Quick add run that created at
+  least one `active` service (decision 083: whatever its request said of `publish`) writes the outbox event `supplier.quick_add_done` in the
+  transaction that closes it (succeeded or failed, and the start that closes a stalled run); the job inserts the one automatic publish run of
+  it (`source = quick_add`, scope `quickAddRun`, `auto`, `listed`) and calls `PublishPreparer.run`, whose close queues
+  `storefront.publish_apply`. The processor is `PublishFromQuickAddProcessor`, which calls `PublishFromQuickAdd.run`.
 - **Payload:** ids only: `runId` (the `supplier_import_runs` row, also the outbox aggregate id) and `supplierId`. The scope, the groups
   and the state the services start in are read from the run row. `publish_prepare`: `runId` (the `listing_publish_runs` row, also the
   outbox aggregate id). `publish_apply`: `runId` (the `listing_publish_runs` row, also the
-  outbox aggregate id). `publish_set_listed`: `runId`, `listed` (the target) and `requestedBy` (the staff member who pressed the button,
-  or null). `publish_from_quick_add`: `runId` (the `supplier_import_runs` row, also the outbox aggregate id), `supplierId`, `requestedBy`
-  (the staff member who started the Quick add, or null) and `listed` (whether the publish switches the listings on). Everything else is read
-  from the run and its rows.
+  outbox aggregate id). `publish_from_quick_add`: `runId` (the `supplier_import_runs` row, also the outbox aggregate id), `supplierId`,
+  `requestedBy` (the staff member who started the Quick add, or null) and `listed` (always `true` since decision 083). Everything else is
+  read from the run and its rows.
 - **Idempotency:** the run claims itself with `UPDATE ... SET status = 'running' WHERE id = $1 AND status = 'queued'`; no row, no work
   (a second delivery, two runners, or a run closed by a newer start). Every chunk is one transaction: it locks the supplier row first
   (as the picker's import and the sync), re-reads the supplier services and their links, creates only what is still not imported,
@@ -333,39 +333,36 @@ Runs bulk imports (service lists, inventory codes) started by staff.
   heartbeat). When that update matches no row the run was closed by a newer start: the chunk rolls back and the runner stops. A chunk
   that throws is retried item by item; an item that throws again is counted `failed` (at most 20 are listed, and 20 failed items end the
   run `failed`). A rerun after a failure takes what is left, because the candidates are the services that are not imported yet.
-  The draft is claimed the same way before it is prepared: `UPDATE ... SET prepare_claimed_at = <now>, heartbeat_at = <now> WHERE id = $1 AND
-  status = 'preparing' AND prepare_claimed_at IS NULL`; no row, no work (a second delivery, or a run that was cancelled). Its rows are
-  inserted `ON CONFLICT DO NOTHING` in batches of 500 and written by one `UPDATE ... FROM (VALUES ...)` per 200 rows; every batch and page
-  moves the heartbeat with a guard on `preparing` (no row: the run was cancelled, the worker stops), and the close is guarded on
-  `preparing` too. A worker that dies leaves the claim set, so a repeat does nothing and the run reads `failed`: staff start a new
-  preview. An unexpected error closes the run `failed` with the error and rethrows. When that run was a "Check again", staff send the
-  same scope again ("Prepare again"): the route copies the old draft once more and, if the dead run is still stored `preparing`, closes
-  it `failed` in the same transaction, so a worker that wakes up stops at its next guarded statement.
-  A publish run keeps its id across a resume, so its claim counts: `UPDATE ... SET status = 'running', attempt = attempt + 1 WHERE id = $1
-  AND status = 'queued' RETURNING attempt`, and every later write of that worker requires `status = 'running' AND attempt = <its number>`.
-  A worker that was only slow, and wakes up after staff pressed Continue, finds another number and stops without writing. Each row is one
-  transaction in the lock order of the feature: the `services` row `FOR UPDATE`, the run row `FOR SHARE` (with the check above), the item
-  row `FOR UPDATE` with `result IS NULL`, the listing; its result is written there, `WHERE result IS NULL`. A cancel or a resume takes the
-  run row `FOR UPDATE`, so it waits for the row in flight. A row that throws is tried once more after a deadlock or a serialization failure
-  (`40P01`, `40001`), else it ends `refused: failed` with the constraint's name; 20 of them in one attempt close the run `failed`. The
-  close takes the run row and writes the counters from the rows. The run switch claims with `switch_status = 'queued' AND switch_listed =
-  <its target>`, raises the same `attempt`, and re-reads each listing under the service lock: a listing already at the target is left
-  alone, so a repeat changes nothing. The hand-over inserts `ON CONFLICT (source_run_id) WHERE source_run_id IS NOT NULL DO NOTHING` (the
-  partial unique index `listing_publish_runs_source_run_uq`; the conflict target repeats its predicate), so a second delivery finds the run
-  and does nothing, and the preparer's own claim lets one worker prepare it. A run and its switch share one heartbeat, so the resume of a run closes a switch that stalled
-  (`failed`): its late job then finds nothing to claim and cannot stop the resumed apply.
+  A publish run is claimed the same way before it is prepared: `UPDATE ... SET prepare_claimed_at = <now>, heartbeat_at = <now> WHERE id = $1
+  AND status = 'preparing' AND prepare_claimed_at IS NULL`; no row, no work. Its rows are inserted `ON CONFLICT DO NOTHING` in batches of
+  500 and written by one `UPDATE ... FROM (VALUES ...)` per 200 rows; every batch and page moves the heartbeat with a guard on `preparing`
+  and on the worker's own `prepare_claimed_at`, and the close is guarded the same way (a worker that only slept while the run was taken up
+  writes nothing more). An unexpected error closes the run `failed` with the error, gives every row of its scope without a result
+  `skipped: failed` and rethrows. The apply claims
+  with `UPDATE ... SET status = 'running', attempt = attempt + 1 WHERE id = $1 AND status = 'queued' RETURNING attempt`, and every later
+  write of that worker requires `status = 'running' AND attempt = <its number>`: a worker that was only slow, and wakes up after the run was
+  taken up again, finds another number and stops without writing. Each row is one transaction in the lock order of the feature: the
+  `services` row `FOR UPDATE`, the run row `FOR SHARE` (with the check above), the item row `FOR UPDATE` with `result IS NULL`, the listing;
+  its result is written there, `WHERE result IS NULL`. A row that throws is tried once more after a deadlock or a serialization failure
+  (`40P01`, `40001`), else it ends `refused: failed` with the constraint's name; 20 of them in one attempt close the run `failed`. The close
+  takes the run row `FOR UPDATE` and writes the counters from the rows. The Quick add hand-over inserts `ON CONFLICT (source_run_id) WHERE
+  source_run_id IS NOT NULL DO NOTHING` (the partial unique index `listing_publish_runs_source_run_uq`; the conflict target repeats its
+  predicate), so a second delivery finds the run and does nothing; the run of an import or a switch-on is inserted in the writer's own
+  transaction, so each call makes exactly one.
 - **Recorded in:** `supplier_import_runs`, not in `job_runs`: the run has a supplier, a scope and a progress that `job_runs` has no
   column for, its overlap guard is per job name, and it is closed only at the end. One live run (`queued` or `running`) per supplier
   is a partial unique index. Every chunk moves `heartbeat_at`; a live run without a heartbeat for 5 minutes reads as `failed`
   (`GET /admin/suppliers/:id/quick-add/:runId` and `service-groups` show it so, without writing), and the next start closes it. A
   publish run is recorded the same way, in `listing_publish_runs` and `listing_publish_items` (each row's result); `heartbeat_at` moves
-  after every batch and page of the prepare, every chunk of the apply and of the switch, and five minutes without one read as `failed` too
-  (a run that stalled while `preparing` says to start a new preview).
-- **Retry policy:** 1 attempt, no retry. Stalled jobs are not re-run (`maxStalledCount` 0). Staff start it again: it continues with what
-  is left (an import records its progress and is started again by staff, so it is never retried automatically). A publish run goes on
-  from the rows that have no result, and a run switch is pressed again. A queued Quick add run, and a publish run waiting for its
-  preparation, apply or switch, whose job was lost is asked for again by `lost_work_reconcile` (at most three times, decision 055).
-- **Schedule:** none (started by staff).
+  after every batch and page of the prepare and every chunk of the apply, and five minutes without one means its worker stopped.
+- **Retry policy:** 1 attempt, no retry. Stalled jobs are not re-run (`maxStalledCount` 0). Staff start a Quick add again: it continues
+  with what is left (an import records its progress and is started again by staff, so it is never retried automatically). A queued Quick
+  add run, and a publish run waiting for its preparation or apply, whose job was lost is asked for again by `lost_work_reconcile` (at most
+  three times, decision 055); decision 083: an automatic publish run whose worker stopped (claimed, five minutes without a heartbeat) is
+  taken up the same way, since no route resumes it: the preparation's claim is cleared and its rows deleted, or the apply goes back to
+  `queued` and goes on from the rows that have no result. A run staff made by hand is never taken up (migration `0077` cancelled every
+  unfinished one).
+- **Schedule:** none (started by staff, or by the automatic hand-overs of decision 083).
 
 ## files
 
@@ -394,7 +391,7 @@ Draws the PDF tax receipt of a paid storefront order and stores it (`GET /store/
 Scheduled housekeeping: data retention, integrity checks, FX refresh.
 
 - **Concurrency:** 2 per worker process.
-- **Jobs:** `ip_rule_hits_flush`, every minute, `session_purge`, daily at 03:15 UTC, and `sign_up_purge`, every 15 minutes (identity module, below), `payment_auto_credit`, every minute, and `fx_refresh`, hourly, and `refund.process`, event-driven (money module, below), `notification_campaign_sweep`, every minute, `notification_reconcile`, every 5 minutes, and `notification_retention`, daily at 04:20 UTC (platform module, feature 23, below), `service_price_scan`, event-driven (catalog module, below), `retail_price_follow`, after a price change and every hour, and `category_names_clean`, once, asked for by a migration (catalog module, feature 31, below), `field_patterns_review`, once, asked for by a migration (catalog module, feature 41, below), `checkout_tokens_seal`, `tracking_tokens_seal` and `ticket_tokens_seal`, once, asked for by a migration (customers, orders and support modules, feature 44, below), and the four health jobs `service_checks` (every minute), `service_checks_purge` (03:30 UTC), `job_runs_reaper` (every 5 minutes) and `db_size_sample` (03:45 UTC) (health module, below), `support_reply_mail_sweep`, every minute, and `ticket_attachment_retention`, nightly at 03:30 UTC (support module, feature 28, below), `dispatch_sweep`, every minute (suppliers module, decision 044, below), `lost_work_reconcile`, every 5 minutes, and `outbox_purge`, daily at 04:50 UTC (platform module, decision 055, below), and the storefront search jobs `search_reconcile` (every `SEARCH_RECONCILE_MINUTES`, default 15, and once at worker boot), `search_rebuild` (nightly at 03:40 UTC, and on demand), `search_terms_build` (hourly at :20), `search_terms_flush` (every 15 minutes) and `search_terms_purge` (daily 04:10 UTC) (storefront module, feature 29, below), and the two clean-ups of decision 053: `upload_janitor` (daily 04:30 UTC) (platform module) and `supplier_log_retention` (daily 04:50 UTC) (suppliers module), below. The others are built by their features, each
+- **Jobs:** `ip_rule_hits_flush`, every minute, `session_purge`, daily at 03:15 UTC, and `sign_up_purge`, every 15 minutes (identity module, below), `payment_auto_credit`, every minute, and `fx_refresh`, hourly, and `refund.process`, event-driven (money module, below), `notification_campaign_sweep`, every minute, `notification_reconcile`, every 5 minutes, and `notification_retention`, daily at 04:20 UTC (platform module, feature 23, below), `service_price_scan`, event-driven (catalog module, below), `category_names_clean`, once, asked for by a migration (catalog module, feature 31, below), `field_patterns_review`, once, asked for by a migration (catalog module, feature 41, below), `checkout_tokens_seal`, `tracking_tokens_seal` and `ticket_tokens_seal`, once, asked for by a migration (customers, orders and support modules, feature 44, below), and the four health jobs `service_checks` (every minute), `service_checks_purge` (03:30 UTC), `job_runs_reaper` (every 5 minutes) and `db_size_sample` (03:45 UTC) (health module, below), `support_reply_mail_sweep`, every minute, and `ticket_attachment_retention`, nightly at 03:30 UTC (support module, feature 28, below), `dispatch_sweep`, every minute (suppliers module, decision 044, below), `lost_work_reconcile`, every 5 minutes, and `outbox_purge`, daily at 04:50 UTC (platform module, decision 055, below), and the storefront search jobs `search_reconcile` (every `SEARCH_RECONCILE_MINUTES`, default 15, and once at worker boot), `search_rebuild` (nightly at 03:40 UTC, and on demand), `search_terms_build` (hourly at :20), `search_terms_flush` (every 15 minutes) and `search_terms_purge` (daily 04:10 UTC) (storefront module, feature 29, below), and the two clean-ups of decision 053: `upload_janitor` (daily 04:30 UTC) (platform module) and `supplier_log_retention` (daily 04:50 UTC) (suppliers module), below. The others are built by their features, each
   registered with `@QueueProcessor('maintenance', '<job name>')` and wrapped with `JobRunsService.run`:
   `ledger_integrity` (12b, nightly 02:30 UTC, below), `accruals` (daily 01:00 UTC), `reminders` (every 10 minutes). `idempotency_purge` (daily 04:10 UTC,
 orders module, below) is built. `storefront_popularity` (every 30 minutes, storefront module, below) is built. The names are the
@@ -569,14 +566,16 @@ Asks again for the work whose queue job was lost (`LostWorkReconcile`, `src/modu
 - **Trigger:** the scheduler `lost-work-reconcile` every 5 minutes, or a manual run (`POST /admin/system/jobs/lost_work_reconcile/run`).
 - **Payload:** none (a manual run carries `{ runId }`).
 - **What it does:** runs the passes the owning modules register on `LostWorkRegistry`: storefront refunds waiting for their gateway call
-  (`refunds`, money), bulk publish runs waiting for their preparation, apply
-  or switch (`publish_runs`, storefront) and queued Quick add runs (`quick_add_runs`, suppliers). A row is lost when its newest request
+  (`refunds`, money), publish runs waiting for their preparation or apply, or whose worker stopped (`publish_runs`, storefront; decision
+  083: the stalled run is taken up first) and queued Quick add runs (`quick_add_runs`, suppliers). A row is lost when its newest request
   (of the kind's event type, for that aggregate) is older than 10 minutes and none of its newest ten requests is live: not handed over yet,
   or its job `outbox-<event id>` waits, runs, is delayed, prioritized or waits for children on one of the type's queues. Jobs that cannot be
   read (the queue Redis does not answer), or a type no route names in the process, decide nothing; a row with no request is left alone.
   A lost row gets a new event of the same type and aggregate, the payload as before plus `reconcile: true`. At most three such requests per
-  row; then refunds are failed with a note (the key is kept, the console's retry applies), and runs are left to their stalled state, which
-  staff resume (they make no item, so a run that only finds them writes nothing). At most 200 refunds and 100 runs of each kind per run.
+  row; then refunds are failed with a note (the key is kept, the console's retry applies), a Quick add run is left to its stalled state
+  (staff start it again), and an automatic publish run is given up: it closes `failed` and every service of it without a result ends
+  `skipped: failed`, so its services show `publish_failed` and a person makes their shop pages by hand. At most 200 refunds and 100 runs of
+  each kind per run.
 - **Idempotency:** each re-request is a new outbox event, written in a transaction that locks the row and makes the same check again (the
   state of the row and of its requests), so a manual run beside a scheduled one, a staff action or a parallel worker changes nothing twice;
   the consumers claim with guarded updates; a delivery's job id is its own. `JobRunsService.run` skips a run while another is going on.
@@ -750,28 +749,6 @@ Convert the link tokens stored as issued before decision 054 to their keyed hash
 - **Recorded in `job_runs`** (trigger `event`): `processed` = rows sealed, `result` = `{ sealed, unchanged }`. 3 attempts with the
   queue's backoff.
 
-### `retail_price_follow` (catalog module, feature 31)
-
-Moves the retail prices that follow a pricing rule to what the rule gives now (decision 040, `docs/briefs/31-bulk-publish.md` sections 3.4 and 6.4).
-
-- **Triggers:** (1) every move of the catalog price version, in the API or the worker: `RetailFollowScheduler` (provided by the global `CatalogPricesModule`) adds a delayed job (60 s) with
-  the id `retail-follow-<minute>`, so a burst of changes is one pass and there is at most one a minute; a failed request is only logged. (2) The scheduler `retail_price_follow_hourly`, every hour at
-  minute 10: it catches what no bump announces (a B2B rule window that opens or closes moves a floor with no write). (3) A manual run from the Jobs tab, which carries `{ runId }`. The processor is
-  `RetailPriceFollowProcessor` (`src/modules/catalog/jobs/`, worker only).
-- **Payload:** none (a manual run carries `{ runId }`).
-- **What it does:** a keyset walk over `retail_price_follows` by service id, 200 a page. One unlocked read per page finds the services whose follow row, price or proposal would change; each of those is
-  its own transaction (the service row `FOR UPDATE`, then the follow row and the waiting proposal, with the quote and the rules read again under them): it moves the price through `RetailPrices.set`
-  (`followed`), opens or rewrites a proposal (`proposed`: a cost move over the rule's limit, a cost of 0, a service that came under another rule by itself), or stops following a price changed another way
-  (`detached`). A service that loses to another transaction (`40P01`, `40001`) or fails is counted and left to the next pass; the pass goes on.
-- **It ends by itself:** one `CatalogPriceVersion.bump()` at the end when a price was written. That asks for one more pass, which finds nothing, writes nothing and does not bump.
-- **The message:** at the end of a pass, when rows have no `notified_at` and none was reported in the last 60 minutes, one transaction marks them and writes `retail.prices_followed` (the counts `changed`,
-  `waiting`, `detached` and the link `<console>/catalog?view=settings&tab=shop-prices`, the Shop price rules tab of the Catalog settings) to the ops recipients of `ALERTS_EMAIL_TO` and `ALERTS_TELEGRAM_CHAT_ID`, one notification per channel, dedupe key
-  `retail-follow:<first id>:<channel>`. A channel with no recipient is a failed notification with the reason; the console's Price changes list is the notice either way.
-- **Idempotency:** it compares stored state with computed state and writes differences, so a repeat finds nothing; two passes side by side serialize on each service row (one change row per service) and on
-  an advisory lock for the message (one message). An unchanged waiting proposal is not rewritten and keeps its `notified_at`.
-- **Recorded in `job_runs`** (job `retail_price_follow`) for the scheduled and the manual run: `processed` = the following services walked, `result` = what it did. The delayed job is event-driven and is
-  not recorded. 3 attempts with the queue's backoff.
-
 ### `ip_rule_hits_flush` (identity module)
 
 The API counts the requests an IP rule decided in the cache Redis hash `gsm:{env}:identity:ip-rule-hits:pending`
@@ -878,10 +855,9 @@ none); the job id is `outbox-<event id>`.
 | `orders.tracking_tokens_seal` | `maintenance` | `tracking_tokens_seal` | none (aggregate: `orders`, 1) | orders (`TrackingTokenSealModule`, worker only), written once by migration `capability_tokens_seal` |
 | `support.ticket_tokens_seal` | `maintenance` | `ticket_tokens_seal` | none (aggregate: `support_tickets`, 1) | support (`TicketTokenSealModule`, worker only), written once by migration `capability_tokens_seal` |
 | `supplier.quick_add` | `imports` | `supplier_quick_add` | `runId`, `supplierId` (aggregate: `supplier_import_runs`) | suppliers (`QuickAddOutbox`, loaded by the API and the worker), written by `POST /admin/suppliers/:id/quick-add` in the transaction that inserts the run (feature 26); also written by `lost_work_reconcile` with `reconcile: true` (decision 055). The processor is `QuickAddProcessor` (`src/modules/suppliers/jobs/`) |
-| `storefront.publish_prepare` | `imports` | `publish_prepare` | `runId` (aggregate: `listing_publish_runs`) | storefront (`PublishOutboxRoutes`, loaded by the API and the worker through `PublishEngineModule`), written by `PublishOutbox` in the transaction that inserts a run in `preparing` (`POST /admin/publish-runs`, feature 31); also written by `lost_work_reconcile` with `reconcile: true` (decision 055). The processor is `PublishPrepareProcessor` (`src/modules/storefront/publish/jobs/`) |
-| `storefront.publish_apply` | `imports` | `publish_apply` | `runId` (aggregate: `listing_publish_runs`) | storefront (`PublishOutboxRoutes`, loaded by the API and the worker through `PublishEngineModule`), written by `PublishOutbox` in the transaction that moves a run to `queued` (feature 31); also written by `lost_work_reconcile` with `reconcile: true` (decision 055). The processor is `PublishApplyProcessor` (`src/modules/storefront/publish/jobs/`) |
-| `storefront.publish_set_listed` | `imports` | `publish_set_listed` | `runId`, `listed`, `requestedBy` (aggregate: `listing_publish_runs`) | storefront (`PublishOutboxRoutes`), written by `PublishOutbox` in the transaction that queues a run switch (feature 31); also written by `lost_work_reconcile` with `reconcile: true` (decision 055). The processor is `PublishSetListedProcessor` (`src/modules/storefront/publish/jobs/`) |
-| `supplier.quick_add_done` | `imports` | `publish_from_quick_add` | `runId`, `supplierId`, `requestedBy`, `listed` (aggregate: `supplier_import_runs`) | suppliers (`QuickAddOutbox.done`, written in the transaction that closes a Quick add run that asked to publish and created services; feature 31); the route is registered by the storefront's `PublishOutboxRoutes` (the suppliers module never imports the storefront). The processor is `PublishFromQuickAddProcessor` (`src/modules/storefront/publish/jobs/`) |
+| `storefront.publish_prepare` | `imports` | `publish_prepare` | `runId` (aggregate: `listing_publish_runs`) | storefront (`PublishOutboxRoutes`, loaded by the API and the worker through `PublishEngineModule`), written by `PublishOutbox` in the transaction that inserts an automatic run in `preparing` (`AutomaticPublish`: an import that created active services, a service switched on; decision 083); also written by `lost_work_reconcile` with `reconcile: true` (decisions 055 and 083). The processor is `PublishPrepareProcessor` (`src/modules/storefront/publish/jobs/`) |
+| `storefront.publish_apply` | `imports` | `publish_apply` | `runId` (aggregate: `listing_publish_runs`) | storefront (`PublishOutboxRoutes`, loaded by the API and the worker through `PublishEngineModule`), written by `PublishOutbox` in the transaction that closes the preparation of an automatic run (`queued`, feature 31); also written by `lost_work_reconcile` with `reconcile: true` (decisions 055 and 083: also for a run whose worker stopped). The processor is `PublishApplyProcessor` (`src/modules/storefront/publish/jobs/`) |
+| `supplier.quick_add_done` | `imports` | `publish_from_quick_add` | `runId`, `supplierId`, `requestedBy`, `listed` (aggregate: `supplier_import_runs`) | suppliers (`QuickAddOutbox.done`, written in the transaction that closes a Quick add run that created active services; feature 31, decision 083: `listed` is always `true`); the route is registered by the storefront's `PublishOutboxRoutes` (the suppliers module never imports the storefront). The processor is `PublishFromQuickAddProcessor` (`src/modules/storefront/publish/jobs/`) |
 
 `invoice.paid` (feature 8) routes to `notifications` (`notification.plan`, registered by the platform's `NotificationRoutes`): every credited top-up tells the merchant once. A test app plans a job directly through `test/support/notifications.ts` (`eventJob`).
 
@@ -911,7 +887,6 @@ Registered with `JobSchedulerRegistry.register` in `onModuleInit`; the worker up
 | `alert-evaluation` | `alerts` | `alert_evaluation` | every minute | health (`src/modules/health/jobs/`) |
 | `ledger-integrity` | `maintenance` | `ledger_integrity` | daily 02:30 UTC | health (`src/modules/health/jobs/`) |
 | `fx-refresh` | `maintenance` | `fx_refresh` | every hour at minute 0 | money (`src/modules/money/jobs/`) |
-| `retail_price_follow_hourly` | `maintenance` | `retail_price_follow` | every hour at minute 10 | catalog (`src/modules/catalog/jobs/`) |
 | `idempotency-purge` | `maintenance` | `idempotency_purge` | daily 04:10 UTC | orders (`src/modules/orders/jobs/`) |
 | `storefront-popularity` | `maintenance` | `storefront_popularity` | every 30 minutes | storefront (`src/modules/storefront/jobs/`) |
 | `support-reply-mail-sweep` | `maintenance` | `support_reply_mail_sweep` | every minute | support (`src/modules/support/support-jobs.module.ts`) |
@@ -925,7 +900,7 @@ Registered with `JobSchedulerRegistry.register` in `onModuleInit`; the worker up
 | `supplier-price-sync` | `supplier-sync` | `price_sync` | every 15 minutes | suppliers (`src/modules/suppliers/jobs/`) |
 | `supplier-balance-check` | `supplier-sync` | `balance_check` | every 30 minutes | suppliers (`src/modules/suppliers/jobs/`) |
 
-Retired schedulers, removed from Redis by the worker at boot (`JobSchedulerRegistry.retire`): `webhook-delivery-retention` (queue `maintenance`; the merchant webhooks were retired), `checkout-recovery-sweep` (queue `maintenance`; the abandoned-checkout reminder was retired), `data-retention` (queue `maintenance`; the free IMEI check was retired) and `client-group-promotion` (queue `maintenance`; the automatic promotion of merchants by spend was retired, ranks are set by hand).
+Retired schedulers, removed from Redis by the worker at boot (`JobSchedulerRegistry.retire`): `webhook-delivery-retention` (queue `maintenance`; the merchant webhooks were retired), `checkout-recovery-sweep` (queue `maintenance`; the abandoned-checkout reminder was retired), `data-retention` (queue `maintenance`; the free IMEI check was retired), `client-group-promotion` (queue `maintenance`; the automatic promotion of merchants by spend was retired, ranks are set by hand) and `retail_price_follow_hourly` (queue `maintenance`; the shop price rules and their follow pass `retail_price_follow` were retired by decision 083: a delayed `retail_price_follow` job still queued at the release finds no processor and fails once, unrecoverable, with nothing to do).
 
 ## Adding a queue or a job
 

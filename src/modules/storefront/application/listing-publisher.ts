@@ -1,10 +1,11 @@
-// ListingPublisher: puts one service on the shop in one transaction for the bulk publish (feature 31, decision 040, plan 31 section
-// 6.2): its listing, its retail price and its switch, with the audit row and the search signal; every refusal before the first write.
+// ListingPublisher: puts one service on the shop in one transaction for an automatic publish run (feature 31, plan 31 section 6.2): its
+// listing and its switch, with the audit row and the search signal; every refusal before the first write. Decision 083: it writes no shop
+// price (the shop sells at the typed price, else at the cost).
 import { Inject, Injectable } from '@nestjs/common';
 import { CLOCK, type Clock } from '../../../common/clock';
 import type { Money } from '../../../common/money';
 import type { DbExecutor } from '../../../infra/db';
-import { type LockedService, RetailPricing, RetailPrices, type RetailWrite, supplyStates } from '../../catalog';
+import { type LockedService, RetailPrices, supplyStates } from '../../catalog';
 import { AuditService } from '../../platform';
 import type { PublishSlugSource } from '../db/schema';
 import { lockOf } from '../domain/listing-rules';
@@ -14,7 +15,7 @@ import { listingConflict, lockListingOfService, slugsStartingWith } from '../inf
 import { nextFreeSlug, slugFor } from '../publish/domain/naming';
 import {
   type PriceDecision,
-  type PriceRow,
+  type PriceShown,
   type PublishResultReason,
   decidePrice,
   evaluateItem,
@@ -33,20 +34,19 @@ const MAX_SLUG_TRIES = 3;
 const SLUG_FAMILY_PREFIX = 113;
 
 /**
- * What a `price_missing` refusal says: the listing route's sentence (`retailPricing: 'rule'`) for the half that is absent, so the row
- * tells staff whether a rule or a cost is what the service lacks.
+ * What a `price_missing` refusal says: the service has no typed shop price and no cost, so the shop has no price to sell it at
+ * (decision 083).
  */
 const PRICE_MISSING_DETAIL: Readonly<Record<Extract<PriceDecision, { reason: 'price_missing' }>['missing'], string>> = {
-  no_rule: 'No pricing rule covers this service.',
-  no_cost: 'This service has no cost, so a rule cannot price it.',
+  no_cost: 'This service has no cost and no shop price. Set its cost or type a shop price.',
 };
 
-/** One row to publish: what the listing gets, how it is priced, and who asked (from a `listing_publish_items` row and its run). */
+/** One row to publish: what the listing gets, the figures of its preview, and who asked (from a `listing_publish_items` row and its run). */
 export interface PublishInput {
   readonly serviceId: number;
   /** The run the row belongs to (for the audit row); `null` outside a run. */
   readonly runId: number | null;
-  /** The staff member who asked (the worker acts as `system`, so the audit row carries it). */
+  /** The staff member whose action handed the service over (the worker acts as `system`, so the audit row carries it), or `null`. */
   readonly requestedBy: number | null;
   /** Switch the listing on (`true`), or leave it priced and off. */
   readonly listed: boolean;
@@ -57,12 +57,12 @@ export interface PublishInput {
   readonly carrier: string;
   /** ISO-2 upper case, or `''`. */
   readonly country: string;
-  /** The row's price choice and the figures of its preview. */
-  readonly price: PriceRow;
+  /** The figures of the row's preview (the published detail compares with them). */
+  readonly price: PriceShown;
 }
 
-/** How the published price came about: written by the rule, typed in the row, or the stored price kept. */
-export type PublishPricing = 'rule' | 'manual' | 'kept';
+/** How the shop prices the published service (decision 083): the typed shop price is kept, or nothing is typed and it sells at the cost. */
+export type PublishPricing = 'kept' | 'cost';
 
 /** What publishing one row did (the runner writes it on the item row, and only there). */
 export type PublishOutcome =
@@ -72,11 +72,9 @@ export type PublishOutcome =
       readonly detail: string | null;
       readonly listingId: number;
       readonly slug: string;
-      /** The retail price the listing has now (written or kept). */
+      /** The shop price the listing sells at now (typed, else the cost); nothing was written. */
       readonly price: Money;
       readonly pricing: PublishPricing;
-      /** True when a retail price was written (the run bumps the catalog price version once at its close). */
-      readonly priceWritten: boolean;
     }
   | { readonly result: 'skipped'; readonly reason: 'already_listed'; readonly detail: null }
   | {
@@ -95,25 +93,18 @@ const refused = (reason: Refusal['reason'], detail: string | null = null): Refus
 
 const ALREADY_LISTED: PublishOutcome = { result: 'skipped', reason: 'already_listed', detail: null };
 
-/** The origin and quote of a price write. */
-function writeOf(decision: Extract<PriceDecision, { kind: 'write' }>, quote: RetailWrite['quote']): RetailWrite {
-  return decision.origin === 'manual'
-    ? { origin: { kind: 'manual' }, quote }
-    : { origin: { kind: 'rule', ruleId: decision.ruleId, cost: decision.cost }, quote };
-}
-
 /**
  * Publishes one service to the shop.
  *
- * Why: plan 31 section 3.1: to publish a service is, in one transaction, to create its one listing, set its retail price, switch it
- * on, and write the audit row and the search signal; never "on with no price", never a price with no listing. The steps reuse the
- * listing route's writes (`listing-writes.ts`) and the one price writer (`RetailPrices.set`); every refusal is decided on the locked
- * service before the first write, so a refused row writes nothing.
+ * Why: plan 31 section 3.1: to publish a service is, in one transaction, to create its one listing, switch it on, and write the audit
+ * row and the search signal; never "on with no price". Decision 083: publishing writes no shop price: the shop sells at the price staff
+ * typed, else at the cost (`RetailPrices.quotes`), and only a service with neither is refused (`price_missing`). The steps reuse the
+ * listing route's writes (`listing-writes.ts`); every refusal is decided on the locked service before the first write, so a refused row
+ * writes nothing.
  *
- * Side effects (of `publishLocked`): inserts a `service_listings` row (and switches it on); writes the retail row of
- * `service_group_prices` and `retail_price_follows` through `RetailPrices.set` when a price is written; inserts one
- * `storefront.listing_changed` outbox event and one `audit_logs` row (`published to the storefront`, entity `listing`, actor
- * `system` in the worker). No cache key; the catalog price version is moved once by the run's close, not here.
+ * Side effects (of `publishLocked`): inserts a `service_listings` row (and switches it on); inserts one `storefront.listing_changed`
+ * outbox event and one `audit_logs` row (`published to the storefront`, entity `listing`, actor `system` in the worker). No cache key;
+ * no price is written.
  *
  * @see docs/briefs/31-bulk-publish.md (sections 3.2 and 6.2)
  */
@@ -121,7 +112,6 @@ function writeOf(decision: Extract<PriceDecision, { kind: 'write' }>, quote: Ret
 export class ListingPublisher {
   constructor(
     private readonly retail: RetailPrices,
-    private readonly pricing: RetailPricing,
     private readonly audit: AuditService,
     private readonly signals: SearchSignals,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -141,19 +131,17 @@ export class ListingPublisher {
   /**
    * Publishes a row whose service the transaction has locked (steps 4 to 12 of plan 31 section 6.2).
    *
-   * Why: the order of the steps is the lock order (the service, then the listing rows, then the price and follow rows) and the
-   * blocking list of section 3.2: the service is gone (`service_gone`); it has a listing (`skipped: already_listed`); the facts of
-   * now (`evaluateItem`: disabled, category off, B2B only, `file`, no usable supplier, the title); the price (`decidePrice`:
-   * `price_missing`, whose detail names the absent half, `below_floor`, the publish limit `cost_moved`); the address (a typed slug that
-   * is taken is `slug_taken`, a proposed one gets the next free suffix). Only then the insert (in a savepoint, retried on a slug race),
-   * the price, the switch, the signal and the audit row.
+   * Why: the order of the steps is the lock order (the service, then the listing rows) and the blocking list of section 3.2: the
+   * service is gone (`service_gone`); it has a listing (`skipped: already_listed`); the facts of now (`evaluateItem`: disabled, category
+   * off, B2B only, `file`, no usable supplier, the title); the price (`decidePrice`: only `price_missing`, a service with no typed shop
+   * price and no cost, decision 083); the address (a typed slug that is taken is `slug_taken`, a proposed one gets the next free
+   * suffix). Only then the insert (in a savepoint, retried on a slug race), the switch, the signal and the audit row.
    *
    * @param tx the row's transaction, holding the service row lock (`lock`) and, in a run, the run and item rows
    * @param service what `lock` returned
    * @param input the row to publish
    * @returns the outcome; nothing was written unless it is `published`
-   * @throws {RetailFloorError} when a price under the floor reached the writer (cannot happen after `decidePrice`; the caller rolls
-   *   the row back and records `refused: failed`); any database error
+   * @throws any database error (the caller rolls the row back and records `refused: failed`)
    */
   async publishLocked(
     tx: DbExecutor,
@@ -188,22 +176,11 @@ export class ListingPublisher {
     if (judged.blockedReason === 'already_listed') return ALREADY_LISTED;
     if (judged.blockedReason !== null) return refused(judged.blockedReason);
 
-    // Step 7: the price, from the quote, the follow row and the rule read under the service lock.
-    const target = (await this.pricing.targets(tx, [serviceId])).get(serviceId);
-    if (target === undefined) return refused('service_gone');
-    const decision = decidePrice(input.price, {
-      cost: target.quote.cost,
-      floor: target.quote.floor,
-      stored: { price: target.quote.retailPrice, following: target.source === 'rule' },
-      rule: target.rule === null ? null : { id: target.rule.id, autoFollowPercent: target.rule.autoFollowPercent },
-      rulePrice: target.rulePrice,
-    });
-    if (decision.kind === 'refuse') {
-      return refused(
-        decision.reason,
-        decision.reason === 'price_missing' ? PRICE_MISSING_DETAIL[decision.missing] : decision.detail,
-      );
-    }
+    // Step 7: the shop price, from the quote read under the service lock (decision 083: typed, else the cost; nothing is written).
+    const quote = (await this.retail.quotes(tx, [serviceId])).get(serviceId);
+    if (quote === undefined) return refused('service_gone');
+    const decision = decidePrice(input.price, { cost: quote.cost, floor: quote.floor, typed: quote.retailPrice });
+    if (decision.kind === 'refuse') return refused(decision.reason, PRICE_MISSING_DETAIL[decision.missing]);
 
     // Step 8: the address.
     const tried = new Set<string>();
@@ -259,10 +236,7 @@ export class ListingPublisher {
       slug = await freeSlug(base);
     }
 
-    // Step 10: the price, through the one writer (it refuses a price under the floor of the same quote itself).
-    if (decision.kind === 'write')
-      await this.retail.set(tx, serviceId, decision.price, writeOf(decision, target.quote));
-
+    // Step 10 of the plan (the price write) is gone: publishing writes no shop price (decision 083).
     // Step 11: the switch, with the listing route's checks (decided at step 6 already).
     if (input.listed) {
       const lock = lockOf({
@@ -276,7 +250,7 @@ export class ListingPublisher {
 
     // Step 12: the search signal and the one audit row of the published service.
     await this.signals.listingsChanged(tx, [serviceId]);
-    const pricing: PublishPricing = decision.kind === 'keep' ? 'kept' : decision.origin;
+    const pricing: PublishPricing = decision.why === 'typed' ? 'kept' : 'cost';
     await this.audit.record(tx, {
       action: 'published to the storefront',
       entityType: 'listing',
@@ -292,7 +266,6 @@ export class ListingPublisher {
         country: input.country,
         retailPrice: decision.price.toWire(),
         pricing,
-        ruleId: decision.kind === 'write' && decision.origin === 'rule' ? decision.ruleId : null,
         isListed: input.listed,
       },
     });
@@ -308,7 +281,6 @@ export class ListingPublisher {
       slug,
       price: decision.price,
       pricing,
-      priceWritten: decision.kind === 'write',
     };
   }
 }

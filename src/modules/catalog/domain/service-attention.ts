@@ -6,11 +6,12 @@
  *
  * Why: decision 060: the "Needs attention" view of the catalog, its count and the badges of a row read one list, so they never
  * disagree. `no_supplier`: an automatic service with no active supplier link (and, decision 069, no available code when it is delivered
- * from code stock). `below_floor`: the price is under the effective
- * cost (decision 081). `price_proposal`: a proposed change of the shop price waits for staff (decision 040).
- * `publish_failed`: the last publish attempt of a service that has no shop page was refused.
+ * from code stock). `below_floor`: the price is under the floor (the effective cost, decision 081; never while the service is on
+ * clearance, decision 083). `publish_failed`: the last automatic publish attempt of a service that has no shop page did not publish it
+ * (refused or skipped), and nothing in {@link SHOP_BLOCKS} keeps the service off the shop (decision 083: a file or B2B-only service is
+ * never in it). (The reason `price_proposal` went with the shop price rules, decision 083.)
  */
-export const ATTENTION_REASONS = ['no_supplier', 'below_floor', 'price_proposal', 'publish_failed'] as const;
+export const ATTENTION_REASONS = ['no_supplier', 'below_floor', 'publish_failed'] as const;
 
 /** One value of {@link ATTENTION_REASONS}. */
 export type AttentionReason = (typeof ATTENTION_REASONS)[number];

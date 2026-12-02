@@ -50,13 +50,6 @@ Frontend features covering this module: `merchants`, `services` (rules in `RULES
 | `GET /admin/tac-catalog/:id` | admin | staff-permission `catalog:*` | 14 |  |
 | `POST /admin/tac-catalog` | admin | staff-permission `catalog:*` | 14 |  |
 | `PATCH /admin/tac-catalog/:id` | admin | staff-permission `catalog:*` | 14 |  |
-| `GET /admin/retail-price-rules` | admin | staff-permission `pricing:read` | 31 | `listRetailPriceRules` |
-| `POST /admin/retail-price-rules` | admin | staff-permission `pricing:create` | 31 | `createRetailPriceRule` |
-| `PATCH /admin/retail-price-rules/:id` | admin | staff-permission `pricing:update` | 31 | `updateRetailPriceRule` |
-| `DELETE /admin/retail-price-rules/:id` | admin | staff-permission `pricing:delete` | 31 | `deleteRetailPriceRule` |
-| `POST /admin/retail-price-rules/preview` | admin | staff-permission `pricing:read` | 31 | `previewRetailPriceRule` |
-| `GET /admin/retail-price-changes` | admin | staff-permission `pricing:read` | 31 | `listRetailPriceChanges` |
-| `POST /admin/retail-price-changes/resolve` | admin | staff-permission `pricing:update` | 31 | `resolveRetailPriceChanges` |
 | `GET /admin/services/price-grid` | admin | staff-permission `catalog:read` | 47 | `listPriceGrid` |
 | `POST /admin/services/order` | admin | staff-permission `catalog:update` | 47 | `orderServices` |
 | `POST /admin/service-categories/order` | admin | staff-permission `catalog:update` | 78 | `orderCategories` |
@@ -408,44 +401,9 @@ Frontend features covering this module: `merchants`, `services` (rules in `RULES
 - **Retired** (decision 068): The TAC catalogue has no admin screen any more: nobody edits it by hand; the table stays as shipped data that the risk queue reads. No backend route serves it and no console function calls it.
 - **Frontend**: none.
 
-## GET /admin/retail-price-rules
-
-- **Map addition** (B229, `scripts/map-additions/31.mjs`): The retail price rules that price the shop from the cost, with the services that follow each. · staff-permission `pricing:read` · stage 31 · tables retail_price_rules, retail_price_follows · success 200
-- **Frontend**: `listRetailPriceRules` (src/features/storefront/api/retailPricing.ts:33) · params `query?: ListQuery` · returns `ListResult<RetailPriceRule>`
-
-## POST /admin/retail-price-rules
-
-- **Map addition** (B229, `scripts/map-additions/31.mjs`): Create a retail price rule (general, per service type or per category). · staff-permission `pricing:create` · stage 31 · tables retail_price_rules, audit_logs · success 201
-- **Frontend**: `createRetailPriceRule` (src/features/storefront/api/retailPricing.ts:46) · params `body: CreateRetailPriceRuleBody` · returns `RetailPriceRule`
-
-## PATCH /admin/retail-price-rules/:id
-
-- **Map addition** (B229, `scripts/map-additions/31.mjs`): Change the figures of a retail price rule, or switch it off and on. · staff-permission `pricing:update` · stage 31 · tables retail_price_rules, audit_logs · success 200
-- **Frontend**: `updateRetailPriceRule` (src/features/storefront/api/retailPricing.ts:57) · params `id: number`, `body: UpdateRetailPriceRuleBody` · returns `RetailPriceRule`
-
-## DELETE /admin/retail-price-rules/:id
-
-- **Map addition** (B229, `scripts/map-additions/31.mjs`): Delete a retail price rule (the rule keeps its row for the history). · staff-permission `pricing:delete` · stage 31 · tables retail_price_rules, audit_logs · success 204
-- **Frontend**: `deleteRetailPriceRule` (src/features/storefront/api/retailPricing.ts:70) · params `id: number` · returns `void`
-
-## POST /admin/retail-price-rules/preview
-
-- **Map addition** (B229, `scripts/map-additions/31.mjs`): What a change of the retail price rules would do to the prices that follow them; nothing is stored. · staff-permission `pricing:read` · stage 31 · tables retail_price_rules, retail_price_follows, services · success 200
-- **Frontend**: `previewRetailPriceRule` (src/features/storefront/api/retailPricing.ts:80) · params `body: PreviewRetailPriceRuleBody` · returns `RetailRulePreview`
-
-## GET /admin/retail-price-changes
-
-- **Map addition** (B230, `scripts/map-additions/31.mjs`): The retail prices the follow pass moved, the moves that wait for staff, and the prices that stopped following a rule. · staff-permission `pricing:read` · stage 31 · tables retail_price_changes, services · success 200
-- **Frontend**: `listRetailPriceChanges` (src/features/storefront/api/retailPricing.ts:93) · params `query?: ListQuery` · returns `ListResult<RetailPriceChange>`
-
-## POST /admin/retail-price-changes/resolve
-
-- **Map addition** (B230, `scripts/map-additions/31.mjs`): Answer waiting price proposals: approve the figure shown, or keep the current price as a typed one. · staff-permission `pricing:update` · stage 31 · tables retail_price_changes, retail_price_follows, service_group_prices, audit_logs · success 200
-- **Frontend**: `resolveRetailPriceChanges` (src/features/storefront/api/retailPricing.ts:107) · params `body: ResolveRetailPriceChangesBody` · returns `ResolveRetailPriceChangesResult`
-
 ## GET /admin/services/price-grid
 
-- **Map addition** (B240, `scripts/map-additions/47.mjs`): The price grid: the cost, base, shop and per-group prices of a page of services with their margins. · staff-permission `catalog:read` · stage 47 · tables services, service_categories, client_groups, service_group_prices, pricing_rules, service_supplier_links, supplier_services, suppliers, retail_price_follows · success 200
+- **Map addition** (B240, `scripts/map-additions/47.mjs`): The price grid: the cost, base, shop and per-group prices of a page of services with their margins. · staff-permission `catalog:read` · stage 47 · tables services, service_categories, client_groups, service_group_prices, pricing_rules, service_supplier_links, supplier_services, suppliers · success 200
 - **Frontend**: `listPriceGrid` (src/features/services/api/priceGrid.ts:14) · params `query?: ListQuery` · returns `ListResult<PriceGridRow>`
 
 ## POST /admin/services/order

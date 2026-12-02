@@ -1,17 +1,14 @@
-// RetailPrices: the storefront's door into the catalog (feature 15): the retail group, the retail price and the storefront floor of
-// services, a lock on a live service, and the one writer of the retail price (a service_group_prices row of the b2c_retail group)
-// with its origin, typed or following a rule (decision 040, feature 31).
-import { Inject, Injectable } from '@nestjs/common';
+// RetailPrices: the storefront's door into the catalog (feature 15): the retail group, the shop price and the floor of services, a lock on
+// a live service, and the one writer of the typed shop price (a service_group_prices row of the b2c_retail group). Decision 083: the shop
+// sells at the API cost unless staff typed a price; no rule makes a shop price.
+import { Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { CLOCK, type Clock } from '../../../common/clock';
 import { Money } from '../../../common/money';
 import type { DbExecutor } from '../../../infra/db';
 import { clientGroups, serviceGroupPrices, services } from '../db/schema';
-import { supersedeWaitingProposal, waitingProposalsOf } from '../infra/retail-price-change.repository';
-import { deleteRetailFollow, followsOf, ruleRowsOf, upsertRetailFollow } from '../infra/retail-price-rule.repository';
+import { shopPrice } from '../domain/service-figures';
 import { RETAIL_GROUP_KIND } from './client-group-directory';
 import { PriceResolver } from './price-resolver';
-import { retailRuleOf } from './retail-rules';
 
 /** A live service as the storefront needs it once it is locked. */
 export interface LockedService {
@@ -29,49 +26,27 @@ export interface RetailQuote {
   readonly basePrice: Money;
   /** The effective cost (RESOLUTIONS catalog-1): cost, margin and floor agree on it. */
   readonly cost: Money;
-  /** The lowest retail price accepted: the effective cost (decision 081). */
+  /** The lowest retail price accepted: the effective cost (decision 081), or the least amount on clearance (decision 083). */
   readonly floor: Money;
-  /** The fixed retail price (net USD before VAT), or `null` when none is set. */
+  /** The shop price staff typed (net USD before VAT), or `null` when none is typed. */
   readonly retailPrice: Money | null;
+  /**
+   * What the shop sells one unit at before the floor (`shopPrice`, decision 083): the typed price, else the effective cost; `null` when
+   * neither (nothing typed and a cost of 0: the shop does not sell the service). The shop charges `retailNet(shopPrice, floor)`.
+   */
+  readonly shopPrice: Money | null;
 }
 
-/**
- * Where a retail price comes from: a person typed it, or a rule worked it out from a cost.
- *
- * Why: decision 040: a rule never overwrites a typed price unless staff ask for it, so every write says which it is, and the
- * writer keeps `retail_price_follows` in step.
- */
-export type RetailOrigin =
-  | { readonly kind: 'manual' }
-  | {
-      readonly kind: 'rule';
-      /** The rule that priced it. */
-      readonly ruleId: number;
-      /** The effective cost the price was worked out from (the follow pass and the publish limit compare with it). */
-      readonly cost: Money;
-    };
-
-/** The origin and the quote of a retail price write. */
-export interface RetailWrite {
-  readonly origin: RetailOrigin;
-  /** The quote of the service, read by the caller in the same transaction after locking the service row. */
-  readonly quote: RetailQuote;
-}
-
-/** Whether a service's retail price is typed or follows a rule, and which rule. */
+/** Whether a service has a typed shop price. */
 export interface RetailPriceSource {
-  /** The retail price (net USD before VAT), or `null` when the service has none (the catalog row shows it, decision 060). */
+  /** The typed shop price (net USD before VAT), or `null` when nothing is typed (the catalog row shows it, decision 060). */
   readonly price: Money | null;
-  /** `rule` when the price follows a rule, `manual` when a person typed it, `null` when the service has no retail price. */
-  readonly source: 'rule' | 'manual' | null;
-  /** The rule a following price came from (also a rule deleted since: its name stays), or `null`. */
-  readonly rule: { readonly id: number; readonly label: string } | null;
-  /** True when a proposal for the price waits for staff (a row of `retail_price_changes` nobody resolved). */
-  readonly waiting: boolean;
+  /** `manual` when a person typed the price, `null` when nothing is typed (the shop sells at the cost, decision 083). */
+  readonly source: 'manual' | null;
 }
 
 /**
- * A retail price under the storefront floor (the effective cost, decision 081) reached the writer.
+ * A shop price under the floor (the effective cost, decision 081) reached the writer.
  *
  * Why: decision 040: `RetailPrices.set` refuses a price under the floor itself, so no new writer can skip the invariant. The
  * callers' own `422` checks answer first; this error means a caller forgot one, so it is a server error, never a user's.
@@ -95,28 +70,27 @@ export class RetailFloorError extends Error {
 }
 
 /**
- * Reads and writes the storefront retail price of services.
+ * Reads and writes the storefront price of services.
  *
  * Why: RESOLUTIONS catalog-12 and b2c-7: the listings admin, the storefront group-price row of the catalog and the checkout must
  * all hold the retail price to the same floor, and the catalog owns `service_group_prices`, so the storefront module reaches the
- * price only through this provider. It carries no connection: every method takes the caller's database handle or transaction.
+ * price only through this provider. Decision 083: the shop's price of a listed service is its typed price, else its effective cost
+ * (`quotes` works it out with `shopPrice`, the one function the admin listing, the shop's catalog, search pages and the checkout read).
+ * It carries no connection: every method takes the caller's database handle or transaction.
  *
- * Decision 040: the retail row has two writers and no third: `set` (the listing route, the publisher, the follow pass, the
- * approval of a proposal) and the group price page's replace-all, which keeps its own floor check and calls `afterGroupReplace`.
+ * Decision 040: the retail row has two writers and no third: this provider (`set`: the listing route's price dialog, the clearance
+ * switch turned off; `clear`: the price dialog's `null`, decision 083) and the group price page's replace-all, which keeps its own floor
+ * check.
  *
- * Side effects: `set` writes `service_group_prices` and `retail_price_follows` and closes a waiting proposal of the service
- * (`retail_price_changes`); `afterGroupReplace` deletes from `retail_price_follows` and closes that proposal when following stops.
- * The caller moves the catalog price version after the commit (`CatalogPriceVersion.bumpAfterCommit`).
+ * Side effects: `set` and `clear` write `service_group_prices`. The caller moves the catalog price version after the commit
+ * (`CatalogPriceVersion.bumpAfterCommit`).
  *
  * @see docs/contract/endpoints/storefront.md (GET and PATCH /admin/service-listings)
- * @see docs/decisions/040-retail-price-rules.md
+ * @see docs/decisions/083-automatic-shop-publish-and-cost-prices.md
  */
 @Injectable()
 export class RetailPrices {
-  constructor(
-    private readonly resolver: PriceResolver,
-    @Inject(CLOCK) private readonly clock: Clock,
-  ) {}
+  constructor(private readonly resolver: PriceResolver) {}
 
   /**
    * Finds the storefront's retail group.
@@ -165,7 +139,7 @@ export class RetailPrices {
   }
 
   /**
-   * Works out the cost, floor and retail price of several services with a fixed number of queries.
+   * Works out the cost, floor, typed price and shop price of several services with a fixed number of queries.
    *
    * @param db the database or the caller's transaction
    * @param serviceIds the services of a page
@@ -183,55 +157,37 @@ export class RetailPrices {
       const service = context.service(id);
       const floor = context.floor(id);
       if (!service || !floor) continue;
+      const typed = prices.get(id) ?? null;
       quotes.set(id, {
         serviceId: id,
         name: service.name,
         basePrice: service.basePrice,
         cost: floor.cost,
         floor: floor.floor,
-        retailPrice: prices.get(id) ?? null,
+        retailPrice: typed,
+        shopPrice: shopPrice(typed, floor.cost),
       });
     }
     return quotes;
   }
 
   /**
-   * Reads the stored retail price of one service, with no cost or floor worked out.
+   * Sets the typed shop price of a service (the row of the `b2c_retail` group), replacing the old one.
    *
-   * Why: plan 31 section 3.4: keeping a price needs only the figure that stays, so staff can keep it even when the service's cost is one
-   * no quote can hold (a supplier's absurd cost).
-   *
-   * @param db the database or the caller's transaction
-   * @param serviceId the service
-   * @returns the price, or `null` when it has none
-   */
-  async storedPrice(db: DbExecutor, serviceId: number): Promise<Money | null> {
-    const groupId = (await this.retailGroupId(db)) ?? null;
-    return (await this.retailPrices(db, [serviceId], groupId)).get(serviceId) ?? null;
-  }
-
-  /**
-   * Sets the retail price of a service (the row of the `b2c_retail` group), replacing the old one, and records whether it is
-   * typed or follows a rule.
-   *
-   * Why: decision 040: every writer of the retail row but the group price page goes through here (the listing route, the
-   * publisher, the follow pass, the approval of a proposal). It refuses a price under the floor of the caller's quote itself,
-   * so no writer can skip the invariant (the callers' `422` checks answer first). A typed price deletes the follow row; a rule
-   * price upserts it with the price, the cost it came from and the clock's time. Either way a new price answers what a waiting
-   * proposal asked, so that proposal closes as `superseded` (a caller that resolves it otherwise closes it first). Lock order: the
-   * caller holds the service row; this takes the price row, then the follow row, then the proposal.
+   * Why: decision 040: every writer of the retail row but the group price page goes through here (the listing route's price dialog,
+   * the clearance switch turned off). It refuses a price under the floor of the caller's quote itself, so no writer can skip the
+   * invariant (the callers' `422` checks answer first). Lock order: the caller holds the service row; this takes the price row.
    *
    * @param db the caller's transaction (the service row is locked)
    * @param serviceId the service
-   * @param price the new retail price, above zero
-   * @param write the origin of the price and the quote the caller read after locking the service
+   * @param price the new shop price, above zero
+   * @param quote the quote of the service, read by the caller in the same transaction after locking the service row
    * @returns the price it replaced, or `null` when the service had none
-   * @throws {RetailFloorError} when the price is under `write.quote.floor`
+   * @throws {RetailFloorError} when the price is under `quote.floor`
    * @throws {RangeError} when the price is not above zero
    * @throws {Error} when the quote is of another service, or the retail group is gone (it cannot be deleted through the API)
    */
-  async set(db: DbExecutor, serviceId: number, price: Money, write: RetailWrite): Promise<Money | null> {
-    const { origin, quote } = write;
+  async set(db: DbExecutor, serviceId: number, price: Money, quote: RetailQuote): Promise<Money | null> {
     if (quote.serviceId !== serviceId)
       throw new Error(`The quote of service ${quote.serviceId} cannot price ${serviceId}.`);
     if (!price.isPositive()) throw new RangeError('A retail price is above zero.');
@@ -248,54 +204,36 @@ export class RetailPrices {
         // updated_at is bookkeeping (decision 027), so the database's now() is fine here.
         set: { price: price.toWire(), updatedAt: sql`now()` },
       });
-    if (origin.kind === 'manual') {
-      await deleteRetailFollow(db, serviceId);
-    } else {
-      await upsertRetailFollow(db, {
-        serviceId,
-        ruleId: origin.ruleId,
-        appliedPrice: price.toWire(),
-        appliedCost: origin.cost.toWire(),
-        appliedAt: this.clock.now(),
-      });
-    }
-    await supersedeWaitingProposal(db, serviceId, this.clock.now());
     return before;
   }
 
   /**
-   * Keeps the follow row in step after the group price page replaced the prices of a service.
+   * Removes the typed shop price of a service (the row of the `b2c_retail` group), so the shop sells at the cost again.
    *
-   * Why: decision 040, plan 31 section 3.3: the page writes the retail row itself (replace-all) with its own floor check. A
-   * changed or removed retail price is a person's choice, so following stops, and a proposal that waited for the price closes with
-   * it; the same price (the page re-sends every group) keeps both.
+   * Why: decision 083 ("same price api base and let the owner set prices"): a shop price is only what staff typed, and staff can take it
+   * back; the listing route's price dialog sends `retailPrice: null`. Nothing is judged: removing a price can never sell under the floor.
+   * Lock order: the caller holds the service row; this takes the price row.
    *
    * @param db the caller's transaction (the service row is locked)
    * @param serviceId the service
-   * @param before the retail price before the replace, or `null`
-   * @param after the retail price after it, or `null` when the row is gone
-   * @returns true when following stopped (a follow row was deleted)
+   * @returns the price it removed, or `null` when nothing was typed (nothing is written then)
    */
-  async afterGroupReplace(
-    db: DbExecutor,
-    serviceId: number,
-    before: Money | null,
-    after: Money | null,
-  ): Promise<boolean> {
-    const same = before !== null && after !== null && before.eq(after);
-    if (same) return false;
-    const stopped = await deleteRetailFollow(db, serviceId);
-    if (stopped) await supersedeWaitingProposal(db, serviceId, this.clock.now());
-    return stopped;
+  async clear(db: DbExecutor, serviceId: number): Promise<Money | null> {
+    const groupId = await this.retailGroupId(db);
+    if (groupId === undefined) return null;
+    const [row] = await db
+      .delete(serviceGroupPrices)
+      .where(and(eq(serviceGroupPrices.serviceId, serviceId), eq(serviceGroupPrices.groupId, groupId)))
+      .returning({ price: serviceGroupPrices.price });
+    return row === undefined ? null : Money.of(row.price);
   }
 
   /**
-   * Tells, for several services, whether their retail price is typed or follows a rule, and which rule.
+   * Tells, for several services, whether a shop price is typed, and which.
    *
-   * Why: plan 31 section 5.5: the listing rows carry `retailPriceSource`, `retailPriceRule` and `retailPriceWaiting`, read with
-   * a fixed number of queries for a page. A follow row without a retail row (it cannot last: every remover of the row deletes
-   * it) reads as no price. `waiting` says a proposal for the price waits for staff. The catalog's service rows also read `price`
-   * (decision 060).
+   * Why: plan 31 section 5.5 and decision 083: the listing rows and the catalog's service rows (decision 060) carry `retailPrice` and
+   * `retailPriceSource` (`manual`, or `null` when nothing is typed and the shop sells at the cost), read with a fixed number of
+   * queries for a page.
    *
    * @param db the database or the caller's transaction
    * @param serviceIds the services of a page
@@ -307,26 +245,9 @@ export class RetailPrices {
     if (ids.length === 0) return out;
     const groupId = (await this.retailGroupId(db)) ?? null;
     const prices = await this.retailPrices(db, ids, groupId);
-    const follows = await followsOf(db, ids);
-    const rules = await ruleRowsOf(
-      db,
-      [...follows.values()].flatMap((follow) => (follow.ruleId === null ? [] : [follow.ruleId])),
-    );
-    const waiting = await waitingProposalsOf(db, ids);
     for (const id of ids) {
-      const follow = follows.get(id);
-      const price = prices.get(id);
-      if (price === undefined) {
-        out.set(id, { price: null, source: null, rule: null, waiting: false });
-        continue;
-      }
-      const row = follow?.ruleId == null ? undefined : rules.get(follow.ruleId);
-      out.set(id, {
-        price,
-        source: follow ? 'rule' : 'manual',
-        rule: row ? { id: row.rule.id, label: retailRuleOf(row).label } : null,
-        waiting: waiting.has(id),
-      });
+      const price = prices.get(id) ?? null;
+      out.set(id, { price, source: price === null ? null : 'manual' });
     }
     return out;
   }

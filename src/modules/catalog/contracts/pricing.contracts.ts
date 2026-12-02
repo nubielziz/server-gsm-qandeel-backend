@@ -22,15 +22,26 @@ export const replaceServiceGroupPrices = defineRoute({
     '`prices.N.groupId` ("Listed twice", the later row); an unknown group is `422` on `prices.N.groupId`; a price not above zero ' +
     'is `422` on `prices.N.price`. An unknown or archived service is `404`. `retailPriceSeen` is the retail price the form loaded ' +
     '(`null`: it loaded none): when the retail row sent is that same figure (or absent, for `null`), nobody changed it, so the retail ' +
-    'price stored now stays as it is and keeps following its rule, even if it moved since the form opened, and the row sent is neither ' +
-    'written nor held to the floor. Without the key every row counts as sent.',
+    'price stored now stays as it is, even if it changed since the form opened, and the row sent is neither written nor held to the ' +
+    'floor. Without the key every row counts as sent. A row with `price: null` gives its group no fixed price, as leaving it out does; ' +
+    'for the retail group it removes the typed shop price whatever `retailPriceSeen` says, so the shop sells at the cost again ' +
+    '(decision 083; the audit row `changed group prices of` shows it gone).',
   tags: ['services'],
   surface: 'admin',
   access: 'staff-permission',
   permission: 'pricing:update',
   params: z.object({ id: zIdParam }),
   body: z.object({
-    prices: z.array(z.object({ groupId: zId, price: PositiveMoney })).max(200, 'Use at most 200 group prices.'),
+    prices: z
+      .array(
+        z.object({
+          groupId: zId,
+          price: PositiveMoney.nullable().describe(
+            'The fixed price; `null`: none (for the retail group: the typed shop price is removed, decision 083).',
+          ),
+        }),
+      )
+      .max(200, 'Use at most 200 group prices.'),
     retailPriceSeen: zMoney
       .nullable()
       .optional()

@@ -518,6 +518,8 @@ describe('the run of a quick add by groups', () => {
       categoriesCreated: 2,
       createdWithQuantity: 1,
       serviceStatus: 'active',
+      // Decision 083: a run of active services hands them to the shop, so its close says so.
+      publish: 'listed',
     });
     expect(await quickAuditRows(supplierId)).toHaveLength(2);
   });

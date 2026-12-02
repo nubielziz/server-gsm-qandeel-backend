@@ -540,6 +540,20 @@
       "when": 1796202520216,
       "tag": "0076_services_category_optional",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796213306327,
+      "tag": "0077_shop_cost_prices",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1796217608961,
+      "tag": "0078_retire_follow_notice",
+      "breakpoints": true
     }
   ]
 }

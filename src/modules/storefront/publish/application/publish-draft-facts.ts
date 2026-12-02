@@ -1,8 +1,8 @@
 // PublishDraftFacts: what a draft row is judged on, read for a page of services (feature 31, plan 31 sections 3.2 and 6.1): the live
-// service with its category, whether it has a listing, whether a supplier can take an order, and its cost, floor, stored price and rule.
+// service with its category, whether it has a listing, whether a supplier can take an order, and its cost, floor and typed shop price.
 import { Injectable } from '@nestjs/common';
 import type { DbExecutor } from '../../../../infra/db';
-import { RetailPricing, supplyStates } from '../../../catalog';
+import { RetailPrices, supplyStates } from '../../../catalog';
 import { type PublishServiceFacts, publishFactsOf } from '../../infra/foreign-reads.repository';
 import { servicesWithListing } from '../../infra/listing.repository';
 import type { PriceNow, PublishFacts } from '../domain/publish-item';
@@ -13,22 +13,21 @@ export interface DraftFacts {
   readonly service: PublishServiceFacts;
   /** The facts `evaluateItem` judges. */
   readonly facts: PublishFacts;
-  /** The cost, floor, stored retail price and rule of now, which `decidePrice` judges. */
+  /** The cost, floor and typed shop price of now, which `decidePrice` judges. */
   readonly price: PriceNow;
 }
 
 /**
  * Reads, for a page of services, what the draft evaluation needs.
  *
- * Why: plan 31 sections 3.2 and 6.1 step 5: one fixed set of queries per page (the quote and rules, the supply states, the lock facts
- * with the category's `is_active`, the listings), whatever the page holds. The preparer uses it for a whole run, and the edit of a row
- * (slice B4b) for one service, inside its transaction.
+ * Why: plan 31 sections 3.2 and 6.1 step 5: one fixed set of queries per page (the quotes, the supply states, the lock facts
+ * with the category's `is_active`, the listings), whatever the page holds. The preparer uses it for a whole run.
  *
  * Side effects: none (reads only, no lock: a draft decides nothing; apply decides again under the service lock).
  */
 @Injectable()
 export class PublishDraftFacts {
-  constructor(private readonly pricing: RetailPricing) {}
+  constructor(private readonly retail: RetailPrices) {}
 
   /**
    * Reads the facts of a page of services.
@@ -41,15 +40,15 @@ export class PublishDraftFacts {
     const ids = [...new Set(serviceIds)];
     const out = new Map<number, DraftFacts>();
     if (ids.length === 0) return out;
-    // One after the other: `db` may be a transaction (the row edit), which runs one query at a time.
+    // One after the other: `db` may be a transaction, which runs one query at a time.
     const services = await publishFactsOf(db, ids);
     const supply = await supplyStates(db, ids);
     const listed = await servicesWithListing(db, ids);
-    const targets = await this.pricing.targets(db, ids);
+    const quotes = await this.retail.quotes(db, ids);
     for (const id of ids) {
       const service = services.get(id);
-      const target = targets.get(id);
-      if (service === undefined || target === undefined) continue;
+      const quote = quotes.get(id);
+      if (service === undefined || quote === undefined) continue;
       out.set(id, {
         service,
         facts: {
@@ -63,13 +62,7 @@ export class PublishDraftFacts {
           retailGroupId: service.retailGroupId,
           supply: supply.get(id) ?? 'no_link',
         },
-        price: {
-          cost: target.quote.cost,
-          floor: target.quote.floor,
-          stored: { price: target.quote.retailPrice, following: target.source === 'rule' },
-          rule: target.rule === null ? null : { id: target.rule.id, autoFollowPercent: target.rule.autoFollowPercent },
-          rulePrice: target.rulePrice,
-        },
+        price: { cost: quote.cost, floor: quote.floor, typed: quote.retailPrice },
       });
     }
     return out;

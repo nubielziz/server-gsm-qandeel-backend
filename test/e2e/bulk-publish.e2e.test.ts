@@ -1,8 +1,8 @@
-// End-to-end walk of the owner's story for feature 31 (decision 040, plan 31 section 8.3): a supplier with real service names (the fixture of
-// `test/fixtures/publish`), one general retail pricing rule, Quick add with "put them on the shop", the shop list and the search rule holding
-// what was published, the ones that need a person left in the run, a sync that raises a cost, the price that follows it, and the "Price
-// changes" list and the audit log that show it. The steps share one story, so the tests of this file run in order and keep their state in the
-// variables below.
+// End-to-end walk of the owner's story for feature 31 (plan 31 section 8.3), as decision 083 tells it: a supplier with real service names (the
+// fixture of `test/fixtures/publish`), Quick add with no shop price rule and no publish click, the shop list and the search rule holding what
+// was published at its cost, the ones that need a person left out with their reason, a sync that raises a cost and the shop price that moves
+// with it (nothing is written), and the one Active switch that takes a service off the shop and puts it back. The steps share one story, so
+// the tests of this file run in order and keep their state in the variables below.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
@@ -11,12 +11,13 @@ import { Money } from '@src/common/money';
 import { EncryptionService } from '@src/infra/crypto';
 import { type Database, schema as s } from '@src/infra/db';
 import { RedisService } from '@src/infra/redis';
-import { RETAIL_GROUP_KIND, RetailPriceFollow, RetailPriceFollowModule } from '@src/modules/catalog';
+import { RETAIL_GROUP_KIND } from '@src/modules/catalog';
+import { retailNet } from '@src/modules/storefront/domain/retail-quote';
 import { SearchableIds } from '@src/modules/storefront/search/application/searchable-ids';
 import { PublishFromQuickAddProcessor } from '@src/modules/storefront/publish/jobs/publish.processors';
 import { PublishFromQuickAdd } from '@src/modules/storefront/publish/application/publish-from-quick-add';
 import { PublishRunner } from '@src/modules/storefront/publish/application/publish-runner';
-import { PublishSwitch } from '@src/modules/storefront/publish/application/publish-switch';
+import { REVIEW_FLAGS } from '@src/modules/storefront/publish/domain/publish-item';
 import { jobDataOf } from '@src/modules/platform/outbox/outbox-payload';
 import { QuickAddRunner, SupplierSync } from '@src/modules/suppliers';
 import { type AdminApi, adminWith } from '../support/admin-api';
@@ -60,22 +61,20 @@ let supplierId = 0;
 let quickRunId = 0;
 let publishRunId = 0;
 let published: Array<{ serviceId: number; slug: string }> = [];
-let followedServiceId = 0;
-let priceBefore = '';
+let movedServiceId = 0;
 
-const follow = () => t.app.get(RetailPriceFollow, { strict: false });
 const remoteIdOf = (row: FixtureRow) => String(5000 + row.n);
 
 beforeAll(async () => {
   t = await createTestApp({
     clock,
-    imports: [SupplierTestModule, RetailPriceFollowModule],
+    imports: [SupplierTestModule],
     env: { BULL_PREFIX: prefix },
   });
   ({ db } = await testDb());
   await resetDb();
   await clearIdentityCaches(t);
-  staff = await adminWith(t, ['suppliers:*', 'catalog:*', 'storefront:*', 'pricing:*', 'audit:read'], {
+  staff = await adminWith(t, ['suppliers:*', 'catalog:*', 'storefront:*', 'pricing:*'], {
     name: 'Lina S.',
   });
   await insertUsd(db);
@@ -89,6 +88,13 @@ afterAll(async () => {
   await t.close();
   await closeTestDb();
 });
+
+/** What the shop charges for one unit of a service sold at its cost: the cost, rounded up to the cent (`retailNet`). */
+const atCost = (cost: string) => retailNet(Money.of(cost), Money.of(cost)).toWire();
+
+/** The effective cost of a service. */
+const costOf = async (serviceId: number) =>
+  (await db.select({ cost: s.services.effectiveCost }).from(s.services).where(eq(s.services.id, serviceId)))[0]!.cost;
 
 /** The shop's list of services (one page of up to 100). */
 const shop = async () =>
@@ -105,7 +111,7 @@ const retailOf = async (serviceId: number) =>
       .where(and(eq(s.serviceGroupPrices.serviceId, serviceId), eq(s.clientGroups.kind, RETAIL_GROUP_KIND)))
   )[0]?.price ?? null;
 
-describe('the owner story of bulk publish: from a supplier list to the shop and a price that follows its cost', () => {
+describe('the owner story of the automatic publish: from a supplier list to the shop at the cost, and a price that moves with it', () => {
   it('step 1: a supplier lists real services and the sync brings them in', async () => {
     expect(STORY.length).toBeGreaterThanOrEqual(50);
     fake.services = STORY.map((row) => ({
@@ -125,25 +131,15 @@ describe('the owner story of bulk publish: from a supplier list to the shop and 
     expect(rows).toHaveLength(STORY.length);
   });
 
-  it('step 2: staff make one general rule: the cost plus 30 %, ends in .99', async () => {
-    const res = await staff.post('/admin/retail-price-rules', { scope: 'global', percent: '30', rounding: 'ends_99' });
-    expect(res.status).toBe(201);
-    expect(res.body.label).toContain('30');
-  });
-
-  it('step 3: Quick add with "put them on the shop" adds every service and hands them over when it ends', async () => {
-    const started = await staff.post(`/admin/suppliers/${supplierId}/quick-add`, {
-      scope: 'all',
-      publish: { listed: true },
-    });
+  it('step 2: Quick add adds every service and, since they start active, hands them over to the shop when it ends', async () => {
+    const started = await staff.post(`/admin/suppliers/${supplierId}/quick-add`, { scope: 'all' });
     expect(started.status).toBe(202);
-    expect(started.body.publish).toBe('listed');
     quickRunId = started.body.id;
 
     expect(await t.app.get(QuickAddRunner, { strict: false }).run(quickRunId)).toBe('succeeded');
 
     const run = (await staff.get(`/admin/suppliers/${supplierId}/quick-add/${quickRunId}`)).body;
-    expect(run).toMatchObject({ status: 'succeeded', created: STORY.length, failed: 0, publish: 'listed' });
+    expect(run).toMatchObject({ status: 'succeeded', created: STORY.length, failed: 0 });
     // Every service this run made is recorded on its link, and nothing is on the shop yet.
     const links = await db
       .select()
@@ -160,7 +156,7 @@ describe('the owner story of bulk publish: from a supplier list to the shop and 
     }
   });
 
-  it('step 4: the worker makes the one automatic run of the Quick add run, prepares it and queues the apply', async () => {
+  it('step 3: the worker makes the one automatic run of the Quick add run, prepares it and queues the apply', async () => {
     const [event] = await db
       .select()
       .from(s.outboxEvents)
@@ -183,34 +179,34 @@ describe('the owner story of bulk publish: from a supplier list to the shop and 
       total: STORY.length,
       requestedBy: staff.staffId,
     });
-    // Quick add's own step 3 finds it with the Quick add run's id.
-    const found = await staff.get(`/admin/publish-runs?quickAddRunId=${quickRunId}`);
-    expect(found.body.map((run: { id: number }) => run.id)).toEqual([publishRunId]);
   });
 
-  it('step 5: the ready services are on the shop at the rule price; the ones that need a person wait in the run', async () => {
+  it('step 4: the ready services are on the shop at their cost; the ones that need a person are left out with their reason', async () => {
     expect(await t.app.get(PublishRunner, { strict: false }).run(publishRunId)).toBe('succeeded');
 
-    const run = (await staff.get(`/admin/publish-runs/${publishRunId}`)).body;
-    expect(run.status).toBe('succeeded');
-    expect(run.counts.published + run.counts.skipped + run.counts.refused).toBe(STORY.length);
-    expect(run.counts.refused).toBe(0);
-    expect(run.counts.published).toBeGreaterThanOrEqual(35);
-    expect(run.counts.skipped).toBe(run.counts.review + run.counts.blocked);
+    const [run] = await db.select().from(s.listingPublishRuns).where(eq(s.listingPublishRuns.id, publishRunId));
+    expect(run!.status).toBe('succeeded');
+    expect(run!.publishedCount + run!.skippedCount + run!.refusedCount).toBe(STORY.length);
+    expect(run!.refusedCount).toBe(0);
+    expect(run!.publishedCount).toBeGreaterThanOrEqual(35);
 
     const listings = await db.select().from(s.serviceListings).orderBy(asc(s.serviceListings.id));
-    expect(listings).toHaveLength(run.counts.published);
+    expect(listings).toHaveLength(run!.publishedCount);
     expect(listings.every((listing) => listing.isListed)).toBe(true);
     published = listings.map((listing) => ({ serviceId: listing.serviceId, slug: listing.slug }));
 
-    // The rows left out say why, and none of them is on the shop.
+    // The rows left out say why (decision 083: the blocking reason, else the first flag that needs a person), and none is on the shop.
     const items = await db.select().from(s.listingPublishItems).where(eq(s.listingPublishItems.runId, publishRunId));
     const leftOut = items.filter((item) => item.result === 'skipped');
-    expect(leftOut.length).toBe(run.counts.skipped);
-    expect(leftOut.every((item) => item.resultReason === 'left_out' || item.state === 'blocked')).toBe(true);
+    expect(leftOut.length).toBe(run!.skippedCount);
+    expect(leftOut.every((item) => item.state === 'review' || item.state === 'blocked')).toBe(true);
+    for (const item of leftOut) {
+      if (item.state === 'blocked') expect(item.resultReason).toBe(item.blockedReason);
+      else expect(REVIEW_FLAGS as readonly (string | null)[]).toContain(item.resultReason);
+    }
     expect(leftOut.some((item) => published.some((row) => row.serviceId === item.serviceId))).toBe(false);
 
-    // Each published service has the rule's price (the cost plus 30 %, never under the floor) and follows its rule.
+    // No shop price is written (decision 083): each published service sells at its cost.
     const prices = await db
       .select()
       .from(s.serviceGroupPrices)
@@ -220,13 +216,17 @@ describe('the owner story of bulk publish: from a supplier list to the shop and 
           published.map((row) => row.serviceId),
         ),
       );
-    expect(prices).toHaveLength(published.length);
-    expect(await db.select().from(s.retailPriceFollows)).toHaveLength(published.length);
+    expect(prices).toHaveLength(0);
+    const cards = await shop();
+    for (const row of published) {
+      const card = cards.find((one) => one.slug === row.slug);
+      expect(card?.price.net, row.slug).toBe(atCost(await costOf(row.serviceId)));
+    }
     const audits = await db.select().from(s.auditLogs).where(eq(s.auditLogs.action, 'published to the storefront'));
     expect(audits).toHaveLength(published.length);
   });
 
-  it('step 6: the shop list and the search rule hold exactly what was published', async () => {
+  it('step 5: the shop list and the search rule hold exactly what was published', async () => {
     const onShop = (await shop()).map((card) => card.slug).sort();
     expect(onShop).toEqual(published.map((row) => row.slug).sort());
 
@@ -237,8 +237,7 @@ describe('the owner story of bulk publish: from a supplier list to the shop and 
     );
   });
 
-  it('step 7: a sync raises one cost by 10 %, and the price follows it', async () => {
-    // The dearest published service: its 10 % is a whole step of the rule's rounding.
+  it('step 6: a sync raises one cost by 10 %, and the shop price moves with it, with nothing written', async () => {
     const costs = await db
       .select({ id: s.services.id, cost: s.services.effectiveCost })
       .from(s.services)
@@ -249,13 +248,13 @@ describe('the owner story of bulk publish: from a supplier list to the shop and 
         ),
       );
     const dearest = costs.sort((a, b) => Money.of(b.cost).cmp(Money.of(a.cost)))[0]!;
-    followedServiceId = dearest.id;
-    priceBefore = (await retailOf(followedServiceId))!;
+    movedServiceId = dearest.id;
+    const slug = published.find((p) => p.serviceId === movedServiceId)!.slug;
     const [link] = await db
       .select({ remoteId: s.supplierServices.remoteId })
       .from(s.serviceSupplierLinks)
       .innerJoin(s.supplierServices, eq(s.supplierServices.id, s.serviceSupplierLinks.supplierServiceId))
-      .where(eq(s.serviceSupplierLinks.serviceId, followedServiceId));
+      .where(eq(s.serviceSupplierLinks.serviceId, movedServiceId));
     const entry = fake.services.find((service) => service.id === link!.remoteId)!;
     const raised = Money.of(entry.credit).mul('1.10').toWire();
     entry.credit = raised;
@@ -263,61 +262,45 @@ describe('the owner story of bulk publish: from a supplier list to the shop and 
 
     expect((await t.app.get(SupplierSync, { strict: false }).run(supplierId, { audit: false })).ok).toBe(true);
 
-    const [after] = await db
-      .select({ effectiveCost: s.services.effectiveCost })
-      .from(s.services)
-      .where(eq(s.services.id, followedServiceId));
-    expect(after!.effectiveCost).toBe(raised);
-    // Nothing else moved: the other costs are the ones of the Quick add.
-    expect(await retailOf(followedServiceId)).toBe(priceBefore);
-
-    const result = await follow().run();
-
-    expect(result).toMatchObject({ followed: 1, proposed: 0, failed: 0 });
-    const priceAfter = (await retailOf(followedServiceId))!;
-    expect(Money.of(priceAfter).cmp(Money.of(priceBefore))).toBeGreaterThan(0);
-    const card = (await shop()).find(
-      (row) => row.slug === published.find((p) => p.serviceId === followedServiceId)!.slug,
-    );
-    expect(card?.price.net).toBe(priceAfter);
-    // A second pass finds nothing to do.
-    expect(await follow().run()).toMatchObject({ followed: 0, proposed: 0 });
+    expect(await costOf(movedServiceId)).toBe(raised);
+    expect(await retailOf(movedServiceId)).toBeNull();
+    const card = (await shop()).find((row) => row.slug === slug);
+    expect(card?.price.net).toBe(atCost(raised));
+    expect(Money.of(card!.price.net).cmp(Money.of(dearest.cost))).toBeGreaterThan(0);
+    // No price moved by a rule: no audit row of a changed retail price.
+    const changed = await db.select().from(s.auditLogs).where(eq(s.auditLogs.action, 'changed retail price of'));
+    expect(changed).toHaveLength(0);
   });
 
-  it('step 8: the Price changes list and the audit log show the move, written by the system', async () => {
-    const changes = await staff.get(`/admin/retail-price-changes?serviceId=${followedServiceId}`);
-    expect(changes.status).toBe(200);
-    expect(changes.body).toHaveLength(1);
-    expect(changes.body[0]).toMatchObject({
-      kind: 'followed',
-      reason: 'cost_changed',
-      oldPrice: priceBefore,
-      waiting: false,
-      service: { id: followedServiceId },
-    });
-    expect(changes.body[0].newPrice).toBe(await retailOf(followedServiceId));
-    expect(Money.of(changes.body[0].newCost).cmp(Money.of(changes.body[0].oldCost))).toBeGreaterThan(0);
+  it('step 7: the one Active switch takes a service off the merchants and the shop, and puts it back on both', async () => {
+    const { serviceId, slug } = published[0]!;
+    expect((await staff.patch(`/admin/services/${serviceId}`, { status: 'disabled' })).status).toBe(200);
+    expect((await shop()).map((card) => card.slug)).not.toContain(slug);
 
-    const audit = await staff.get(
-      `/admin/audit-logs?entityType=service&entityId=${followedServiceId}&q=retail%20price`,
-    );
-    expect(audit.status).toBe(200);
-    expect(audit.body).toHaveLength(1);
-    expect(audit.body[0]).toMatchObject({ action: 'changed retail price of', actorType: 'system' });
-    expect(audit.body[0].after).toMatchObject({
-      retailPrice: await retailOf(followedServiceId),
-      reason: 'cost_changed',
-    });
-  });
-
-  it('step 9: one button takes the whole run off the shop again, and every price stays', async () => {
-    expect((await staff.post(`/admin/publish-runs/${publishRunId}/listed`, { listed: false })).status).toBe(202);
-    expect(await t.app.get(PublishSwitch, { strict: false }).run(publishRunId, false, staff.staffId)).toBe('done');
-
-    expect(await shop()).toEqual([]);
-    const ids = (await db.select({ id: s.services.id }).from(s.services)).map((row) => row.id);
-    expect((await t.app.get(SearchableIds, { strict: false }).of(db, ids)).services.size).toBe(0);
-    expect(await db.select().from(s.serviceGroupPrices)).toHaveLength(published.length);
+    expect((await staff.patch(`/admin/services/${serviceId}`, { status: 'active' })).status).toBe(200);
+    expect((await shop()).map((card) => card.slug)).toContain(slug);
     expect(await db.select().from(s.serviceListings)).toHaveLength(published.length);
+    expect(await db.select().from(s.serviceGroupPrices)).toHaveLength(0);
+  });
+
+  it('step 8: a service left out goes into an automatic run of its own when it is switched on again', async () => {
+    const [left] = await db
+      .select({ serviceId: s.listingPublishItems.serviceId })
+      .from(s.listingPublishItems)
+      .where(and(eq(s.listingPublishItems.runId, publishRunId), eq(s.listingPublishItems.result, 'skipped')));
+    expect(left).toBeDefined();
+    expect((await staff.patch(`/admin/services/${left!.serviceId}`, { status: 'disabled' })).status).toBe(200);
+    expect((await staff.patch(`/admin/services/${left!.serviceId}`, { status: 'active' })).status).toBe(200);
+
+    const runs = await db.select().from(s.listingPublishRuns).orderBy(asc(s.listingPublishRuns.id));
+    expect(runs).toHaveLength(2);
+    expect(runs[1]).toMatchObject({
+      status: 'preparing',
+      source: 'console',
+      auto: true,
+      listed: true,
+      scope: { kind: 'services', serviceIds: [left!.serviceId] },
+      requestedBy: staff.staffId,
+    });
   });
 });

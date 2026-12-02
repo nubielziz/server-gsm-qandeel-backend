@@ -1,8 +1,8 @@
 // Read-only lookups into tables other modules own, kept in this one file: the services a supplier service is linked to (name, code,
 // status, SLA, cost), the custom fields of a service (to map an order's inputs to the supplier's field names), whether it exists, the
 // services the sync may bring in line with their supplier (decision 042, feature 33), the category staff pick for an import
-// (decision 063; where the import puts a service without a pick is the catalog's `ServiceImporter.categoriesForGroups`) and whether a
-// service is delivered from code stock (decision 069, for the dispatch's reason).
+// (decision 063; where the import puts a service without a pick is the catalog's `ServiceImporter.categoriesForGroups`) and the two
+// flags of a service the dispatch reads: delivered from code stock (decision 069) and on clearance (decision 083).
 //
 // DEVIATION to resolve later: decision 016 wants these reads through the owning module's public service. The catalog exports no
 // service or category reader, so this file reads `services`, `service_fields` and `service_categories` with plain selects, like the
@@ -46,23 +46,32 @@ export async function liveServiceInfo(db: DbExecutor, id: number): Promise<Servi
   return row ? { ...row, archived: false } : undefined;
 }
 
+/** The flags of a service the automatic dispatch reads. */
+export interface DispatchFacts {
+  /** `services.stock_delivery` (decision 069). */
+  readonly stockDelivery: boolean;
+  /** `services.allow_below_cost`: the service is on clearance (decision 083). */
+  readonly allowBelowCost: boolean;
+}
+
 /**
- * Tells whether a service is delivered from code stock.
+ * Reads whether a service is delivered from code stock and whether it is on clearance.
  *
- * Why: decision 069: an automatic order of such a service that reaches the dispatch with no usable supplier says that staff deliver it
- * by hand (its stock was short at placement).
+ * Why: decision 069: an automatic order of a stock service that reaches the dispatch with no usable supplier says that staff deliver it
+ * by hand (its stock was short at placement). Decision 083: an order of a service on clearance was sold under the cost on purpose, so
+ * the dispatch does not refuse a link for costing more than the price charged.
  *
  * @param db the database or a transaction
  * @param id the service id
- * @returns `services.stock_delivery`; false for an unknown service
+ * @returns both flags; false for an unknown service
  */
-export async function isStockDeliveryService(db: DbExecutor, id: number): Promise<boolean> {
+export async function dispatchFactsOf(db: DbExecutor, id: number): Promise<DispatchFacts> {
   const [row] = await db
-    .select({ stockDelivery: s.services.stockDelivery })
+    .select({ stockDelivery: s.services.stockDelivery, allowBelowCost: s.services.allowBelowCost })
     .from(s.services)
     .where(eq(s.services.id, id))
     .limit(1);
-  return row?.stockDelivery ?? false;
+  return { stockDelivery: row?.stockDelivery ?? false, allowBelowCost: row?.allowBelowCost ?? false };
 }
 
 /**

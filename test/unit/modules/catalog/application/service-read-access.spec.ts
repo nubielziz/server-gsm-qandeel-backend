@@ -14,7 +14,6 @@ describe('serviceReadAccess', () => {
   it('gives an Owner everything', () => {
     expect(serviceReadAccess({ permissions: ['*'] })).toEqual({
       listing: true,
-      pricing: true,
       reasons: [...ATTENTION_REASONS],
     });
   });
@@ -22,20 +21,17 @@ describe('serviceReadAccess', () => {
   it('gives a catalog reader the supplier and floor reasons only', () => {
     expect(serviceReadAccess({ permissions: ['catalog:read', 'pricing:update'] })).toEqual({
       listing: false,
-      pricing: false,
       reasons: ['no_supplier', 'below_floor'],
     });
   });
 
-  it('opens the proposal with pricing:read and the shop page facts with storefront:read, an area wildcard included', () => {
+  it('opens the shop page facts with storefront:read, an area wildcard included; pricing:read opens nothing more (decision 083)', () => {
     expect(serviceReadAccess({ permissions: ['catalog:read', 'pricing:read'] })).toEqual({
       listing: false,
-      pricing: true,
-      reasons: ['no_supplier', 'below_floor', 'price_proposal'],
+      reasons: ['no_supplier', 'below_floor'],
     });
     expect(serviceReadAccess({ permissions: ['catalog:read', 'storefront:*'] })).toEqual({
       listing: true,
-      pricing: false,
       reasons: ['no_supplier', 'below_floor', 'publish_failed'],
     });
   });

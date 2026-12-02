@@ -7,8 +7,8 @@ import { Money } from '../../../common/money';
 const SUGGESTED_PROFIT_PERCENT = 6n;
 /** The least suggested profit, in cents. */
 const SUGGESTED_PROFIT_LEAST_CENTS = 2n;
-/** The least amount a `Money` can hold above zero: the floor of a service that costs nothing. */
-const LEAST_PRICE = Money.of('0.0001');
+/** The least amount a `Money` can hold above zero: the floor of a service that costs nothing, or that is on clearance (decision 083). */
+export const LEAST_PRICE = Money.of('0.0001');
 /** A `Money` has 4 fraction digits; 10^4 turns the integer behind it into whole units. */
 const MONEY_UNIT = 10_000n;
 
@@ -33,17 +33,40 @@ export function suggestedProfit(cost: Money): Money {
 }
 
 /**
- * The lowest price a service may be sold at: its effective cost.
+ * The lowest price a service may be sold at: its effective cost, or the least amount while the service is on clearance.
  *
  * Why: decision 081 (the owner's ruling): staff set any price they like as long as it is not a loss, so there is no minimum profit
  * and no markup the shop price must keep. A service that costs nothing still has a price above zero (a discount rule can otherwise
- * take the resolved price to zero or under it), so its floor is the least amount above zero.
+ * take the resolved price to zero or under it), so its floor is the least amount above zero. Decision 083 (clearance): while an Owner
+ * allows selling a service below its cost (`services.allow_below_cost`), the floor of every price of it (base, group, client, shop) is
+ * that least amount, so a price under the cost is saved and never lifted. The one floor rule of the system: `floorPriceSql` is its SQL
+ * twin (a test keeps them equal).
  *
  * @param effectiveCost the effective cost of the service
+ * @param allowBelowCost the service's clearance switch (`services.allow_below_cost`)
  * @returns the floor price
  */
-export function floorPrice(effectiveCost: Money): Money {
+export function floorPrice(effectiveCost: Money, allowBelowCost: boolean): Money {
+  if (allowBelowCost) return LEAST_PRICE;
   return effectiveCost.isPositive() ? effectiveCost : LEAST_PRICE;
+}
+
+/**
+ * The shop's price of one unit of a listed service before the floor: the shop price staff typed, else the effective cost.
+ *
+ * Why: decision 083 ("same price api base and let the owner set prices"): the shop sells at the API cost (the effective cost, decision
+ * 069) unless staff typed a price for the retail group; no rule makes a shop price any more. A service that costs nothing and has no
+ * typed price has no shop price, so the shop does not sell it (the publish blocks it `price_missing` / `no_cost`). The shop charges
+ * the larger of this and the floor (`retailNet` of the storefront). `RetailPrices.quotes` is the one reader that applies it; the SQL
+ * twin of "has a shop price" is `shopPricedSql` of the storefront's service reads.
+ *
+ * @param typed the shop price staff typed (the retail group's price row), or `null`
+ * @param effectiveCost the effective cost of the service
+ * @returns the typed price, else the cost when it is above zero, else `null`
+ */
+export function shopPrice(typed: Money | null, effectiveCost: Money): Money | null {
+  if (typed !== null) return typed;
+  return effectiveCost.isPositive() ? effectiveCost : null;
 }
 
 /**

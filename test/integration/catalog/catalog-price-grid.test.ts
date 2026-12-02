@@ -114,6 +114,7 @@ describe('GET /admin/services/price-grid: the row', () => {
         baseMargin: '3.7800',
         floorPrice: '13.5000',
         belowFloor: false,
+        allowBelowCost: false,
         retailPrice: '25.9900',
         retailPriceSource: 'manual',
         retailMargin: '12.4900',
@@ -229,30 +230,55 @@ describe('GET /admin/services/price-grid: the row', () => {
     ]);
   });
 
-  it('tells a typed shop price from one that follows a rule, and a service without one', async () => {
+  it('on clearance (decision 083): the floor is 0.0001, nothing is below it, and every price under the cost is charged as it is', async () => {
+    const { db, apple } = await world();
+    await serviceIn(db, apple, 'Clearance', {
+      cost: '6.0000',
+      effectiveCost: '6.0000',
+      minProfit: '0.0000',
+      allowBelowCost: true,
+    });
+    const row = (await grid(reader, '&q=Clearance')).rows[0]!;
+    expect(row).toMatchObject({
+      cost: '6.0000',
+      baseMargin: '-1.0000',
+      floorPrice: '0.0001',
+      belowFloor: false,
+      allowBelowCost: true,
+    });
+    // No group price is lifted to the cost: the base price less each group's discount (the Apple category has no rule).
+    expect(row.groupPrices.map((cell) => [cell.price, cell.margin])).toEqual([
+      ['5.0000', '-1.0000'],
+      ['4.8000', '-1.2000'],
+      ['4.6000', '-1.4000'],
+    ]);
+  });
+
+  it('tells a typed shop price from a service without one (decision 083: a shop price is only ever typed)', async () => {
     const { db, groups, apple } = await world();
     const typed = await serviceIn(db, apple, 'B typed');
-    const following = await serviceIn(db, apple, 'C following');
+    const formerlyFollowing = await serviceIn(db, apple, 'C formerly following');
     await serviceIn(db, apple, 'A none');
     await insertRetailPrice(db, typed, groups.retail, '12.5000');
-    await insertRetailPrice(db, following, groups.retail, '14.0000');
+    await insertRetailPrice(db, formerlyFollowing, groups.retail, '14.0000');
+    // A follow row of the retired rules: nothing reads it any more.
     const [rule] = await db
       .insert(s.retailPriceRules)
       .values({ scope: 'global', percent: '30.0000', rounding: 'cent', changedAt: clock.now() })
       .returning({ id: s.retailPriceRules.id });
     await db.insert(s.retailPriceFollows).values({
-      serviceId: following,
+      serviceId: formerlyFollowing,
       ruleId: rule!.id,
       appliedPrice: '14.0000',
       appliedCost: '1.0000',
       appliedAt: clock.now(),
     });
     const { rows } = await grid(reader, `&categoryId=${apple}&_sort=name`);
-    const mine = rows.filter((row) => ['A none', 'B typed', 'C following'].includes(row.name));
+    const mine = rows.filter((row) => ['A none', 'B typed', 'C formerly following'].includes(row.name));
     expect(mine.map((row) => [row.name, row.retailPrice, row.retailPriceSource, row.retailMargin])).toEqual([
       ['A none', null, null, null],
       ['B typed', '12.5000', 'manual', '11.5000'],
-      ['C following', '14.0000', 'rule', '13.0000'],
+      ['C formerly following', '14.0000', 'manual', '13.0000'],
     ]);
   });
 

@@ -12,7 +12,6 @@ import {
   BUILT_IN_EVENTS,
   CUSTOMER_MAIL_EVENT_KEYS,
   NotificationEventRegistry,
-  RETAIL_PRICES_FOLLOWED_EVENT,
   isEventKey,
 } from '@src/modules/platform/notifications/notification-events';
 
@@ -32,7 +31,6 @@ describe('the built-in events', () => {
     expect(withTelegram.map((definition) => `${definition.audience}:${definition.key}`).sort()).toEqual([
       'staff:alert.fired',
       'staff:alert.resolved',
-      'staff:retail.prices_followed',
     ]);
     // The bot's answers of the retired chat link are gone, and no module registers a Telegram event of its own.
     expect(registry.has('telegram.linked')).toBe(false);
@@ -93,22 +91,12 @@ describe('the built-in events', () => {
     expect(registry.merchantPreferenceEvents().map((definition) => definition.key)).not.toContain('alert.fired');
   });
 
-  it('register the hourly message about retail prices for the staff audience, sent by email and Telegram (feature 31)', () => {
+  it('no longer register the hourly message about retail prices: nothing sends it since the shop price rules went (decision 083)', () => {
     const registry = new NotificationEventRegistry();
-    const definition = registry.get(RETAIL_PRICES_FOLLOWED_EVENT, 'staff');
-    expect(definition).toMatchObject({
-      channels: ['email', 'telegram'],
-      transactional: true,
-      variables: ['changed', 'waiting', 'detached', 'link'],
-    });
-    expect(registry.get(RETAIL_PRICES_FOLLOWED_EVENT, 'merchant')).toBeUndefined();
-    expect(registry.get(RETAIL_PRICES_FOLLOWED_EVENT, 'customer')).toBeUndefined();
-    expect(registry.merchantPreferenceEvents().map((one) => one.key)).not.toContain(RETAIL_PRICES_FOLLOWED_EVENT);
-  });
-
-  it('sample the link of the hourly message about retail prices with the Catalog address of the shop price rules (decision 060)', () => {
-    const definition = new NotificationEventRegistry().get(RETAIL_PRICES_FOLLOWED_EVENT, 'staff');
-    expect(definition?.sample.link).toBe('https://console.example.com/catalog?view=settings&tab=shop-prices');
+    expect(registry.has('retail.prices_followed')).toBe(false);
+    for (const audience of ['staff', 'merchant', 'customer'] as const) {
+      expect(registry.get('retail.prices_followed', audience)).toBeUndefined();
+    }
   });
 
   it('register the four customer account mails as transactional email events, next to the seven console events', () => {
@@ -219,10 +207,9 @@ describe('the flags of decision 047', () => {
         'merchant:support.ticket_received',
       ].sort(),
     );
-    // The merchant's reply link is a portal page by id, and the retail message links a console page.
+    // The merchant's reply link is a portal page by id.
     const registry = booted();
     expect(registry.get('support.reply', 'merchant')?.secretLink).toBeUndefined();
-    expect(registry.get('retail.prices_followed', 'staff')?.secretLink).toBeUndefined();
   });
 
   it('marks exactly the account link mails and the notices as security mails, and the two staff-action notices as named-address events', () => {
@@ -280,12 +267,13 @@ describe('the flags of decision 047', () => {
     }
   });
 
-  it('classifies every event whose variables include a link: a secret link, or one of two named exceptions', () => {
+  it('classifies every event whose variables include a link: a secret link, or the one named exception', () => {
     // Every registration site of the application: the platform's own events, identity's, support's, the customer wallet's and the campaigns'.
     const registry = booted();
     for (const definition of [...CUSTOMER_WALLET_EVENTS, ...BROADCAST_EVENTS]) registry.register(definition);
-    // A link that is a page by id, not a credential: the merchant's support reply (a portal page) and the staff notice about followed prices.
-    const NOT_SECRET = ['merchant:support.reply', 'staff:retail.prices_followed'];
+    // A link that is a page by id, not a credential: the merchant's support reply (a portal page). The staff notice about followed
+    // prices went with the shop price rules (decision 083).
+    const NOT_SECRET = ['merchant:support.reply'];
     const withLink = registry.list().filter((definition) => definition.variables.includes('link'));
     const label = (definition: { audience: string; key: string }) => `${definition.audience}:${definition.key}`;
     expect(

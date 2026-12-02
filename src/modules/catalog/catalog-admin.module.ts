@@ -1,7 +1,7 @@
 // The admin and portal routes of the catalog module (stage 4 and 5): merchant groups, service categories, services with their
-// custom fields, option lists and group prices, client prices, pricing rules, the retail price rules (feature 31), the bulk price
-// change, the price resolver, the code inventory, the merchant catalog and the retail price changes (feature 31). Separate from CatalogModule so a test app built without a database can leave it out while
-// ClientGroupDirectory and the resolver stay available.
+// custom fields, option lists and group prices, client prices, pricing rules, the bulk price change, the price resolver, the code
+// inventory and the merchant catalog (the shop price rules are gone, decision 083). Separate from CatalogModule so a test app built
+// without a database can leave it out while ClientGroupDirectory and the resolver stay available.
 import { Module } from '@nestjs/common';
 import { BulkPriceAdminService } from './application/bulk-price-admin.service';
 import { CategoryAdminService } from './application/category-admin.service';
@@ -14,9 +14,6 @@ import { InventoryAdminService } from './application/inventory-admin.service';
 import { MerchantApiCatalog } from './application/merchant-api-catalog';
 import { PricingResolveService } from './application/pricing-resolve.service';
 import { PricingRuleAdminService } from './application/pricing-rule-admin.service';
-import { RetailFollowSteps } from './application/retail-follow-steps';
-import { RetailPriceChangesService } from './application/retail-price-changes.service';
-import { RetailPriceRuleAdminService } from './application/retail-price-rule-admin.service';
 import { ServiceAdminService } from './application/service-admin.service';
 import { ServiceOrderService } from './application/service-order.service';
 import { ServicePartsService } from './application/service-parts.service';
@@ -29,15 +26,12 @@ import { ClientPricesController } from './controllers/client-prices.controller';
 import { InventoryController } from './controllers/inventory.controller';
 import { PricingController } from './controllers/pricing.controller';
 import { PricingRulesController } from './controllers/pricing-rules.controller';
-import { RetailPriceChangesController } from './controllers/retail-price-changes.controller';
-import { RetailPriceRulesController } from './controllers/retail-price-rules.controller';
 import { ServiceGridController } from './controllers/service-grid.controller';
 import { ServicesController } from './controllers/services.controller';
 
 /**
  * Provides `/admin/client-groups`, `/admin/service-categories`, `/admin/services` (with `fields`, `options`, `group-prices`,
- * `bulk-price`, `price-grid` and `order`), `/admin/client-prices`, `/admin/pricing-rules`, `/admin/retail-price-rules` (with `preview`),
- * `/admin/retail-price-changes` (with `resolve`), `/admin/pricing/resolve`, `/admin/inventory-codes`,
+ * `bulk-price`, `price-grid` and `order`), `/admin/client-prices`, `/admin/pricing-rules`, `/admin/pricing/resolve`, `/admin/inventory-codes`,
  * `/admin/services/:id/inventory/import`, the portal's `/client/services` and `/client/prices/export`, and the merchant's catalog over
  * Dhru (`imeiservicelist`).
  *
@@ -54,8 +48,6 @@ import { ServicesController } from './controllers/services.controller';
     PricingController,
     ClientPricesController,
     PricingRulesController,
-    RetailPriceRulesController,
-    RetailPriceChangesController,
     InventoryController,
     ClientCatalogController,
   ],
@@ -71,9 +63,6 @@ import { ServicesController } from './controllers/services.controller';
     GroupPriceAdminService,
     ClientPriceAdminService,
     PricingRuleAdminService,
-    RetailPriceRuleAdminService,
-    RetailFollowSteps,
-    RetailPriceChangesService,
     BulkPriceAdminService,
     PricingResolveService,
     ClientCatalogService,

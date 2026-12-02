@@ -7,7 +7,7 @@ import { ATTENTION_REASONS, type AttentionReason } from '../domain/service-atten
 /** The permission that opens the shop-page facts of a service row. */
 export const LISTING_READ_PERMISSION = 'storefront:read';
 
-/** The permission that opens the retail pricing facts of a service row. */
+/** The permission the price grid needs (decision 063). */
 export const PRICING_READ_PERMISSION = 'pricing:read';
 
 /**
@@ -22,8 +22,6 @@ export const LISTING_FILTERS: readonly string[] = ['isListed', 'notOnShop'];
 export interface ServiceReadAccess {
   /** `storefront:read`: `listingId`, `isListed`, `shopBlocked`, `publishFailure`, the reason `publish_failed` and the filters `isListed` and `notOnShop`. */
   readonly listing: boolean;
-  /** `pricing:read`: `retailPriceRule`, `retailPriceWaiting` and the reason `price_proposal`. */
-  readonly pricing: boolean;
   /** The attention reasons the caller may see, in the order of {@link ATTENTION_REASONS}; `needsAttention` is their union. */
   readonly reasons: readonly AttentionReason[];
 }
@@ -33,18 +31,16 @@ export interface ServiceReadAccess {
  *
  * Why: decision 060: every `catalog:read` caller already sees the cost, the merchant price and the floor, and the shop price
  * through the detail's group prices, so `retailPrice` and `retailPriceSource` reach everyone. The shop page facts follow the
- * listing routes (`storefront:read`); the rule behind a price and a waiting proposal follow the retail price routes (`pricing:read`).
+ * listing routes (`storefront:read`). (The rule behind a shop price and its waiting proposal, read with `pricing:read`, went with the
+ * shop price rules, decision 083.)
  *
  * @param caller the signed-in staff member
  * @returns the parts of the row the caller may read
  */
 export function serviceReadAccess(caller: PermissionHolder): ServiceReadAccess {
   const listing = grants(caller.permissions, LISTING_READ_PERMISSION);
-  const pricing = grants(caller.permissions, PRICING_READ_PERMISSION);
-  const reasons = ATTENTION_REASONS.filter(
-    (reason) => (reason !== 'price_proposal' || pricing) && (reason !== 'publish_failed' || listing),
-  );
-  return { listing, pricing, reasons };
+  const reasons = ATTENTION_REASONS.filter((reason) => reason !== 'publish_failed' || listing);
+  return { listing, reasons };
 }
 
 /**

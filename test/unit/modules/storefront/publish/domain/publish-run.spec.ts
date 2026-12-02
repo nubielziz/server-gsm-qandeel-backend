@@ -1,11 +1,8 @@
-// Unit tests of what the workers of a publish run share (feature 31, plan 31 sections 6.2 and 6.7): which errors earn a row a second try,
-// the text a run keeps for an error, and the tally of a run switch.
+// Unit tests of what the workers of a publish run share (feature 31, plan 31 section 6.2): which errors earn a row a second try, the text a
+// run keeps for an error, and the label of its audit rows.
 import { describe, expect, it } from 'bun:test';
 import { MAX_RUN_ERROR_LENGTH } from '@src/modules/storefront/publish/domain/publish-item';
 import {
-  SWITCH_SKIP_REASONS,
-  SwitchTally,
-  cancelledRunAudit,
   isRetryableConflict,
   publishRunLabel,
   retryingConflictOnce,
@@ -104,50 +101,5 @@ describe('runErrorText', () => {
 describe('publishRunLabel', () => {
   it('names the run', () => {
     expect(publishRunLabel(41)).toBe('Publish run #41');
-  });
-});
-
-describe('SwitchTally', () => {
-  it('starts empty', () => {
-    const tally = new SwitchTally();
-    expect([tally.switched, tally.unchanged, tally.skipped()]).toEqual([0, 0, 0]);
-    expect(tally.skippedByReason()).toEqual({});
-  });
-
-  it('counts each reason, answers the count of that reason, and adds them up', () => {
-    const tally = new SwitchTally();
-    expect(tally.skip('no_price')).toBe(1);
-    expect(tally.skip('failed')).toBe(1);
-    expect(tally.skip('failed')).toBe(2);
-    expect(tally.skipped()).toBe(3);
-    expect(tally.skippedByReason()).toEqual({ no_price: 1, failed: 2 });
-  });
-
-  it('lists the reasons in their fixed order, whatever came first', () => {
-    const tally = new SwitchTally();
-    for (const reason of [...SWITCH_SKIP_REASONS].reverse()) tally.skip(reason);
-    expect(Object.keys(tally.skippedByReason())).toEqual([...SWITCH_SKIP_REASONS]);
-  });
-});
-
-describe('cancelledRunAudit', () => {
-  const counts = { published: 3, skipped: 1, refused: 2 };
-
-  it('carries the counts so far, and replacedBy only when "Check again" made the new run', () => {
-    expect(cancelledRunAudit({ total: 9 }, counts)).toEqual({
-      status: 'cancelled',
-      total: 9,
-      published: 3,
-      skipped: 1,
-      refused: 2,
-    });
-    expect(cancelledRunAudit({ total: 9 }, counts, 41)).toEqual({
-      status: 'cancelled',
-      total: 9,
-      published: 3,
-      skipped: 1,
-      refused: 2,
-      replacedBy: 41,
-    });
   });
 });

@@ -118,21 +118,20 @@
       "module": "catalog",
       "name": "Catalog & pricing",
       "domain": "B",
-      "rows": 31,
-      "endpoints": 53,
+      "rows": 24,
+      "endpoints": 46,
       "bySurface": {
         "dhru": 1,
         "v1": 2,
         "client": 3,
-        "admin": 47
+        "admin": 40
       },
-      "frontendCalled": 42,
+      "frontendCalled": 35,
       "stages": [
         4,
         5,
         7,
         14,
-        31,
         47,
         78
       ],
@@ -283,13 +282,13 @@
       "module": "storefront",
       "name": "Storefront & content",
       "domain": "H",
-      "rows": 40,
-      "endpoints": 51,
+      "rows": 31,
+      "endpoints": 42,
       "bySurface": {
         "store": 13,
-        "admin": 38
+        "admin": 29
       },
-      "frontendCalled": 37,
+      "frontendCalled": 28,
       "stages": [
         14,
         15,
@@ -298,7 +297,6 @@
         22,
         29,
         30,
-        31,
         80
       ],
       "tables": 4,

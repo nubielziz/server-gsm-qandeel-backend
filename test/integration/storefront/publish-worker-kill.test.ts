@@ -1,15 +1,18 @@
-// A worker killed in the middle of a bulk publish (feature 31, plan 31 section 6.5, "a worker that dies"): the real worker process, killed
-// with SIGKILL while it publishes a run, leaves every row whole (a result and its listing, or neither), and a resume finishes the run with
-// one listing per service. Real Postgres and Redis, a real `bun src/worker.ts`; the waits are polls for the effect.
+// A worker killed in the middle of a publish run (feature 31, plan 31 section 6.5, "a worker that dies"; decision 083): the real worker
+// process, killed with SIGKILL while it publishes an automatic run, leaves every row whole (a result and its listing, or neither), and the
+// take-up of the lost-work reconcile (`requeueStalledApply`, then the next claim) finishes the run with one listing per service. Real
+// Postgres and Redis, a real `bun src/worker.ts`; the waits are polls for the effect.
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
-import { schema as s } from '@src/infra/db';
+import { DbService, schema as s } from '@src/infra/db';
 import { RedisService } from '@src/infra/redis';
+import { ShopHandOver } from '@src/modules/catalog';
 import { PublishPreparer } from '@src/modules/storefront/publish/application/publish-preparer';
 import { PublishRunner } from '@src/modules/storefront/publish/application/publish-runner';
-import { STALLED_ERROR } from '@src/modules/storefront/publish/domain/publish-item';
+import { PUBLISH_STALE_MS } from '@src/modules/storefront/publish/domain/publish-item';
+import { requeueStalledApply } from '@src/modules/storefront/publish/infra/publish.repository';
 import { type AdminApi, adminWith } from '../../support/admin-api';
 import { type TestApp, createTestApp } from '../../support/app';
 import { clearIdentityCaches } from '../../support/auth';
@@ -81,22 +84,14 @@ const runRow = async (runId: number) =>
   (await db.select().from(s.listingPublishRuns).where(eq(s.listingPublishRuns.id, runId)))[0]!;
 
 describe('a worker killed while it publishes a run', () => {
-  it('leaves whole rows behind, and a resume publishes the rest once', async () => {
+  it('leaves whole rows behind, and the take-up of the reconcile publishes the rest once', async () => {
     // Every clock of this test is the real one until the kill; the staff clock then moves past the five minutes of a stall.
     clock.set(new Date().toISOString());
     await insertUsd(db);
     await insertDemoGroups(db);
-    expect(
-      (
-        await admin.post('/admin/retail-price-rules', {
-          scope: 'type',
-          serviceType: 'imei',
-          percent: '30',
-          rounding: 'ends_99',
-        })
-      ).status,
-    ).toBe(201);
+    // No shop price rule (decision 083): the services go on the shop at their cost.
     const categoryId = await insertCategory(db, { name: 'Carrier unlock' });
+    const serviceIds: number[] = [];
     for (let i = 1; i <= SERVICES; i += 1) {
       const id = await insertService(db, categoryId, {
         name: `Apple iPhone ${i} Activation Lock Remove`,
@@ -105,12 +100,17 @@ describe('a worker killed while it publishes a run', () => {
         effectiveCost: '10.0000',
       });
       await insertSupplierLink(db, id);
+      serviceIds.push(id);
     }
-    const created = await admin.post('/admin/publish-runs', { scope: { kind: 'all' } });
-    expect(created.status).toBe(202);
-    const runId = created.body.id as number;
-    expect(await t.app.get(PublishPreparer, { strict: false }).run(runId)).toBe('draft');
-    expect((await admin.post(`/admin/publish-runs/${runId}/apply`, {})).status).toBe(202);
+    // The hand-over of an import (decision 083): one automatic run and its prepare event, then the preparation queues the apply.
+    await t.app
+      .get(DbService)
+      .runInTransaction(({ tx }) =>
+        t.app.get(ShopHandOver, { strict: false }).servicesAdded(tx, { serviceIds, staffId: admin.staffId }),
+      );
+    const [made] = await db.select({ id: s.listingPublishRuns.id }).from(s.listingPublishRuns);
+    const runId = made!.id;
+    expect(await t.app.get(PublishPreparer, { strict: false }).run(runId)).toBe('queued');
 
     const child = await startWorker();
     const done = await eventually(async () => {
@@ -132,13 +132,12 @@ describe('a worker killed while it publishes a run', () => {
     expect(published.every((item) => item.listingId !== null)).toBe(true);
     expect(await runRow(runId)).toMatchObject({ status: 'running', attempt: 1 });
 
-    // Five minutes later the run reads failed, and staff resume it.
+    // Five minutes without a heartbeat: the reconcile's take-up queues the run again, and the next claim finishes it.
     clock.set(new Date(Date.now() + 6 * MINUTE).toISOString());
-    expect((await admin.get(`/admin/publish-runs/${runId}`)).body).toMatchObject({
-      status: 'failed',
-      error: STALLED_ERROR,
-    });
-    expect((await admin.post(`/admin/publish-runs/${runId}/apply`, {})).status).toBe(202);
+    const staleBefore = new Date(clock.nowMs() - PUBLISH_STALE_MS);
+    expect(await t.app.get(DbService).runInTransaction(({ tx }) => requeueStalledApply(tx, runId, staleBefore))).toBe(
+      true,
+    );
     expect(await t.app.get(PublishRunner, { strict: false }).run(runId)).toBe('succeeded');
 
     const final = await itemsOf(runId);

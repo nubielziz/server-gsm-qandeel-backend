@@ -1,7 +1,7 @@
 // Drizzle queries of the service routes on `services` and the parts of a service (`service_fields`, `service_options`,
 // `service_group_prices`): the list and the single row with the figures worked out in SQL, the locks and writes, the stored order
 // of services (decision 063) and the pricing-rule switches of the archive and delete paths (one service, or a whole group: decision 082).
-import { and, asc, eq, gt, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import type { ListSort, ParsedListQuery } from '../../../common/contract';
 import { type DbExecutor, type ListColumns, listOrderBy, listWhere } from '../../../infra/db';
 import {
@@ -674,6 +674,52 @@ export async function replaceGroupPriceRows(
     .values(rows.map((row) => ({ ...row, serviceId })))
     .returning();
   return saved.sort((a, b) => a.groupId - b.groupId);
+}
+
+/**
+ * Raises the fixed group prices of a service that are under a floor to that floor, except the prices of one group.
+ *
+ * Why: decision 083: turning a service's clearance off raises, in the same transaction, every stored price under its cost to the cost.
+ * The retail group's row is the typed shop price, which only `RetailPrices.set` and the group price page write (decision 040), so the
+ * caller leaves it out here and raises it through `RetailPrices.set`.
+ *
+ * Lock order: the caller holds the service row; the price rows are locked in id order before the update.
+ *
+ * @param db the transaction (the service row is locked)
+ * @param serviceId the service
+ * @param floor the floor to raise to (4-decimal money text)
+ * @param exceptGroupId the group whose row is left alone (the retail group), or `undefined`
+ * @returns the raised rows with the price each had before, in group id order
+ */
+export async function raiseGroupPricesUnder(
+  db: DbExecutor,
+  serviceId: number,
+  floor: string,
+  exceptGroupId: number | undefined,
+): Promise<Array<{ readonly groupId: number; readonly before: string }>> {
+  const under = await db
+    .select({ id: serviceGroupPrices.id, groupId: serviceGroupPrices.groupId, before: serviceGroupPrices.price })
+    .from(serviceGroupPrices)
+    .where(
+      and(
+        eq(serviceGroupPrices.serviceId, serviceId),
+        lt(serviceGroupPrices.price, floor),
+        exceptGroupId === undefined ? undefined : ne(serviceGroupPrices.groupId, exceptGroupId),
+      ),
+    )
+    .orderBy(asc(serviceGroupPrices.id))
+    .for('update');
+  if (under.length === 0) return [];
+  await db
+    .update(serviceGroupPrices)
+    .set({ price: floor })
+    .where(
+      inArray(
+        serviceGroupPrices.id,
+        under.map((row) => row.id),
+      ),
+    );
+  return under.map(({ groupId, before }) => ({ groupId, before })).sort((a, b) => a.groupId - b.groupId);
 }
 
 /** A stored field pattern with the service it belongs to (the review of decision 051). */

@@ -4,10 +4,10 @@ import type { Money } from '../../../common/money';
 import type { PriceResolution } from './price-resolution';
 
 /**
- * Where a shop price comes from on the grid: a rule worked it out (`rule`), or a person typed it (`manual`). The words of the service
- * rows (decision 060) and of the retail pricing: one word for one fact on every wire.
+ * Where a shop price comes from on the grid: a person typed it (`manual`); decision 083 retired the rule prices, so a shop price is never
+ * anything else (no typed price: the source is `null` and the shop sells at the cost). The words of the service rows (decision 060).
  */
-export type GridRetailSource = 'rule' | 'manual';
+export type GridRetailSource = 'manual';
 
 /** What the grid reads of a service row (the list's own figures: the same SQL, the same floor). */
 export interface GridService {
@@ -26,6 +26,8 @@ export interface GridService {
   readonly basePrice: Money;
   readonly floorPrice: Money;
   readonly belowFloor: boolean;
+  /** Clearance (decision 083): the floor is the least amount and a price under the cost is allowed. */
+  readonly allowBelowCost: boolean;
 }
 
 /** The shop price of a service as the retail pricing reads it (`manual` is a typed price). */
@@ -74,6 +76,7 @@ export interface PriceGridRow {
   readonly baseMargin: string | null;
   readonly floorPrice: string;
   readonly belowFloor: boolean;
+  readonly allowBelowCost: boolean;
   readonly retailPrice: string | null;
   readonly retailPriceSource: GridRetailSource | null;
   readonly retailMargin: string | null;
@@ -131,6 +134,7 @@ export function gridRow(input: GridRowInput): PriceGridRow {
     baseMargin: marginOver(service.basePrice, service.effectiveCost)?.toWire() ?? null,
     floorPrice: service.floorPrice.toWire(),
     belowFloor: service.belowFloor,
+    allowBelowCost: service.allowBelowCost,
     retailPrice: retail.price?.toWire() ?? null,
     retailPriceSource: retail.price === null ? null : retail.source,
     retailMargin: retail.price === null ? null : (marginOver(retail.price, service.effectiveCost)?.toWire() ?? null),

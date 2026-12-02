@@ -1,10 +1,9 @@
-// The statements of the bulk publish's run engine on its two tables (feature 31, plan 31 sections 5.2, 6.2, 6.5 and 6.7): the claims of
-// an apply and of a run switch, every write a worker makes (each requires the number its claim returned), and the guarded moves the
-// routes make under the run row lock. Lock order, everywhere: the service row, the run row, the item row, the listing rows. Feature 31,
-// slice B4a adds the statements of the draft: the insert of a run and of its rows, the claim and the guarded writes of the preparing
-// worker, and the copy of a run's rows. Slice B4b adds the statements of the draft's edits (the run row `FOR SHARE`, the bulk writes) and
-// the close of a run that stalled.
-import { and, asc, eq, gt, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+// The statements of the publish run engine on its two tables (feature 31, plan 31 sections 6.1, 6.2 and 6.5; decision 083): the insert
+// of an automatic run and of its rows, the claim and the guarded writes of the preparing worker, the claim of an apply and every write its
+// worker makes (each requires the number its claim returned), and the reads of the lost-work reconcile. Lock order, everywhere: the
+// service row, the run row, the item row, the listing rows. Decision 083 removed the staff routes, so nothing here edits, cancels,
+// resumes, copies or switches a run; the reconcile takes up or gives up automatic runs only.
+import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../../../infra/db';
 import {
   type ListingPublishItem,
@@ -12,18 +11,25 @@ import {
   type NewListingPublishItem,
   type NewListingPublishRun,
   type PublishItemResult,
-  type PublishItemState,
   type PublishRunStatus,
   listingPublishItems as items,
   listingPublishRuns as runs,
 } from '../../db/schema';
 import type { DraftRow } from '../domain/publish-draft';
+import { REVIEW_FLAGS, RUN_STOPPED_DETAIL } from '../domain/publish-item';
 
 /** A worker of a run: the run, and the number its claim returned. Every write of the worker requires both. */
 export interface RunWorker {
   readonly runId: number;
   /** `listing_publish_runs.attempt` as the worker's claim left it. */
   readonly attempt: number;
+}
+
+/** The worker that prepares a run: the run, and the claim time its claim wrote. Every write of the worker requires both. */
+export interface PrepareWorker {
+  readonly runId: number;
+  /** `listing_publish_runs.prepare_claimed_at` as the worker's claim wrote it. */
+  readonly claimedAt: Date;
 }
 
 /** What a worker reads of its run under the run row lock. */
@@ -38,11 +44,6 @@ export interface HeldRun {
 export interface PendingItem {
   readonly id: number;
   readonly serviceId: number;
-}
-
-/** A row of a run that published a listing. */
-export interface PublishedItem extends PendingItem {
-  readonly listingId: number;
 }
 
 /** What a row ended as. */
@@ -73,29 +74,29 @@ export interface ApplyClosing {
   readonly now: Date;
 }
 
-/** What the close of a run switch writes. */
-export interface SwitchClosing {
-  readonly status: 'done' | 'failed';
-  readonly error: string | null;
-  readonly switched: number;
-  readonly skipped: number;
-  readonly now: Date;
-}
-
 /** The apply of this worker is still the run's: the guard of every write it makes. */
 const isApplyOf = (worker: RunWorker) =>
   and(eq(runs.id, worker.runId), eq(runs.status, 'running'), eq(runs.attempt, worker.attempt));
 
-/** The run switch of this worker is still the run's. */
-const isSwitchOf = (worker: RunWorker) =>
-  and(eq(runs.id, worker.runId), eq(runs.switchStatus, 'running'), eq(runs.attempt, worker.attempt));
+/**
+ * The preparation of this worker is still the run's: the guard of every write it makes. A preparation the lost-work reconcile took up
+ * had its claim cleared and claimed again with a later time, so a worker that only slept finds no row.
+ */
+const isPrepareOf = (worker: PrepareWorker) =>
+  and(
+    eq(runs.id, worker.runId),
+    eq(runs.status, 'preparing'),
+    sql`${runs.prepareClaimedAt} = ${worker.claimedAt.toISOString()}::timestamptz`,
+  );
+
+/** The heartbeat of a claimed run is older than `staleBefore`: its worker stopped. */
+const staleSince = (staleBefore: Date) => sql`${runs.heartbeatAt} < ${staleBefore.toISOString()}::timestamptz`;
 
 /**
  * Claims a queued run for this worker: `running`, and the next `attempt`.
  *
- * Why: plan 31 section 6.2 step 1. A publish run keeps its id across a resume (its rows hold the edits and the results), so the claim
- * counts: a worker that was only slow and wakes up after staff pressed Continue finds that its number is no longer the row's. Two
- * deliveries of the job meet here, and one finds no `queued` row.
+ * Why: plan 31 section 6.2 step 1: the claim counts, so a worker whose number is no longer the row's writes nothing. Two deliveries of
+ * the job (the lost-work reconcile asks again, decision 055) meet here, and one finds no `queued` row.
  *
  * Side effects: updates the run.
  *
@@ -121,15 +122,15 @@ export async function claimApply(db: DbExecutor, runId: number, now: Date): Prom
 /**
  * Takes the run row `FOR SHARE`, when the apply is still this worker's.
  *
- * Why: plan 31 sections 6.2 and 6.5: every row transaction of the worker holds it from here to its commit. A cancel or a resume takes the
- * row `FOR UPDATE`, so it waits for the row in flight, and whoever claims the run next never finds that row without its result. Under
- * read committed a row changed while this waited is judged again in its new version, so a cancel or a claim that just committed is seen.
+ * Why: plan 31 sections 6.2 and 6.5: every row transaction of the worker holds it from here to its commit. The close takes the row
+ * `FOR UPDATE`, so it waits for the row in flight and never counts the rows while one is changing. Under read committed a row changed
+ * while this waited is judged again in its new version, so a claim that just committed is seen.
  *
  * Side effects: a row lock until the end of the transaction.
  *
  * @param tx the transaction (it holds the service row, when it has one)
  * @param worker the worker
- * @returns what the worker needs of the run, or `undefined` when the run was cancelled, closed or claimed again: the worker stops
+ * @returns what the worker needs of the run, or `undefined` when the run was closed or claimed again: the worker stops
  */
 export async function holdApply(tx: DbExecutor, worker: RunWorker): Promise<HeldRun | undefined> {
   const [row] = await tx
@@ -177,8 +178,8 @@ export async function beatApply(db: DbExecutor, worker: RunWorker, now: Date): P
 /**
  * Closes this worker's apply.
  *
- * Why: plan 31 section 6.2 step 5: `succeeded` or `failed`, with the counters from the rows. No row: a cancel, a stalled close or a
- * newer claim came first, and the worker writes nothing else. A `succeeded` close with no error of its own leaves `error` as it is, so a
+ * Why: plan 31 section 6.2 step 5: `succeeded` or `failed`, with the counters from the rows. No row: a newer claim came first, and the
+ * worker writes nothing else. A `succeeded` close with no error of its own leaves `error` as it is, so a
  * run that took only the first services of its scope still says so after it published them.
  *
  * Side effects: updates the run.
@@ -212,10 +213,12 @@ export async function closeApply(
 }
 
 /**
- * Gives every row that is left out its result.
+ * Gives every row that is left out its result: `skipped`, with its blocking reason, else the first flag that needs a person.
  *
- * Why: plan 31 section 6.2 step 2: a row nobody ticked is `skipped` with its blocking reason, or `left_out`; nothing is tried for it.
- * Rows that already have a result keep it, so a resume repeats this harmlessly.
+ * Why: plan 31 section 6.2 step 2 and decision 083 ("publish what you can and let the owner fix the error"): a row that is not ticked is
+ * not tried, and it ends with a result and a reason, which the service's `publishFailure` shows. The reason is `leftOutReason` of the
+ * domain in SQL: the blocking reason, else the first of `REVIEW_FLAGS` the row holds, else `left_out` (a row of an older run that staff
+ * unticked). Rows that already have a result keep it, so a second claim repeats this harmlessly.
  *
  * Side effects: updates `listing_publish_items`.
  *
@@ -225,9 +228,17 @@ export async function closeApply(
  * @returns how many rows it marked
  */
 export async function skipLeftOutItems(tx: DbExecutor, runId: number, now: Date): Promise<number> {
+  // The flags are a closed list of letters, digits and underscores, so the array literal needs no escaping.
+  const reviewFlags = `{${REVIEW_FLAGS.join(',')}}`;
+  const firstReviewFlag = sql`(select h.flag from unnest(${reviewFlags}::text[]) with ordinality as h(flag, at)
+    where h.flag = any(${items.flags}) order by h.at limit 1)`;
   const rows = await tx
     .update(items)
-    .set({ result: 'skipped', resultReason: sql`coalesce(${items.blockedReason}, 'left_out')`, finishedAt: now })
+    .set({
+      result: 'skipped',
+      resultReason: sql`coalesce(${items.blockedReason}, ${firstReviewFlag}, 'left_out')`,
+      finishedAt: now,
+    })
     .where(and(eq(items.runId, runId), isNull(items.result), eq(items.included, false)))
     .returning({ id: items.id });
   return rows.length;
@@ -339,144 +350,14 @@ export async function countItemResults(db: DbExecutor, runId: number): Promise<I
 }
 
 /**
- * Claims a queued run switch for this worker: `running`, and the next `attempt`.
+ * Locks a run row for the lost-work reconcile (decision 055).
  *
- * Why: plan 31 section 6.7 step 1. The target is part of the guard, so a job of an older press finds nothing once a newer press asked
- * for the other target. The claim raises the counter an apply raises too, so it stops any worker still on the run.
- *
- * Side effects: updates the run.
- *
- * @param db the database
- * @param runId the run
- * @param listed the target of the job
- * @param now the clock's time (the heartbeat)
- * @returns the claimed run (`attempt` is this worker's number), or `undefined` when no such switch is queued
- */
-export async function claimSwitch(
-  db: DbExecutor,
-  runId: number,
-  listed: boolean,
-  now: Date,
-): Promise<ListingPublishRun | undefined> {
-  const [row] = await db
-    .update(runs)
-    .set({ switchStatus: 'running', attempt: sql`${runs.attempt} + 1`, heartbeatAt: now })
-    .where(and(eq(runs.id, runId), eq(runs.switchStatus, 'queued'), eq(runs.switchListed, listed)))
-    .returning();
-  return row;
-}
-
-/**
- * Takes the run row `FOR SHARE`, when the run switch is still this worker's.
- *
- * Why: plan 31 section 6.7 step 2: the check of every row of the switch, after the service row and before the listing.
+ * Why: plan 31 section 6.5: every row transaction of a worker holds this row `FOR SHARE`, so the lock waits for the row in flight, and the
+ * reconcile judges the run's wait again under it before it asks for a job.
  *
  * Side effects: a row lock until the end of the transaction.
  *
- * @param tx the row's transaction
- * @param worker the worker
- * @returns false when the switch is no longer this worker's: it stops
- */
-export async function holdSwitch(tx: DbExecutor, worker: RunWorker): Promise<boolean> {
-  const rows = await tx.select({ id: runs.id }).from(runs).where(isSwitchOf(worker)).for('share');
-  return rows.length > 0;
-}
-
-/**
- * Reads the next rows of a run that published a listing.
- *
- * Why: plan 31 section 6.7 step 2: the run switch touches what the run published and nothing else.
- *
- * @param db the database
- * @param runId the run
- * @param afterId the last row this worker handled, or 0
- * @param limit the size of a chunk
- * @returns the rows in id order
- */
-export async function publishedItems(
-  db: DbExecutor,
-  runId: number,
-  afterId: number,
-  limit: number,
-): Promise<PublishedItem[]> {
-  const rows = await db
-    .select({ id: items.id, serviceId: items.serviceId, listingId: items.listingId })
-    .from(items)
-    .where(
-      and(eq(items.runId, runId), eq(items.result, 'published'), isNotNull(items.listingId), gt(items.id, afterId)),
-    )
-    .orderBy(asc(items.id))
-    .limit(limit);
-  return rows.map((row) => ({ id: row.id, serviceId: row.serviceId, listingId: row.listingId! }));
-}
-
-/**
- * Moves the heartbeat of this worker's run switch, with its two counters.
- *
- * Why: plan 31 section 6.7 step 2: the console shows the progress of a switch from these columns.
- *
- * Side effects: updates the run.
- *
- * @param db the database
- * @param worker the worker
- * @param counts the listings switched and skipped so far
- * @param now the clock's time
- * @returns false when the switch is no longer this worker's: it stops
- */
-export async function beatSwitch(
-  db: DbExecutor,
-  worker: RunWorker,
-  counts: { readonly switched: number; readonly skipped: number },
-  now: Date,
-): Promise<boolean> {
-  const rows = await db
-    .update(runs)
-    .set({ switchedCount: counts.switched, switchSkippedCount: counts.skipped, heartbeatAt: now })
-    .where(isSwitchOf(worker))
-    .returning({ id: runs.id });
-  return rows.length > 0;
-}
-
-/**
- * Closes this worker's run switch.
- *
- * Why: plan 31 section 6.7 step 3.
- *
- * Side effects: updates the run.
- *
- * @param tx the close's transaction
- * @param worker the worker
- * @param closing the status, the error and the counters
- * @returns the run, or `undefined` when the switch is no longer this worker's
- */
-export async function closeSwitch(
-  tx: DbExecutor,
-  worker: RunWorker,
-  closing: SwitchClosing,
-): Promise<ListingPublishRun | undefined> {
-  const [row] = await tx
-    .update(runs)
-    .set({
-      switchStatus: closing.status,
-      switchError: closing.error,
-      switchedCount: closing.switched,
-      switchSkippedCount: closing.skipped,
-      heartbeatAt: closing.now,
-    })
-    .where(isSwitchOf(worker))
-    .returning();
-  return row;
-}
-
-/**
- * Locks a run row for a move that a route decides: apply, cancel, the run switch, "Check again".
- *
- * Why: plan 31 sections 5.2 and 6.5: every row transaction of a worker holds this row `FOR SHARE`, so the lock waits for the row in
- * flight and no worker is inside a row while the move runs.
- *
- * Side effects: a row lock until the end of the transaction.
- *
- * @param tx the route's transaction
+ * @param tx the reconcile's transaction
  * @param runId the run
  * @returns the run, or `undefined` when it does not exist
  */
@@ -486,222 +367,101 @@ export async function lockRun(tx: DbExecutor, runId: number): Promise<ListingPub
 }
 
 /**
- * Lists the runs that wait for a job: a preparation nobody claimed, an apply that is queued, or a run switch that is queued.
+ * Lists the runs that wait for a job: a preparation nobody claimed, an apply that is queued, and an automatic preparation or apply whose
+ * worker stopped (claimed, with no heartbeat since `staleBefore`).
  *
- * Why: decision 055: the lost-work reconcile asks again for the job of a run whose job was lost; every job claims with a guarded update,
- * so a second job of the same run does nothing.
+ * Why: decisions 055 and 083: the lost-work reconcile asks again for the job of a run whose job was lost, and takes up an automatic run
+ * whose worker died (no route resumes a run any more); every job claims with a guarded update, so a second job of the same run does
+ * nothing. A run staff made by hand on the old screens is never taken up: nobody asked for it again (migration `_shop_cost_prices` also
+ * cancelled every one of them that was unfinished).
  *
  * @param db the database or a transaction
  * @param limit the most runs returned
+ * @param staleBefore a claimed run whose heartbeat is older than this has no worker
  * @returns the runs, by id
  */
-export async function runsAwaitingJobs(db: DbExecutor, limit: number): Promise<ListingPublishRun[]> {
+export async function runsAwaitingJobs(db: DbExecutor, limit: number, staleBefore: Date): Promise<ListingPublishRun[]> {
+  const stale = staleSince(staleBefore);
   return db
     .select()
     .from(runs)
     .where(
-      sql`(${runs.status} = 'preparing' and ${runs.prepareClaimedAt} is null) or ${runs.status} = 'queued' or ${runs.switchStatus} = 'queued'`,
+      sql`(${runs.status} = 'preparing' and (${runs.prepareClaimedAt} is null or (${runs.auto} and ${stale})))
+        or ${runs.status} = 'queued' or (${runs.status} = 'running' and ${runs.auto} and ${stale})`,
     )
     .orderBy(asc(runs.id))
     .limit(limit);
 }
 
 /**
- * Moves a run to `queued`: the first apply of a draft, or a resume.
+ * Takes up a preparation whose worker stopped: the claim is cleared and the rows it wrote are deleted, so the next job prepares the run
+ * from its scope again.
  *
- * Why: plan 31 section 5.2: a draft that was never prepared is never applied, whatever the caller checked; a run that is finished for
- * good is not moved. `finished_at` of an earlier attempt is cleared, because the run is live again; so is the `error` of a run that failed
- * (any other run can hold only the note of a scope that was cut, which stays).
+ * Why: decision 083: no route prepares a run again, so the lost-work reconcile does it; guarded on a claimed automatic `preparing` run
+ * with no heartbeat since `staleBefore`, so a live worker (whose heartbeat moves after every page) is never taken over and a run staff
+ * made by hand never resumes. A worker that only slept that long may still insert a page of rows; the next preparation writes every row
+ * of the run again, and the old worker's beat and close are guarded on its own claim, so it stops at its next step.
  *
- * Side effects: updates the run.
+ * Side effects: updates the run; deletes its `listing_publish_items`.
  *
- * @param tx the route's transaction, holding the run row ({@link lockRun})
+ * @param tx the reconcile's transaction, holding the run row ({@link lockRun})
  * @param runId the run
- * @param options the clock's time and, when staff sent it, how the run publishes
- * @returns the queued run, or `undefined` when the move is not allowed
+ * @param staleBefore the heartbeat a stopped worker left is older than this
+ * @returns false when the run is not a stalled preparation
  */
-export async function moveRunToQueued(
-  tx: DbExecutor,
-  runId: number,
-  options: { readonly now: Date; readonly listed?: boolean },
-): Promise<ListingPublishRun | undefined> {
-  const [row] = await tx
+export async function releaseStalledPrepare(tx: DbExecutor, runId: number, staleBefore: Date): Promise<boolean> {
+  const rows = await tx
     .update(runs)
-    .set({
-      status: 'queued',
-      heartbeatAt: options.now,
-      // A failed run's `error` is why it failed, and a resume clears it. Any other run can hold only the note of a scope cut at the most a
-      // run takes (plan 31 section 6.1 step 2), which stays with the run.
-      error: sql`case when ${runs.status} = 'failed' then null else ${runs.error} end`,
-      finishedAt: null,
-      ...(options.listed === undefined ? {} : { listed: options.listed }),
-    })
+    .set({ prepareClaimedAt: null })
     .where(
       and(
         eq(runs.id, runId),
-        inArray(runs.status, ['draft', 'failed', 'queued', 'running']),
-        isNotNull(runs.preparedAt),
+        eq(runs.status, 'preparing'),
+        eq(runs.auto, true),
+        isNotNull(runs.prepareClaimedAt),
+        staleSince(staleBefore),
       ),
     )
-    .returning();
-  return row;
+    .returning({ id: runs.id });
+  if (rows.length === 0) return false;
+  await tx.delete(items).where(eq(items.runId, runId));
+  return true;
 }
 
 /**
- * Closes a run switch that is still `queued` or `running`, as `failed`.
+ * Takes up an apply whose worker stopped: the run goes back to `queued`, so the next job claims it with the next `attempt`.
  *
- * Why: plan 31 sections 5.2 and 6.7: a run and its switch share one heartbeat, so the resume that writes it would make a switch that
- * stalled read alive again (a false `409` after the run closes), and the switch's late job could still claim the run and stop the resumed
- * apply. Closed here, the job finds nothing to claim and a worker that wakes up fails its own guard. A switch that is `done` or `failed`
- * keeps what it says.
+ * Why: decision 083: no route resumes a run any more, so the lost-work reconcile does it; guarded on an automatic `running` run with no
+ * heartbeat since `staleBefore` (a run staff made by hand never resumes). The rows with a result keep it (a row `refused: failed` included: it ended with its reason); the rest are
+ * published by the next worker. A worker that only slept fails its own guard at its next row, because the claim raises `attempt`.
  *
  * Side effects: updates the run.
  *
- * @param tx the route's transaction, holding the run row ({@link lockRun})
+ * @param tx the reconcile's transaction, holding the run row ({@link lockRun})
  * @param runId the run
- * @param error the text staff read (`SWITCH_STALLED_ERROR`)
- * @returns false when no switch was open
+ * @param staleBefore the heartbeat a stopped worker left is older than this
+ * @returns false when the run is not a stalled apply
  */
-export async function closeStalledSwitch(tx: DbExecutor, runId: number, error: string): Promise<boolean> {
+export async function requeueStalledApply(tx: DbExecutor, runId: number, staleBefore: Date): Promise<boolean> {
   const rows = await tx
     .update(runs)
-    .set({ switchStatus: 'failed', switchError: error })
-    .where(and(eq(runs.id, runId), inArray(runs.switchStatus, ['queued', 'running'])))
+    .set({ status: 'queued' })
+    .where(and(eq(runs.id, runId), eq(runs.status, 'running'), eq(runs.auto, true), staleSince(staleBefore)))
     .returning({ id: runs.id });
   return rows.length > 0;
 }
 
 /**
- * Sets the rows that failed unexpectedly back to no result, so a resume tries them again.
- *
- * Why: plan 31 sections 5.2 and 6.2: this runs under the run row lock, where no worker can be inside a row, so it needs no other guard
- * and cannot race a claim. Every other result stays.
- *
- * Side effects: updates `listing_publish_items`.
- *
- * @param tx the route's transaction, holding the run row ({@link lockRun})
- * @param runId the run
- * @returns how many rows were reset
- */
-export async function reopenFailedItems(tx: DbExecutor, runId: number): Promise<number> {
-  const rows = await tx
-    .update(items)
-    .set({ result: null, resultReason: null, resultDetail: null, finishedAt: null })
-    .where(and(eq(items.runId, runId), eq(items.result, 'refused'), eq(items.resultReason, 'failed')))
-    .returning({ id: items.id });
-  return rows.length;
-}
-
-/**
- * Cancels a run that is not finished, with the counters from its rows.
- *
- * Why: plan 31 section 5.2: rows already published stay published; the worker stops before its next row, because the status no longer
- * matches its guard.
- *
- * Side effects: updates the run.
- *
- * @param tx the route's transaction, holding the run row ({@link lockRun})
- * @param runId the run
- * @param counts the rows by result, read under that lock
- * @param now the clock's time (`finished_at`)
- * @param replacedBy the run "Check again" made from this draft (plan 31 section 5.2), stored with the cancel; "Prepare again" repoints it when that run died before its preview was ready
- * @returns the cancelled run, or `undefined` when it was finished
- */
-export async function cancelRunRow(
-  tx: DbExecutor,
-  runId: number,
-  counts: ItemResultCounts,
-  now: Date,
-  replacedBy?: number,
-): Promise<ListingPublishRun | undefined> {
-  const [row] = await tx
-    .update(runs)
-    .set({
-      status: 'cancelled',
-      publishedCount: counts.published,
-      skippedCount: counts.skipped,
-      refusedCount: counts.refused,
-      finishedAt: now,
-      heartbeatAt: now,
-      ...(replacedBy === undefined ? {} : { replacedByRunId: replacedBy }),
-    })
-    .where(and(eq(runs.id, runId), inArray(runs.status, ['preparing', 'draft', 'queued', 'running'])))
-    .returning();
-  return row;
-}
-
-/**
- * Moves the link of a replaced draft to the run that now carries its rows.
- *
- * Why: plan 31 sections 5.2 and 7.2: when the run "Check again" made died before its preview was ready, "Prepare again" copies the old
- * draft once more, and the draft must lead to the run that holds its edits. The draft stays `cancelled`: nothing else of it changes.
- *
- * Side effects: updates the run.
- *
- * @param tx the route's transaction, holding the run row ({@link lockRun})
- * @param runId the replaced draft
- * @param replacedBy the new run
- * @returns the run, or `undefined` when it is not a replaced draft
- */
-export async function repointReplacedRun(
-  tx: DbExecutor,
-  runId: number,
-  replacedBy: number,
-): Promise<ListingPublishRun | undefined> {
-  const [row] = await tx
-    .update(runs)
-    .set({ replacedByRunId: replacedBy })
-    .where(and(eq(runs.id, runId), eq(runs.status, 'cancelled'), isNotNull(runs.replacedByRunId)))
-    .returning();
-  return row;
-}
-
-/**
- * Queues a run switch of a finished run.
- *
- * Why: plan 31 section 5.2: the target is stored in `listed` too, so a later Continue follows the last choice; the counters are those
- * of the last switch, so they start again.
- *
- * Side effects: updates the run.
- *
- * @param tx the route's transaction, holding the run row ({@link lockRun})
- * @param runId the run
- * @param listed the target
- * @param now the clock's time (the heartbeat)
- * @returns the run, or `undefined` when it is not finished
- */
-export async function queueRunSwitch(
-  tx: DbExecutor,
-  runId: number,
-  listed: boolean,
-  now: Date,
-): Promise<ListingPublishRun | undefined> {
-  const [row] = await tx
-    .update(runs)
-    .set({
-      switchStatus: 'queued',
-      switchListed: listed,
-      listed,
-      switchedCount: 0,
-      switchSkippedCount: 0,
-      switchError: null,
-      heartbeatAt: now,
-    })
-    .where(and(eq(runs.id, runId), inArray(runs.status, ['succeeded', 'failed', 'cancelled'])))
-    .returning();
-  return row;
-}
-
-/**
  * Inserts a run.
  *
- * Why: plan 31 section 5.2: `POST /admin/publish-runs` inserts the run (and the outbox event) in one transaction; the Quick add
- * hand-over (slice B6) inserts its own with a conflict target of its own.
+ * Why: decision 083: an import that created active services, and a service switched on, hand their services to an automatic run,
+ * inserted with its outbox event in the caller's transaction (one run per call). The Quick add hand-over inserts its own with a conflict
+ * target of its own ({@link insertQuickAddRun}).
  *
  * Side effects: inserts a `listing_publish_runs` row.
  *
  * @param db the caller's transaction
- * @param values the run (`status` `preparing` unless the caller says otherwise)
+ * @param values the run (`status` `preparing`)
  * @returns the new run
  */
 export async function insertRun(db: DbExecutor, values: NewListingPublishRun): Promise<ListingPublishRun> {
@@ -735,39 +495,10 @@ export async function insertQuickAddRun(
 }
 
 /**
- * Locks the automatic run a Quick add started, when it has one.
- *
- * Why: plan 31 section 6.3: staff prepare the preview of a Quick add run by hand when its hand-over died; the automatic run that stalled is
- * closed in the same transaction, so a worker that only slept cannot publish beside them (`preparing` writes are guarded).
- *
- * Side effects: a row lock until the end of the transaction.
- *
- * @param tx the route's transaction
- * @param quickAddRunId the `supplier_import_runs` row
- * @returns the publish run of that Quick add, or `undefined` when none was made
- */
-export async function lockQuickAddRun(tx: DbExecutor, quickAddRunId: number): Promise<ListingPublishRun | undefined> {
-  const [row] = await tx.select().from(runs).where(eq(runs.sourceRunId, quickAddRunId)).for('update');
-  return row;
-}
-
-/**
- * Reads a run, without a lock.
- *
- * @param db the database or a transaction
- * @param runId the run
- * @returns the run, or `undefined` when it does not exist
- */
-export async function findRun(db: DbExecutor, runId: number): Promise<ListingPublishRun | undefined> {
-  const [row] = await db.select().from(runs).where(eq(runs.id, runId));
-  return row;
-}
-
-/**
  * Claims a run that is waiting to be prepared.
  *
- * Why: plan 31 section 6.1 step 1: the claim makes the job idempotent. A second delivery, or a run that was cancelled, finds no row.
- * The queue `imports` has one attempt and no stalled re-run, so a worker that died leaves the claim set and the run reads `failed`.
+ * Why: plan 31 section 6.1 step 1: the claim makes the job idempotent. A second delivery finds no row. The queue `imports` has one
+ * attempt and no stalled re-run, so a worker that died leaves the claim set and the run stays `preparing`.
  *
  * Side effects: updates the run.
  *
@@ -786,37 +517,33 @@ export async function claimPrepare(db: DbExecutor, runId: number, now: Date): Pr
 }
 
 /**
- * Moves the heartbeat of a run that is being prepared.
+ * Moves the heartbeat of a run that this worker prepares.
  *
- * Why: plan 31 section 6.1 step 5: after every batch and page; guarded on `preparing`, so no row means the run was cancelled and the
- * worker stops.
+ * Why: plan 31 section 6.1 step 5: after every batch and page; guarded on `preparing` and on this worker's claim, so no row means the
+ * run moved on (closed, or taken up by the lost-work reconcile and claimed by another worker, decision 083) and the worker stops.
  *
  * Side effects: updates the run.
  *
  * @param db the database
- * @param runId the run
+ * @param worker the run and the claim time of this worker
  * @param now the clock's time
- * @returns false when the run is no longer `preparing`
+ * @returns false when the preparation is no longer this worker's
  */
-export async function beatPrepare(db: DbExecutor, runId: number, now: Date): Promise<boolean> {
-  const rows = await db
-    .update(runs)
-    .set({ heartbeatAt: now })
-    .where(and(eq(runs.id, runId), eq(runs.status, 'preparing')))
-    .returning({ id: runs.id });
+export async function beatPrepare(db: DbExecutor, worker: PrepareWorker, now: Date): Promise<boolean> {
+  const rows = await db.update(runs).set({ heartbeatAt: now }).where(isPrepareOf(worker)).returning({ id: runs.id });
   return rows.length > 0;
 }
 
 /**
  * Inserts the rows of a draft, `ON CONFLICT DO NOTHING`.
  *
- * Why: plan 31 section 6.1 step 3: the rows are inserted in batches before they are evaluated; a copied row arrives with the fields it
- * keeps. A repeat of the same batch (a second delivery that got past the claim) changes nothing.
+ * Why: plan 31 section 6.1 step 3: the rows are inserted in batches before they are evaluated. A repeat of the same batch (a second
+ * delivery that got past the claim) changes nothing.
  *
  * Side effects: inserts `listing_publish_items` rows.
  *
  * @param db the database or a transaction
- * @param rows the rows (`run_id`, `service_id`, and what a copy keeps)
+ * @param rows the rows (`run_id`, `service_id`)
  */
 export async function insertDraftItems(db: DbExecutor, rows: readonly NewListingPublishItem[]): Promise<void> {
   if (rows.length === 0) return;
@@ -829,8 +556,8 @@ export async function insertDraftItems(db: DbExecutor, rows: readonly NewListing
 /**
  * Deletes the rows of services that vanished while the draft was prepared.
  *
- * Why: plan 31 section 6.1: a draft shows live services; a service archived between the insert of its row and its evaluation has no
- * facts to judge, and the preview must not show it.
+ * Why: plan 31 section 6.1: a run holds live services; a service archived between the insert of its row and its evaluation has no
+ * facts to judge.
  *
  * Side effects: deletes `listing_publish_items` rows.
  *
@@ -844,11 +571,12 @@ export async function deleteDraftItems(db: DbExecutor, runId: number, serviceIds
 }
 
 /**
- * Writes the detection and the evaluation of a page of draft rows, in one statement.
+ * Writes the detection and the evaluation of a page of rows, in one statement.
  *
- * Why: plan 31 section 6.1 step 5: one `UPDATE ... FROM (VALUES ...)` per page writes the detection, the evaluation, the price mode
- * and the tick of every row of the page. The flags are a text array built from the closed list `PUBLISH_FLAGS` (letters, digits and
- * underscores), so the literal needs no escaping.
+ * Why: plan 31 section 6.1 step 5: one `UPDATE ... FROM (VALUES ...)` per page writes the detection, the evaluation and the tick of every
+ * row of the page. The price columns of the staff edits (`price_mode`, `price_override`, `replaces_price`, `rule_id`, `rule_price`)
+ * keep their defaults: decision 083 retired them. The flags are a text array built from the closed list `PUBLISH_FLAGS` (letters, digits
+ * and underscores), so the literal needs no escaping.
  *
  * Side effects: updates `listing_publish_items`.
  *
@@ -867,27 +595,25 @@ export async function writeDraftRows(
   const values = sql.join(
     rows.map(
       (row) =>
-        sql`(${row.serviceId}::bigint, ${JSON.stringify(row.detected)}::jsonb, ${row.title}::text, ${row.slug}::text, ${row.slugSource}::text, ${row.brand}::text, ${row.carrier}::text, ${row.country}::text, ${row.priceMode}::text, ${row.priceOverride}::numeric, ${row.replacesPrice}::numeric, ${row.existingPrice}::numeric, ${row.cost}::numeric, ${row.floorPrice}::numeric, ${row.ruleId}::bigint, ${row.rulePrice}::numeric, ${row.state}::text, ${row.blockedReason}::text, ${`{${row.flags.join(',')}}`}::text[], ${row.included}::boolean, ${row.edited}::boolean)`,
+        sql`(${row.serviceId}::bigint, ${JSON.stringify(row.detected)}::jsonb, ${row.title}::text, ${row.slug}::text, ${row.slugSource}::text, ${row.brand}::text, ${row.carrier}::text, ${row.country}::text, ${row.existingPrice}::numeric, ${row.cost}::numeric, ${row.floorPrice}::numeric, ${row.state}::text, ${row.blockedReason}::text, ${`{${row.flags.join(',')}}`}::text[], ${row.included}::boolean)`,
     ),
     sql`, `,
   );
   await db.execute(sql`
     update ${items} as target
     set detected = changed.detected, title = changed.title, slug = changed.slug, slug_source = changed.slug_source,
-        brand = changed.brand, carrier = changed.carrier, country = changed.country, price_mode = changed.price_mode,
-        price_override = changed.price_override, replaces_price = changed.replaces_price, existing_price = changed.existing_price,
-        cost = changed.cost, floor_price = changed.floor_price, rule_id = changed.rule_id, rule_price = changed.rule_price,
-        state = changed.state, blocked_reason = changed.blocked_reason, flags = changed.flags, included = changed.included,
-        edited = changed.edited, evaluated_at = ${now.toISOString()}::timestamptz, updated_at = ${now.toISOString()}::timestamptz
-    from (values ${values}) as changed(service_id, detected, title, slug, slug_source, brand, carrier, country, price_mode,
-        price_override, replaces_price, existing_price, cost, floor_price, rule_id, rule_price, state, blocked_reason, flags,
-        included, edited)
+        brand = changed.brand, carrier = changed.carrier, country = changed.country, existing_price = changed.existing_price,
+        cost = changed.cost, floor_price = changed.floor_price, state = changed.state, blocked_reason = changed.blocked_reason,
+        flags = changed.flags, included = changed.included, evaluated_at = ${now.toISOString()}::timestamptz,
+        updated_at = ${now.toISOString()}::timestamptz
+    from (values ${values}) as changed(service_id, detected, title, slug, slug_source, brand, carrier, country, existing_price, cost,
+        floor_price, state, blocked_reason, flags, included)
     where target.run_id = ${runId} and target.service_id = changed.service_id`);
 }
 
 /** What the close of a prepare writes. */
 export interface PrepareClosing {
-  /** `draft`, or `queued` for an automatic run with a row to publish. */
+  /** `queued` for an automatic run (every run since decision 083), `draft` for a run of the old console screens. */
   readonly status: Extract<PublishRunStatus, 'draft' | 'queued'>;
   readonly total: number;
   /** A note for staff (a scope cut at the most a run takes), or `null`. */
@@ -896,21 +622,21 @@ export interface PrepareClosing {
 }
 
 /**
- * Closes the prepare of a run: the draft is ready (or, for an automatic run, queued to be published).
+ * Closes the prepare of a run: an automatic run is queued to be published (a run of the old console screens becomes a draft).
  *
- * Why: plan 31 section 6.1 step 6: guarded on `preparing`, so a run that was cancelled while it was prepared stays cancelled and the
- * worker writes nothing else.
+ * Why: plan 31 section 6.1 step 6: guarded on `preparing` and on this worker's claim, so a run that moved on meanwhile (or that another
+ * worker took up, decision 083) stays as it is and the worker writes nothing else.
  *
  * Side effects: updates the run.
  *
  * @param tx the close's transaction
- * @param runId the run
+ * @param worker the run and the claim time of this worker
  * @param closing the status, the total, the note and the clock's time
- * @returns the closed run, or `undefined` when the run is no longer `preparing`
+ * @returns the closed run, or `undefined` when the preparation is no longer this worker's
  */
 export async function closePrepare(
   tx: DbExecutor,
-  runId: number,
+  worker: PrepareWorker,
   closing: PrepareClosing,
 ): Promise<ListingPublishRun | undefined> {
   const [row] = await tx
@@ -922,65 +648,156 @@ export async function closePrepare(
       preparedAt: closing.now,
       heartbeatAt: closing.now,
     })
-    .where(and(eq(runs.id, runId), eq(runs.status, 'preparing')))
+    .where(isPrepareOf(worker))
     .returning();
   return row;
 }
 
 /**
- * Closes a run that failed while it was prepared.
+ * Closes a run that failed while this worker prepared it.
  *
- * Why: plan 31 section 6.1 step 7: the run reads `failed` with the error; `prepared_at` stays null, so a half-evaluated draft is never
- * applied. Guarded on `preparing`.
+ * Why: plan 31 section 6.1 step 7: the run reads `failed` with the error; `prepared_at` stays null, so a half-evaluated run is never
+ * applied. Guarded on `preparing` and on this worker's claim (decision 083: a worker that only slept never closes a run another worker
+ * took up). The caller then gives the rows their result in the same transaction (`failUnfinishedItems`).
  *
  * Side effects: updates the run.
  *
- * @param db the database
- * @param runId the run
- * @param error the text staff read (at most 500 characters)
+ * @param db the database or the caller's transaction
+ * @param worker the run and the claim time of this worker
+ * @param error the text the run keeps (at most 500 characters)
  * @param now the clock's time
- * @returns false when the run is no longer `preparing`
+ * @returns false when the preparation is no longer this worker's
  */
-export async function failPrepare(db: DbExecutor, runId: number, error: string, now: Date): Promise<boolean> {
+export async function failPrepare(db: DbExecutor, worker: PrepareWorker, error: string, now: Date): Promise<boolean> {
   const rows = await db
     .update(runs)
     .set({ status: 'failed', error, finishedAt: now, heartbeatAt: now })
-    .where(and(eq(runs.id, runId), eq(runs.status, 'preparing')))
+    .where(isPrepareOf(worker))
     .returning({ id: runs.id });
   return rows.length > 0;
 }
 
 /**
- * Reads the rows of an earlier run that a new draft takes: every row without a `published` result, after an id.
+ * Ends an automatic run the lost-work reconcile gave up on: `failed`, with the error, from the status it was judged in.
  *
- * Why: plan 31 section 5.2 (scope `run`): "Check again" takes every row of a draft (none has a result); "Review the rest" takes the rows
- * of a finished run that were left out, refused or never reached.
+ * Why: decisions 055 and 083: a preparation or an apply whose job was lost three times needs a person; the run is closed so it waits no
+ * more, and the caller gives its rows their result in the same transaction, so the services say why they are not on the shop.
+ *
+ * Side effects: updates the run.
+ *
+ * @param tx the reconcile's transaction, holding the run row
+ * @param runId the run
+ * @param from the status the reconcile found (`preparing`, `queued` or `running`)
+ * @param error the text the run keeps
+ * @param now the clock's time
+ * @returns false when the run is no longer automatic and in that status
+ */
+export async function giveUpRun(
+  tx: DbExecutor,
+  runId: number,
+  from: Extract<PublishRunStatus, 'preparing' | 'queued' | 'running'>,
+  error: string,
+  now: Date,
+): Promise<boolean> {
+  const rows = await tx
+    .update(runs)
+    .set({ status: 'failed', error, finishedAt: now, heartbeatAt: now })
+    .where(and(eq(runs.id, runId), eq(runs.status, from), eq(runs.auto, true)))
+    .returning({ id: runs.id });
+  return rows.length > 0;
+}
+
+/**
+ * Writes the total and the three counters of a run from its rows.
+ *
+ * Why: plan 31 section 6.2: the counters come from the rows; a run that ended without its own close (a failed preparation, a run the
+ * reconcile gave up on) still says what its rows came to (decision 083).
+ *
+ * Side effects: updates the run.
+ *
+ * @param tx the transaction that holds the run row
+ * @param runId the run
+ * @returns the counts written
+ */
+export async function writeRunCounts(tx: DbExecutor, runId: number): Promise<ItemResultCounts> {
+  const counts = await countItemResults(tx, runId);
+  await tx
+    .update(runs)
+    .set({
+      total: counts.published + counts.skipped + counts.refused + counts.pending,
+      publishedCount: counts.published,
+      skippedCount: counts.skipped,
+      refusedCount: counts.refused,
+    })
+    .where(eq(runs.id, runId));
+  return counts;
+}
+
+/**
+ * Gives every row of a run that has no result the result `skipped` with the reason `failed`.
+ *
+ * Why: decision 083 ("publish what you can and let the owner fix the error"): a run that failed (its preparation, too many failed rows,
+ * an error outside the rows) or that the lost-work reconcile gave up on never tried these services; without a result nothing would tell
+ * the owner, so each one ends with a reason the service's `publishFailure` and the attention reason `publish_failed` show. Rows that
+ * have a result keep it.
+ *
+ * Side effects: updates `listing_publish_items`.
+ *
+ * @param tx the transaction that holds the run row (the run is closed in it)
+ * @param runId the run
+ * @param now the clock's time (`finished_at`)
+ * @returns how many rows it marked
+ */
+export async function failUnfinishedItems(tx: DbExecutor, runId: number, now: Date): Promise<number> {
+  const rows = await tx
+    .update(items)
+    .set({ result: 'skipped', resultReason: 'failed', resultDetail: RUN_STOPPED_DETAIL, finishedAt: now })
+    .where(and(eq(items.runId, runId), isNull(items.result)))
+    .returning({ id: items.id });
+  return rows.length;
+}
+
+/**
+ * Inserts the rows of services a run does not take, each with its result already: `skipped` and a reason, `ON CONFLICT DO NOTHING`.
+ *
+ * Why: decision 083: a run takes at most `MAX_PUBLISH_ITEMS` services; the ones past it are not tried, and still end with a result and a
+ * reason (`over_limit`), so their `publishFailure` tells the owner. A repeat of the same insert changes nothing.
+ *
+ * Side effects: inserts `listing_publish_items` rows.
  *
  * @param db the database or a transaction
- * @param runId the earlier run
- * @param afterId the last row id of the previous page, or 0
- * @param limit the page size
- * @returns the rows in id order
+ * @param runId the run
+ * @param serviceIds the services
+ * @param outcome the reason and the detail of their result
+ * @param now the clock's time (`finished_at`)
  */
-export function itemsToCopy(
+export async function insertSkippedItems(
   db: DbExecutor,
   runId: number,
-  afterId: number,
-  limit: number,
-): Promise<ListingPublishItem[]> {
-  return db
-    .select()
-    .from(items)
-    .where(and(eq(items.runId, runId), gt(items.id, afterId), sql`${items.result} is distinct from 'published'`))
-    .orderBy(asc(items.id))
-    .limit(limit);
+  serviceIds: readonly number[],
+  outcome: { readonly reason: string; readonly detail: string | null },
+  now: Date,
+): Promise<void> {
+  if (serviceIds.length === 0) return;
+  await db
+    .insert(items)
+    .values(
+      serviceIds.map((serviceId) => ({
+        runId,
+        serviceId,
+        result: 'skipped' as const,
+        resultReason: outcome.reason,
+        resultDetail: outcome.detail,
+        finishedAt: now,
+      })),
+    )
+    .onConflictDoNothing({ target: [items.runId, items.serviceId] });
 }
 
 /**
  * Counts the rows of a run and its ticked rows.
  *
- * Why: plan 31 sections 5.2 and 6.1: the close of a prepare writes the total from the rows, and an automatic run is applied only when
- * a row is ticked.
+ * Why: plan 31 section 6.1: the close of a prepare writes the total from the rows, and the start audit row counts the ticked ones.
  *
  * @param db the database or a transaction
  * @param runId the run
@@ -998,177 +815,4 @@ export async function countDraftRows(
     .from(items)
     .where(eq(items.runId, runId));
   return row!;
-}
-
-/**
- * Takes the run row `FOR SHARE` for an edit of its draft.
- *
- * Why: plan 31 sections 5.2 and 6.5: apply, cancel and "Check again" take the row `FOR UPDATE`, so an edit and a move of the run never
- * interleave: either the edit commits first and apply publishes the edited row, or the run moved first and the edit finds it is no
- * longer a draft. Several edits share the lock; the row lock of each item serializes two edits of one row.
- *
- * Side effects: a row lock until the end of the transaction.
- *
- * @param tx the edit's transaction
- * @param runId the run
- * @returns the run, or `undefined` when it does not exist
- */
-export async function shareRun(tx: DbExecutor, runId: number): Promise<ListingPublishRun | undefined> {
-  const [row] = await tx.select().from(runs).where(eq(runs.id, runId)).for('share');
-  return row;
-}
-
-/**
- * Closes a run whose worker stopped: `failed`, with the stalled sentence and the counters from its rows.
- *
- * Why: plan 31 section 5.2 (the switch route): a `queued` or `running` run that has gone five minutes without a heartbeat is closed
- * `failed` by the transaction that switches it, as Quick add closes a stalled run at a restart. A worker that wakes up later finds
- * the status changed and stops at its next row.
- *
- * Side effects: updates the run.
- *
- * @param tx the route's transaction, holding the run row ({@link lockRun})
- * @param runId the run
- * @param counts the rows by result, read under that lock
- * @param error the text staff read (`STALLED_ERROR`)
- * @param now the clock's time (`finished_at`)
- * @returns the closed run, or `undefined` when it was not `queued` or `running`
- */
-export async function closeStalledRun(
-  tx: DbExecutor,
-  runId: number,
-  counts: ItemResultCounts,
-  error: string,
-  now: Date,
-): Promise<ListingPublishRun | undefined> {
-  const [row] = await tx
-    .update(runs)
-    .set({
-      status: 'failed',
-      error,
-      publishedCount: counts.published,
-      skippedCount: counts.skipped,
-      refusedCount: counts.refused,
-      finishedAt: now,
-      heartbeatAt: now,
-    })
-    .where(and(eq(runs.id, runId), inArray(runs.status, ['queued', 'running'])))
-    .returning();
-  return row;
-}
-
-/**
- * Reads some rows of a run, with every column.
- *
- * Why: plan 31 section 5.2 (`bulk`): the facts of a page of rows are read, recomputed and written back in one statement.
- *
- * @param tx the bulk's transaction, holding the run row `FOR UPDATE`
- * @param runId the run
- * @param itemIds the rows
- * @returns the rows of this run among them, in id order
- */
-export function itemsByIds(tx: DbExecutor, runId: number, itemIds: readonly number[]): Promise<ListingPublishItem[]> {
-  if (itemIds.length === 0) return Promise.resolve([]);
-  return tx
-    .select()
-    .from(items)
-    .where(and(eq(items.runId, runId), inArray(items.id, [...itemIds])))
-    .orderBy(asc(items.id));
-}
-
-/**
- * Counts, among some rows, those that are blocked.
- *
- * Why: plan 31 section 5.2 (`bulk`): `refused` is the number of rows that could not take `included: true`.
- *
- * @param tx the bulk's transaction
- * @param runId the run
- * @param itemIds the selected rows
- * @returns how many of them are `blocked`
- */
-export async function countBlockedAmong(tx: DbExecutor, runId: number, itemIds: readonly number[]): Promise<number> {
-  if (itemIds.length === 0) return 0;
-  const [row] = await tx
-    .select({ blocked: sql<number>`count(*)::int` })
-    .from(items)
-    .where(and(eq(items.runId, runId), inArray(items.id, [...itemIds]), eq(items.state, 'blocked')));
-  return row?.blocked ?? 0;
-}
-
-/**
- * Sets the tick of some rows, in one statement checked against the stored state.
- *
- * Why: plan 31 section 5.2 (`bulk`): a row that is `blocked` is never ticked (the statement leaves it out, and the table's CHECK would
- * refuse it otherwise); only a row whose tick differs is written, so the answer counts real changes.
- *
- * Side effects: updates `listing_publish_items`.
- *
- * @param tx the bulk's transaction, holding the run row `FOR UPDATE`
- * @param runId the run
- * @param itemIds the selected rows
- * @param included the tick to set
- * @returns the rows that changed
- */
-export async function setIncluded(
-  tx: DbExecutor,
-  runId: number,
-  itemIds: readonly number[],
-  included: boolean,
-): Promise<number[]> {
-  if (itemIds.length === 0) return [];
-  const rows = await tx
-    .update(items)
-    .set({ included })
-    .where(
-      and(
-        eq(items.runId, runId),
-        inArray(items.id, [...itemIds]),
-        isNull(items.result),
-        ne(items.included, included),
-        included ? ne(items.state, 'blocked') : undefined,
-      ),
-    )
-    .returning({ id: items.id });
-  return rows.map((row) => row.id);
-}
-
-/** What a bulk change of the facts writes for one row. */
-export interface FactsWrite {
-  readonly id: number;
-  readonly brand: string;
-  readonly carrier: string;
-  readonly country: string;
-  readonly flags: readonly string[];
-  readonly state: PublishItemState;
-}
-
-/**
- * Writes the brand, carrier, country, flags and state of a page of rows, in one statement.
- *
- * Why: plan 31 section 5.2 (`bulk`): one `UPDATE ... FROM (VALUES ...)` per page of 500 rows, so the badges are right after a bulk fix.
- * The rows become `edited` (a copy of the draft keeps their facts). The flags are a text array built from the closed list
- * `PUBLISH_FLAGS` (letters, digits and underscores), so the literal needs no escaping; the three facts are bound parameters.
- *
- * Side effects: updates `listing_publish_items`.
- *
- * @param tx the bulk's transaction, holding the run row `FOR UPDATE`
- * @param runId the run
- * @param rows the rows to write (at most a page)
- * @param now the clock's time (`updated_at`)
- */
-export async function writeFacts(tx: DbExecutor, runId: number, rows: readonly FactsWrite[], now: Date): Promise<void> {
-  if (rows.length === 0) return;
-  const values = sql.join(
-    rows.map(
-      (row) =>
-        sql`(${row.id}::bigint, ${row.brand}::text, ${row.carrier}::text, ${row.country}::text, ${`{${row.flags.join(',')}}`}::text[], ${row.state}::text)`,
-    ),
-    sql`, `,
-  );
-  await tx.execute(sql`
-    update ${items} as target
-    set brand = changed.brand, carrier = changed.carrier, country = changed.country, flags = changed.flags,
-        state = changed.state, edited = true, updated_at = ${now.toISOString()}::timestamptz
-    from (values ${values}) as changed(id, brand, carrier, country, flags, state)
-    where target.run_id = ${runId} and target.id = changed.id and target.result is null`);
 }

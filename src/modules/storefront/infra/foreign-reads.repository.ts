@@ -1,12 +1,12 @@
 // Read-only lookups into tables other modules own, kept in this one file: the service, its category and the retail group behind a
-// listing (and, for the bulk publish, the category's switch), the storefront sales of a service, the consents that reference a legal
+// listing (and, for the publish runs, the category's switch), the storefront sales of a service, the consents that reference a legal
 // document.
 //
 // DEVIATION to resolve when those modules export a read: decision 016 wants these reads through the owning module's public
 // service. Catalog exports the price resolver and `RetailPrices` (used for every price figure and every write; the retail price
 // itself is never read here) but no join that can be filtered, sorted and searched by service name and code, and orders and
 // customers export no counts yet, so this file reads
-// `services`, `service_categories`, `service_fields`, `client_groups`, `orders`, `consent_records` and `staff_users`
+// `services`, `service_categories`, `service_fields`, `client_groups`, `orders` and `consent_records`
 // with plain selects, like catalog's foreign-reads file. Replace the bodies with calls to their services;
 // nothing outside this file knows.
 import { type SQL, and, eq, gte, inArray, isNull, ne, sql } from 'drizzle-orm';
@@ -240,8 +240,7 @@ export async function findPublishFacts(db: DbExecutor, serviceId: number): Promi
 /**
  * Tells which of some services are live (not archived).
  *
- * Why: plan 31 sections 5.2 and 6.1: the scope `services` of a publish run takes the ticked services that still exist, and a copied row
- * is dropped when its service was archived meanwhile.
+ * Why: plan 31 section 6.1 and decision 083: the scope `services` of a publish run takes the handed-over services that still exist.
  *
  * @param db the database or a transaction
  * @param serviceIds the services
@@ -255,25 +254,6 @@ export async function liveServiceIdsAmong(db: DbExecutor, serviceIds: readonly n
     .from(s.services)
     .where(and(inArray(s.services.id, ids), isNull(s.services.archivedAt)));
   return new Set(rows.map((row) => row.id));
-}
-
-/**
- * Reads the names of staff members.
- *
- * Why: plan 31 section 5.2: a publish run names who asked (`requestedByName`); one batched read for a page, no read per row.
- *
- * @param db the database or a transaction
- * @param ids staff ids (repeats are fine)
- * @returns id to name; a missing id is absent
- */
-export async function staffNamesOf(db: DbExecutor, ids: readonly number[]): Promise<Map<number, string>> {
-  const unique = [...new Set(ids)];
-  if (unique.length === 0) return new Map();
-  const rows = await db
-    .select({ id: s.staffUsers.id, name: s.staffUsers.name })
-    .from(s.staffUsers)
-    .where(inArray(s.staffUsers.id, unique));
-  return new Map(rows.map((row) => [row.id, row.name]));
 }
 
 /** The storefront orders of a service over a window. */

@@ -1,5 +1,5 @@
 // QuickAddOutbox: registers the outbox route of the supplier quick add job (`supplier.quick_add`) and writes its rows (ids only), and writes
-// the hand-over event of a run that asked to publish (`supplier.quick_add_done`, feature 31). Loaded by the API (it writes) and by the worker
+// the hand-over event of a run that created active services (`supplier.quick_add_done`, feature 31, decision 083). Loaded by the API (it writes) and by the worker
 // (its relay only knows the routes registered in its own process).
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import type { DbExecutor } from '../../../infra/db';
@@ -13,7 +13,7 @@ export const QUICK_ADD_EVENT = 'supplier.quick_add';
 export const SUPPLIER_QUICK_ADD_JOB = 'supplier_quick_add';
 
 /**
- * The outbox event a quick add run writes when it ends having created services and asked to publish them.
+ * The outbox event a quick add run writes when it ends having created active services (decision 083: they go on the shop by themselves).
  *
  * Why: plan 31 section 6.3: the storefront consumes it (`publish_from_quick_add`) and registers its route; the suppliers module only
  * writes rows of this type and never imports the storefront (fact 17). The storefront's `QUICK_ADD_DONE_EVENT` is the same text.
@@ -66,28 +66,21 @@ export class QuickAddOutbox implements OnModuleInit {
   }
 
   /**
-   * Hands a closed run's services to the bulk publish.
+   * Hands a closed run's services to the shop.
    *
-   * Why: plan 31 section 6.3: written by the transaction that closes the run (the runner's close, or the start that closes a stalled run),
-   * after every chunk committed, so the consumer sees every service the run created. The payload is ids and the switch's target only.
+   * Why: plan 31 section 6.3 and decision 083: written by the transaction that closes the run (the runner's close, or the start that
+   * closes a stalled run), after every chunk committed, so the consumer sees every service the run created. The payload is ids and the
+   * switch's target only, which is always `true` (the services go on the shop switched on; decision 083 retired `unlisted`).
    *
    * @param tx the closing transaction
-   * @param run the run as it was closed (it asked to publish and created at least one service)
+   * @param run the run as it was closed (it created at least one active service)
    */
-  async done(
-    tx: DbExecutor,
-    run: Pick<QuickAddRunRecord, 'id' | 'supplierId' | 'requestedBy' | 'publishMode'>,
-  ): Promise<void> {
+  async done(tx: DbExecutor, run: Pick<QuickAddRunRecord, 'id' | 'supplierId' | 'requestedBy'>): Promise<void> {
     await this.outbox.add(tx, {
       type: QUICK_ADD_DONE_EVENT,
       aggregateType: 'supplier_import_runs',
       aggregateId: run.id,
-      payload: {
-        runId: run.id,
-        supplierId: run.supplierId,
-        requestedBy: run.requestedBy,
-        listed: run.publishMode === 'listed',
-      },
+      payload: { runId: run.id, supplierId: run.supplierId, requestedBy: run.requestedBy, listed: true },
     });
   }
 }

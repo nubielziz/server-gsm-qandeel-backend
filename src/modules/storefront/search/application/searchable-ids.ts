@@ -1,5 +1,5 @@
 // SearchableIds: the one rule of what the storefront search may hold and show (feature 29, plan section 4.1), used by the index build
-// and by every re-check of a hit: sellable for the retail group, a retail price row, a listing with `is_listed`.
+// and by every re-check of a hit: sellable for the retail group, a shop price (typed, else a cost above zero), a listing with `is_listed`.
 import { Injectable } from '@nestjs/common';
 import type { DbExecutor } from '../../../../infra/db';
 import { ClientGroupDirectory, type SellableService, StorefrontServices } from '../../../catalog';
@@ -17,8 +17,8 @@ export interface Searchable {
  * Decides which services are search documents.
  *
  * Why: decision 038 ("every hit is re-checked"): the engine's documents are derived, so the build and every page of hits pass the
- * same rule against Postgres: catalog's sellable view for the retail group (live, active, active category, group allowed), a retail
- * price row (`service_group_prices` of the retail group) and a switched-on listing (`listedServiceIds`, the same question the
+ * same rule against Postgres: catalog's sellable view for the retail group (live, active, active category, group allowed), a shop price
+ * (the retail group's row of `service_group_prices`, else an effective cost above zero: decision 083) and a switched-on listing (`listedServiceIds`, the same question the
  * checkout asks: a service has one listing since decision 039, so what the search shows and what can be bought agree). Merchant-only,
  * unlisted, unpriced and archived services fail it.
  *

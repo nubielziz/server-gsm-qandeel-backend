@@ -1,5 +1,5 @@
-// Unit tests of the service figures: the suggested profit of an import, the floor (the effective cost, decision 081), margin,
-// below-floor and the delivery time text.
+// Unit tests of the service figures: the suggested profit of an import, the floor (the effective cost, decision 081; the least amount
+// on clearance, decision 083), the shop price (decision 083), margin, below-floor and the delivery time text.
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
 import {
@@ -8,6 +8,7 @@ import {
   floorPrice,
   isBelowFloor,
   marginPercent,
+  shopPrice,
   suggestedProfit,
 } from '@src/modules/catalog/domain/service-figures';
 
@@ -35,20 +36,28 @@ describe('suggestedProfit', () => {
 
 describe('floor, margin and below-floor', () => {
   it('is the effective cost itself: no profit is added (decision 081)', () => {
-    expect(floorPrice(Money.of('13.5')).toWire()).toBe('13.5000');
-    expect(floorPrice(Money.of('0.08')).toWire()).toBe('0.0800');
-    expect(floorPrice(Money.of('0.0001')).toWire()).toBe('0.0001');
+    expect(floorPrice(Money.of('13.5'), false).toWire()).toBe('13.5000');
+    expect(floorPrice(Money.of('0.08'), false).toWire()).toBe('0.0800');
+    expect(floorPrice(Money.of('0.0001'), false).toWire()).toBe('0.0001');
   });
 
   it('is the least amount above zero, 0.0001, when the service costs nothing', () => {
-    expect(floorPrice(Money.zero()).toWire()).toBe('0.0001');
+    expect(floorPrice(Money.zero(), false).toWire()).toBe('0.0001');
   });
 
   it('is not the suggested profit: the suggestion is for imports only', () => {
     // 6 % of 13.50 is 0.81, but staff may sell at 13.50 or at 13.51.
     expect(suggestedProfit(Money.of('13.5')).toWire()).toBe('0.8100');
-    expect(isBelowFloor(Money.of('13.5'), floorPrice(Money.of('13.5')))).toBe(false);
-    expect(isBelowFloor(Money.of('13.51'), floorPrice(Money.of('13.5')))).toBe(false);
+    expect(isBelowFloor(Money.of('13.5'), floorPrice(Money.of('13.5'), false))).toBe(false);
+    expect(isBelowFloor(Money.of('13.51'), floorPrice(Money.of('13.5'), false))).toBe(false);
+  });
+
+  it('is the least amount, 0.0001, whatever the cost, while the service is on clearance (decision 083)', () => {
+    expect(floorPrice(Money.of('13.5'), true).toWire()).toBe('0.0001');
+    expect(floorPrice(Money.zero(), true).toWire()).toBe('0.0001');
+    // A price under the cost is not below the floor of a service on clearance.
+    expect(isBelowFloor(Money.of('5'), floorPrice(Money.of('13.5'), true))).toBe(false);
+    expect(isBelowFloor(Money.of('5'), floorPrice(Money.of('13.5'), false))).toBe(true);
   });
 
   it('works out the margin on the price, half-up at four digits', () => {
@@ -59,10 +68,27 @@ describe('floor, margin and below-floor', () => {
   });
 
   it('is below the floor only when strictly under it', () => {
-    expect(isBelowFloor(Money.of('13.4999'), floorPrice(Money.of('13.5')))).toBe(true);
-    expect(isBelowFloor(Money.of('13.50'), floorPrice(Money.of('13.5')))).toBe(false);
-    expect(isBelowFloor(Money.of('0.0001'), floorPrice(Money.zero()))).toBe(false);
-    expect(isBelowFloor(Money.zero(), floorPrice(Money.zero()))).toBe(true);
+    expect(isBelowFloor(Money.of('13.4999'), floorPrice(Money.of('13.5'), false))).toBe(true);
+    expect(isBelowFloor(Money.of('13.50'), floorPrice(Money.of('13.5'), false))).toBe(false);
+    expect(isBelowFloor(Money.of('0.0001'), floorPrice(Money.zero(), false))).toBe(false);
+    expect(isBelowFloor(Money.zero(), floorPrice(Money.zero(), false))).toBe(true);
+  });
+});
+
+describe('shopPrice (decision 083)', () => {
+  it('is the typed shop price when there is one, under the cost too', () => {
+    expect(shopPrice(Money.of('25.99'), Money.of('13.5'))?.toWire()).toBe('25.9900');
+    expect(shopPrice(Money.of('9'), Money.of('13.5'))?.toWire()).toBe('9.0000');
+    expect(shopPrice(Money.of('4'), Money.zero())?.toWire()).toBe('4.0000');
+  });
+
+  it('is the effective cost when nothing is typed', () => {
+    expect(shopPrice(null, Money.of('13.5'))?.toWire()).toBe('13.5000');
+    expect(shopPrice(null, Money.of('0.0001'))?.toWire()).toBe('0.0001');
+  });
+
+  it('is null with nothing typed and a cost of 0: the shop has no price for the service', () => {
+    expect(shopPrice(null, Money.zero())).toBeNull();
   });
 });
 

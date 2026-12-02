@@ -37,7 +37,6 @@ import { CheckoutModule, GrowthModule } from '@src/modules/customers';
 import { RiskAdminModule } from '@src/modules/risk';
 import {
   PublishEngineModule,
-  PublishHttpModule,
   SearchHttpModule,
   StorefrontAdminModule,
   StorefrontContentModule,
@@ -139,9 +138,8 @@ const NEEDS_DATABASE_AND_CACHE = [
   StorefrontAdminModule,
   // Feature 29: the search routes read Postgres, the cache and the engine's client on every request.
   SearchHttpModule,
-  // Feature 31: the bulk publish's engine needs the database and the catalog's price version; its routes read Postgres.
+  // Feature 31: the publish engine needs the database and the catalog's price version (decision 083: it has no route any more).
   PublishEngineModule,
-  PublishHttpModule,
   RiskAdminModule,
   CheckoutModule,
   CustomersAccountsModule,

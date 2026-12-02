@@ -11,7 +11,7 @@ import {
   failureReason,
   handsOver,
   isStalled,
-  publishModeOf,
+  publishModeFor,
   runErrorText,
   runView,
   uniqueGroups,
@@ -105,13 +105,13 @@ describe('isStalled', () => {
 });
 
 describe('runView', () => {
-  it('adds the three counts into processed and sends dates as ISO text', () => {
+  it('adds the three counts into processed and sends dates as ISO text, and no publish mode (decision 083)', () => {
     const view = runView(record(), NOW);
+    expect(view).not.toHaveProperty('publish');
     expect(view).toMatchObject({
       id: 7,
       supplierId: 2,
       scope: 'groups',
-      publish: 'none',
       status: 'running',
       total: 80,
       processed: 32,
@@ -129,9 +129,10 @@ describe('runView', () => {
     expect(view.failures).toEqual([{ supplierServiceId: 5, name: 'Broken', reason: 'services_cost_check' }]);
   });
 
-  it('tells what the run asked to publish', () => {
-    expect(runView(record({ publishMode: 'listed' }), NOW).publish).toBe('listed');
-    expect(runView(record({ publishMode: 'unlisted' }), NOW).publish).toBe('unlisted');
+  it('no longer tells the publish mode: the console stopped reading it (decision 083)', () => {
+    for (const publishMode of ['listed', 'unlisted', 'none'] as const) {
+      expect(runView(record({ publishMode }), NOW)).not.toHaveProperty('publish');
+    }
   });
 
   it('never sends the internal columns', () => {
@@ -172,23 +173,22 @@ describe('runView', () => {
   });
 });
 
-describe('publishModeOf', () => {
-  it('keeps the choice of the body: none without one, listed or unlisted with it', () => {
-    expect(publishModeOf(undefined)).toBe('none');
-    expect(publishModeOf({ listed: true })).toBe('listed');
-    expect(publishModeOf({ listed: false })).toBe('unlisted');
+describe('publishModeFor (decision 083: the publish key of the body is ignored)', () => {
+  it('is listed for services that start active, none for services added switched off', () => {
+    expect(publishModeFor('active')).toBe('listed');
+    expect(publishModeFor('disabled')).toBe('none');
   });
 });
 
-describe('handsOver', () => {
-  it('hands over a run that asked to publish and created something, whatever its end', () => {
-    expect(handsOver({ publishMode: 'listed', createdCount: 1 })).toBe(true);
-    expect(handsOver({ publishMode: 'unlisted', createdCount: 30 })).toBe(true);
+describe('handsOver (decision 083)', () => {
+  it('hands over a run that created active services, whatever its end', () => {
+    expect(handsOver({ serviceStatus: 'active', createdCount: 1 })).toBe(true);
+    expect(handsOver({ serviceStatus: 'active', createdCount: 30 })).toBe(true);
   });
 
-  it('hands nothing over when nothing was created or the run did not ask', () => {
-    expect(handsOver({ publishMode: 'listed', createdCount: 0 })).toBe(false);
-    expect(handsOver({ publishMode: 'none', createdCount: 30 })).toBe(false);
+  it('hands nothing over when nothing was created or the services start switched off', () => {
+    expect(handsOver({ serviceStatus: 'active', createdCount: 0 })).toBe(false);
+    expect(handsOver({ serviceStatus: 'disabled', createdCount: 30 })).toBe(false);
   });
 });
 

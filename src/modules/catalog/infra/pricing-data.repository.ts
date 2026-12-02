@@ -98,6 +98,7 @@ export async function loadPricing(db: DbExecutor, query: PricingQuery): Promise<
           categoryName,
           basePrice: Money.of(service.basePrice),
           effectiveCost: Money.of(service.effectiveCost),
+          allowBelowCost: service.allowBelowCost,
         },
       ]),
     ),

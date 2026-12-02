@@ -1,454 +1,113 @@
-// Unit tests of the publish row rules (feature 31, plan 31 section 8.1): the price table of apply (`decidePrice`, every row, with
-// the cost moved, and each row priced by the rule against the publish limit and the order of its checks), the price mode
-// (`normalisePriceMode`), the state, flags and tick (`evaluateItem`), the flags after an edit (`reflag`), the stall rule, the run view
-// and the failure reason.
+// Unit tests of the publish row rules (feature 31, plan 31 section 8.1; decision 083): the shop price a row publishes at (`decidePrice`:
+// the typed price, else the cost, never a write), the state, flags and tick (`evaluateItem`: only a ready row is ticked), the reason a
+// row that is not published ends with (`leftOutReason`), the closed lists and the failure reason.
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
-import { type RetailRuleFigures, evaluateRetailRule, floorPrice } from '@src/modules/catalog';
-import { type ListingPublishRun, PUBLISH_BLOCK_REASONS } from '@src/modules/storefront/db/schema';
-import { NAMING_FLAGS } from '@src/modules/storefront/publish/domain/naming';
+import { floorPrice } from '@src/modules/catalog';
+import { PUBLISH_BLOCK_REASONS } from '@src/modules/storefront/db/schema';
+import { HARD_NAMING_FLAGS, NAMING_FLAGS } from '@src/modules/storefront/publish/domain/naming';
 import {
   MAX_RESULT_DETAIL_LENGTH,
-  PREPARE_STALLED_ERROR,
   PUBLISH_FLAGS,
   PUBLISH_RESULT_REASONS,
-  PUBLISH_STALE_MS,
-  type PriceDecision,
+  REVIEW_FLAGS,
   type PriceNow,
-  type PriceRow,
+  type PriceShown,
   type PublishFacts,
-  type PublishRunCounts,
-  STALLED_ERROR,
-  SWITCH_STALLED_ERROR,
-  TYPED_SINCE_DETAIL,
   decidePrice,
   evaluateItem,
   failureReason,
-  isStalled,
-  isSwitchStalled,
   itemState,
-  normalisePriceMode,
-  reflag,
+  leftOutReason,
   resultDetail,
-  runView,
 } from '@src/modules/storefront/publish/domain/publish-item';
 
 const m = (value: string) => Money.of(value);
-const wire = (value: Money | null) => value?.toWire() ?? null;
-
-/** IMEI +30 %, ends in .99 from $5, the default limit of 25 %. */
-const RULE: RetailRuleFigures = { percent: '30.0000', fixed: m('0'), rounding: 'ends_99', roundFrom: m('5') };
-const RULE_REF = { id: 7, autoFollowPercent: 25 };
 
 /**
- * The service now: cost and floor, the stored price, and the rule (or none). The floor is the cost (decision 081, 0.0001 for a cost
- * of 0) unless a test gives one: the decider and the evaluator honour any floor they are given.
+ * The service now: cost and floor, and the typed shop price. The floor is the cost (decision 081, 0.0001 for a cost of 0) unless a test
+ * gives one: the decider and the evaluator honour any floor they are given.
  */
-function now(options: {
-  cost: string;
-  floor?: string;
-  stored?: string | null;
-  following?: boolean;
-  rule?: { id: number; autoFollowPercent: number } | null;
-}): PriceNow {
-  const rule = options.rule === undefined ? RULE_REF : options.rule;
-  const quote = {
+function now(options: { cost: string; floor?: string; stored?: string | null }): PriceNow {
+  return {
     cost: m(options.cost),
-    floor: options.floor === undefined ? floorPrice(m(options.cost)) : m(options.floor),
-  };
-  return {
-    cost: quote.cost,
-    floor: quote.floor,
-    stored: { price: options.stored == null ? null : m(options.stored), following: options.following ?? false },
-    rule,
-    rulePrice: rule === null ? null : evaluateRetailRule(RULE, quote),
+    floor: options.floor === undefined ? floorPrice(m(options.cost), false) : m(options.floor),
+    typed: options.stored == null ? null : m(options.stored),
   };
 }
 
-/** A row prepared at cost 10.0000 (floor 10.00, the cost: the rule price 13.99). */
-function row(overrides: Partial<PriceRow> = {}): PriceRow {
-  return {
-    mode: 'rule',
-    override: null,
-    replacesPrice: null,
-    cost: m('10'),
-    rulePrice: m('13.99'),
-    existingPrice: null,
-    ...overrides,
-  };
+/** A row prepared at cost 10.0000 with no typed price. */
+function row(overrides: Partial<PriceShown> = {}): PriceShown {
+  return { cost: m('10'), existingPrice: null, ...overrides };
 }
 
-describe('decidePrice: manual (staff typed P in the row)', () => {
-  it('writes P as typed whatever is stored, at or above the floor of now', () => {
-    for (const stored of [null, '20.0000']) {
-      for (const following of [false, true]) {
-        const decision = decidePrice(
-          row({ mode: 'manual', override: m('15') }),
-          now({ cost: '10', stored, following }),
-        );
-        expect(decision).toMatchObject({ kind: 'write', origin: 'manual' });
-        expect(wire((decision as { price: Money }).price)).toBe('15.0000');
-      }
-    }
-    // Exactly the floor, the cost, is written.
-    const atFloor = decidePrice(row({ mode: 'manual', override: m('10') }), now({ cost: '10' }));
-    expect(atFloor.kind).toBe('write');
-  });
-
-  it('refuses below_floor when the cost rose over P since the preview, and never raises P', () => {
-    const decision = decidePrice(row({ mode: 'manual', override: m('12') }), now({ cost: '12.83' }));
-    expect(decision).toMatchObject({
-      kind: 'refuse',
-      reason: 'below_floor',
-      detail: 'Below the cost of $12.83. Enter the cost or more.',
-    });
-    expect(wire((decision as { floor: Money }).floor)).toBe('12.8300');
-    // One cent under the cost is refused too.
-    expect(decidePrice(row({ mode: 'manual', override: m('9.99') }), now({ cost: '10' })).kind).toBe('refuse');
-  });
-
-  it('throws for a manual row without a price above zero (the row CHECK forbids it)', () => {
-    expect(() => decidePrice(row({ mode: 'manual', override: null }), now({ cost: '10' }))).toThrow(RangeError);
-  });
-});
-
-describe('decidePrice: keep', () => {
-  it('writes nothing when the service has a price, typed or following, even when the cost rose over it', () => {
-    for (const following of [false, true]) {
-      const decision = decidePrice(
-        row({ mode: 'keep', existingPrice: m('20') }),
-        now({ cost: '25', stored: '20', following }),
-      );
-      expect(decision).toMatchObject({ kind: 'keep', why: 'kept', detail: null });
-      expect(wire((decision as { price: Money }).price)).toBe('20.0000');
+describe('decidePrice (decision 083: the typed shop price, else the cost; nothing is written)', () => {
+  it('keeps a typed shop price, wherever the cost went', () => {
+    for (const cost of ['10', '25', '0']) {
+      expect(decidePrice(row({ existingPrice: m('20') }), now({ cost, stored: '20' }))).toEqual({
+        kind: 'keep',
+        price: m('20'),
+        why: 'typed',
+        detail: null,
+      });
     }
   });
 
-  it('says when the kept price is not the one the preview showed', () => {
-    const decision = decidePrice(row({ mode: 'keep', existingPrice: m('20') }), now({ cost: '10', stored: '21' }));
-    expect(decision).toMatchObject({ kind: 'keep', detail: 'The price is $21.00, not the $20.00 of the preview.' });
-  });
-
-  it('prices by the rule when the price is gone, with the publish limit', () => {
-    const gone = decidePrice(row({ mode: 'keep', existingPrice: m('20') }), now({ cost: '10' }));
-    expect(gone).toMatchObject({ kind: 'write', origin: 'rule', ruleId: 7, atFloor: false });
-    expect(wire((gone as { price: Money }).price)).toBe('13.9900');
-    expect((gone as { detail: string }).detail).toBe('The price is $13.99, not the $20.00 of the preview.');
-    const jumped = decidePrice(row({ mode: 'keep', existingPrice: m('20') }), now({ cost: '100' }));
-    expect(jumped).toMatchObject({ kind: 'refuse', reason: 'cost_moved' });
-  });
-});
-
-describe('decidePrice: rule', () => {
-  it('prices by the rule of now when the service has no price: the cost unchanged gives the preview figure', () => {
-    const decision = decidePrice(row(), now({ cost: '10' }));
-    expect(decision).toMatchObject({ kind: 'write', origin: 'rule', ruleId: 7, atFloor: false, detail: null });
-    expect(wire((decision as { price: Money }).price)).toBe('13.9900');
-    expect(wire((decision as { cost: Money }).cost)).toBe('10.0000');
-  });
-
-  it('moved inside the limit: the rule price of the new cost and floor, never the preview figure, said in the detail', () => {
-    // +10 %: 11 x 1.30 = 14.30, then 14.99.
-    const up = decidePrice(row(), now({ cost: '11' }));
-    expect(wire((up as { price: Money }).price)).toBe('14.9900');
-    expect(wire((up as { cost: Money }).cost)).toBe('11.0000');
-    expect((up as { detail: string }).detail).toBe('The price is $14.99, not the $13.99 of the preview.');
-    // Exactly the limit (+25 %) is still followed.
-    expect(decidePrice(row(), now({ cost: '12.5' })).kind).toBe('write');
-    // A floor given over the rule's raw figure lifts it (price_at_floor) and stays a whole cent at or above the floor. The real
-    // floor is the cost, which the raw figure never goes under, so this is the evaluator honouring a floor it is handed.
-    const lifted = decidePrice(row(), now({ cost: '10', floor: '13.50' }));
-    expect(lifted).toMatchObject({ kind: 'write', atFloor: true });
-    expect(wire((lifted as { price: Money }).price)).toBe('13.9900');
-  });
-
-  it('refuses cost_moved with both costs for a cost 10 times higher, one unit over the limit, or fallen by more than it', () => {
-    const ten = decidePrice(row(), now({ cost: '100' }));
-    expect(ten).toEqual({
-      kind: 'refuse',
-      reason: 'cost_moved',
-      from: m('10'),
-      to: m('100'),
-      detail: 'The cost moved from $10.00 to $100.00 since the preview. Check the preview again.',
+  it('keeps a typed price under the cost as typed (the shop charges the floor over it, or the price on clearance)', () => {
+    expect(decidePrice(row({ existingPrice: m('8') }), now({ cost: '10', stored: '8' }))).toMatchObject({
+      kind: 'keep',
+      price: m('8'),
+      why: 'typed',
     });
-    expect(decidePrice(row(), now({ cost: '12.5001' }))).toMatchObject({ reason: 'cost_moved' });
-    expect(decidePrice(row(), now({ cost: '5' }))).toMatchObject({ reason: 'cost_moved' });
   });
 
-  it('a limit of 0 refuses any move and accepts none at all', () => {
-    const strict = { id: 7, autoFollowPercent: 0 };
-    expect(decidePrice(row(), now({ cost: '10.0001', rule: strict }))).toMatchObject({
-      reason: 'cost_moved',
-    });
-    expect(decidePrice(row(), now({ cost: '10', rule: strict })).kind).toBe('write');
-  });
-
-  it('refuses price_missing without a rule (no_rule) and at a cost of 0 (no_cost)', () => {
-    expect(decidePrice(row(), now({ cost: '10', rule: null }))).toEqual({
-      kind: 'refuse',
-      reason: 'price_missing',
-      missing: 'no_rule',
+  it('sells at the cost when nothing is typed: the cost of now, never a rule price', () => {
+    expect(decidePrice(row(), now({ cost: '10' }))).toEqual({
+      kind: 'keep',
+      price: m('10'),
+      why: 'cost',
       detail: null,
     });
+    expect(decidePrice(row(), now({ cost: '0.0001' }))).toMatchObject({
+      price: m('0.0001'),
+      why: 'cost',
+    });
+  });
+
+  it('says so when the price differs from the figure of the preview: a moved cost, or a price typed or removed since', () => {
+    expect(decidePrice(row(), now({ cost: '12.5' }))).toEqual({
+      kind: 'keep',
+      price: m('12.5'),
+      why: 'cost',
+      detail: 'The price is $12.50, not the $10.00 of the preview.',
+    });
+    expect(decidePrice(row(), now({ cost: '10', stored: '25.99' })).detail).toBe(
+      'The price is $25.99, not the $10.00 of the preview.',
+    );
+    expect(decidePrice(row({ existingPrice: m('25.99') }), now({ cost: '10' })).detail).toBe(
+      'The price is $10.00, not the $25.99 of the preview.',
+    );
+  });
+
+  it('refuses price_missing (no_cost) only for a service with nothing typed and a cost of 0', () => {
     expect(decidePrice(row({ cost: m('0') }), now({ cost: '0' }))).toEqual({
       kind: 'refuse',
       reason: 'price_missing',
       missing: 'no_cost',
       detail: null,
     });
+    // A cost of 0 with a typed price is a price.
+    expect(decidePrice(row({ cost: m('0') }), now({ cost: '0', stored: '4' })).kind).toBe('keep');
   });
 
-  it('a following price now: no write (it is the rule price, or a proposal waits), even with replacesPrice', () => {
-    for (const replacesPrice of [null, m('20')]) {
-      const decision = decidePrice(row({ replacesPrice }), now({ cost: '10', stored: '20', following: true }));
-      expect(decision).toMatchObject({ kind: 'keep', why: 'following' });
-      expect(wire((decision as { price: Money }).price)).toBe('20.0000');
+  it('never decides a write, a below_floor or a cost_moved refusal any more', () => {
+    for (const cost of ['0', '0.0001', '5', '10', '100']) {
+      for (const stored of [null, '1', '20']) {
+        const decision = decidePrice(row(), now({ cost, stored }));
+        expect(['keep', 'refuse']).toContain(decision.kind);
+        if (decision.kind === 'refuse') expect(decision.reason).toBe('price_missing');
+      }
     }
-  });
-
-  it('replacesPrice equal to the stored typed price: the rule price', () => {
-    const decision = decidePrice(row({ replacesPrice: m('20') }), now({ cost: '10', stored: '20' }));
-    expect(decision).toMatchObject({ kind: 'write', origin: 'rule', ruleId: 7 });
-    expect(wire((decision as { price: Money }).price)).toBe('13.9900');
-    // ... with the publish limit still in force.
-    expect(decidePrice(row({ replacesPrice: m('20') }), now({ cost: '100', stored: '20' }))).toMatchObject({
-      reason: 'cost_moved',
-    });
-  });
-
-  it('a typed price and no replacesPrice, or another one: no write, and the detail says a typed price was kept', () => {
-    for (const replacesPrice of [null, m('20')]) {
-      const decision = decidePrice(row({ replacesPrice }), now({ cost: '10', stored: '21' }));
-      expect(decision).toEqual({ kind: 'keep', price: m('21'), why: 'typed_since', detail: TYPED_SINCE_DETAIL });
-    }
-    // Under a risen cost too: the typed price is kept (the sale-time floor covers it).
-    expect(decidePrice(row(), now({ cost: '30', stored: '21' }))).toMatchObject({ why: 'typed_since' });
-  });
-
-  it('a following price stays when the cost moved since the preview, over the price too: no write', () => {
-    expect(decidePrice(row(), now({ cost: '30', stored: '13.99', following: true }))).toEqual({
-      kind: 'keep',
-      price: m('13.99'),
-      why: 'following',
-      detail: null,
-    });
-    expect(decidePrice(row(), now({ cost: '5', stored: '14.50', following: true }))).toEqual({
-      kind: 'keep',
-      price: m('14.50'),
-      why: 'following',
-      detail: 'The price is $14.50, not the $13.99 of the preview.',
-    });
-  });
-});
-
-/**
- * The three rows of the price table that are priced "by the rule" (plan 31 section 6.2): each one's choice, the stored price it
- * meets, and the figure its preview showed (the one a different price is compared with in the detail).
- */
-const BY_THE_RULE: ReadonlyArray<{
-  readonly name: string;
-  readonly choice: Partial<PriceRow>;
-  readonly stored: string | null;
-  readonly shown: string;
-}> = [
-  { name: 'rule with no price', choice: {}, stored: null, shown: '$13.99' },
-  { name: 'keep with the price gone', choice: { mode: 'keep', existingPrice: m('20') }, stored: null, shown: '$20.00' },
-  {
-    name: 'rule with replacesPrice equal to the stored typed price',
-    choice: { replacesPrice: m('20') },
-    stored: '20',
-    shown: '$13.99',
-  },
-];
-
-for (const { name, choice, stored, shown } of BY_THE_RULE) {
-  describe(`decidePrice by the rule: ${name}`, () => {
-    const strict = { id: 7, autoFollowPercent: 0 };
-    const decide = (
-      service: { cost: string; floor?: string; rule?: { id: number; autoFollowPercent: number } | null },
-      overrides: Partial<PriceRow> = {},
-    ) => decidePrice(row({ ...choice, ...overrides }), now({ ...service, stored }));
-    const differs = (price: string) => `The price is ${price}, not the ${shown} of the preview.`;
-    const costMovedTo = (cost: string, to: string, from = '$10.00'): PriceDecision => ({
-      kind: 'refuse',
-      reason: 'cost_moved',
-      from: m(from.slice(1)),
-      to: m(cost),
-      detail: `The cost moved from ${from} to ${to} since the preview. Check the preview again.`,
-    });
-    const missing = (half: 'no_rule' | 'no_cost'): PriceDecision => ({
-      kind: 'refuse',
-      reason: 'price_missing',
-      missing: half,
-      detail: null,
-    });
-
-    it('the cost unchanged: the rule price, with the cost of now', () => {
-      expect(decide({ cost: '10' })).toEqual({
-        kind: 'write',
-        origin: 'rule',
-        price: m('13.99'),
-        ruleId: 7,
-        cost: m('10'),
-        atFloor: false,
-        detail: shown === '$13.99' ? null : differs('$13.99'),
-      });
-    });
-
-    it('moved inside the limit, either way, or by exactly the limit: the rule price of the new cost, said in the detail', () => {
-      // +10 %: 14.30 gives 14.99; -10 %: 11.70 gives 11.99; +25 %: 16.25 gives 16.99; -25 %: 9.75 gives 9.99.
-      for (const [cost, price] of [
-        ['11', '14.99'],
-        ['9', '11.99'],
-        ['12.5', '16.99'],
-        ['7.5', '9.99'],
-      ] as const) {
-        expect(decide({ cost }), cost).toEqual({
-          kind: 'write',
-          origin: 'rule',
-          price: m(price),
-          ruleId: 7,
-          cost: m(cost),
-          atFloor: false,
-          detail: differs(`$${price}`),
-        });
-      }
-    });
-
-    it('one unit over the limit, either way: cost_moved with both costs', () => {
-      expect(decide({ cost: '12.5001' })).toEqual(costMovedTo('12.5001', '$12.5001'));
-      expect(decide({ cost: '7.4999' })).toEqual(costMovedTo('7.4999', '$7.4999'));
-    });
-
-    it('moved 10 times, or fallen by more than the limit: cost_moved, nothing to write', () => {
-      expect(decide({ cost: '100' })).toEqual(costMovedTo('100', '$100.00'));
-      expect(decide({ cost: '5' })).toEqual(costMovedTo('5', '$5.00'));
-    });
-
-    it('a limit of 0 refuses any move, either way, and prices an unchanged cost', () => {
-      expect(decide({ cost: '10.0001', rule: strict })).toEqual(costMovedTo('10.0001', '$10.0001'));
-      expect(decide({ cost: '9.9999', rule: strict })).toEqual(costMovedTo('9.9999', '$9.9999'));
-      expect(decide({ cost: '10', rule: strict })).toMatchObject({ kind: 'write', origin: 'rule' });
-    });
-
-    it('no active rule: price_missing (no_rule), whatever the cost did', () => {
-      for (const cost of ['10', '100', '5', '0']) {
-        expect(decide({ cost, rule: null }), cost).toEqual(missing('no_rule'));
-      }
-    });
-
-    it('a cost of 0 now: price_missing (no_cost), not cost_moved, though the preview had a cost', () => {
-      expect(decide({ cost: '0' })).toEqual(missing('no_cost'));
-      expect(decide({ cost: '0', rule: strict })).toEqual(missing('no_cost'));
-      expect(decide({ cost: '0' }, { cost: m('0') })).toEqual(missing('no_cost'));
-    });
-
-    it('a cost that appeared since a preview at 0 is a move over any limit', () => {
-      expect(decide({ cost: '10' }, { cost: m('0') })).toEqual(costMovedTo('10', '$10.00', '$0.00'));
-    });
-
-    it('a floor over the rule raw figure (the evaluator honours the floor it is given): the rule price of that floor, never under it', () => {
-      // Over the raw 13.00 the floor is the base (atFloor): 13.50 rounds to 13.99, 15 to 15.99. At the real floor, the cost 10,
-      // nothing changes.
-      for (const [floor, price, atFloor] of [
-        ['13.50', '13.99', true],
-        ['15', '15.99', true],
-        ['10', '13.99', false],
-      ] as const) {
-        const decision = decide({ cost: '10', floor });
-        expect(decision, floor).toEqual({
-          kind: 'write',
-          origin: 'rule',
-          price: m(price),
-          ruleId: 7,
-          cost: m('10'),
-          atFloor,
-          detail: `$${price}` === shown ? null : differs(`$${price}`),
-        });
-        expect((decision as { price: Money }).price.cmp(m(floor))).toBeGreaterThanOrEqual(0);
-      }
-    });
-  });
-}
-
-describe('normalisePriceMode', () => {
-  const none = { price: null, following: false };
-  const typed = { price: m('20'), following: false };
-  const following = { price: m('20'), following: true };
-
-  it('gives the default at prepare: keep with a retail price, else rule', () => {
-    expect(normalisePriceMode(null, none)).toEqual({ mode: 'rule', override: null, replacesPrice: null });
-    expect(normalisePriceMode(null, typed)).toEqual({ mode: 'keep', override: null, replacesPrice: null });
-    expect(normalisePriceMode(null, following)).toEqual({ mode: 'keep', override: null, replacesPrice: null });
-  });
-
-  it('turns a rule row without replacesPrice into keep when a price appeared', () => {
-    const rule = { mode: 'rule' as const, override: null, replacesPrice: null };
-    expect(normalisePriceMode(rule, typed)).toEqual({ mode: 'keep', override: null, replacesPrice: null });
-    expect(normalisePriceMode(rule, none)).toEqual(rule);
-  });
-
-  it('drops replacesPrice when the stored price is not it (another price, a following one, none)', () => {
-    const chosen = { mode: 'rule' as const, override: null, replacesPrice: m('20') };
-    expect(normalisePriceMode(chosen, typed)).toEqual(chosen);
-    expect(normalisePriceMode(chosen, { price: m('21'), following: false })).toEqual({
-      mode: 'keep',
-      override: null,
-      replacesPrice: null,
-    });
-    expect(normalisePriceMode(chosen, following)).toEqual({ mode: 'keep', override: null, replacesPrice: null });
-    expect(normalisePriceMode(chosen, none)).toEqual({ mode: 'rule', override: null, replacesPrice: null });
-  });
-
-  it('turns keep into rule when the price is gone, and keeps manual', () => {
-    expect(normalisePriceMode({ mode: 'keep', override: null, replacesPrice: null }, none)).toEqual({
-      mode: 'rule',
-      override: null,
-      replacesPrice: null,
-    });
-    const manual = { mode: 'manual' as const, override: m('15'), replacesPrice: null };
-    for (const stored of [none, typed, following]) expect(normalisePriceMode(manual, stored)).toEqual(manual);
-  });
-
-  it('applies the price keys: a typed price, the rule over a typed price only, keep, reset; each clears the others', () => {
-    const manual = { mode: 'manual' as const, override: m('15'), replacesPrice: null };
-    expect(normalisePriceMode(null, typed, { kind: 'typed', price: m('16') })).toEqual({
-      mode: 'manual',
-      override: m('16'),
-      replacesPrice: null,
-    });
-    expect(normalisePriceMode(manual, typed, { kind: 'rule' })).toEqual({
-      mode: 'rule',
-      override: null,
-      replacesPrice: m('20'),
-    });
-    // No typed price to replace: the rule, without replacesPrice (and keep when the price follows already).
-    expect(normalisePriceMode(manual, none, { kind: 'rule' })).toEqual({
-      mode: 'rule',
-      override: null,
-      replacesPrice: null,
-    });
-    expect(normalisePriceMode(manual, following, { kind: 'rule' })).toEqual({
-      mode: 'keep',
-      override: null,
-      replacesPrice: null,
-    });
-    expect(normalisePriceMode(manual, typed, { kind: 'keep' })).toEqual({
-      mode: 'keep',
-      override: null,
-      replacesPrice: null,
-    });
-    expect(normalisePriceMode(manual, none, { kind: 'reset' })).toEqual({
-      mode: 'rule',
-      override: null,
-      replacesPrice: null,
-    });
-    expect(normalisePriceMode(manual, typed, { kind: 'reset' })).toEqual({
-      mode: 'keep',
-      override: null,
-      replacesPrice: null,
-    });
-    expect(() => normalisePriceMode(null, none, { kind: 'typed', price: m('0') })).toThrow(RangeError);
   });
 });
 
@@ -468,39 +127,29 @@ function facts(overrides: Partial<PublishFacts> = {}): PublishFacts {
   };
 }
 
-const ruleWrite = decidePrice(row(), now({ cost: '10' }));
+const atCost = decidePrice(row(), now({ cost: '10' }));
 
 describe('evaluateItem', () => {
   it('judges every blocking reason in its order, the first that applies winning', () => {
-    const cases: Array<[Partial<PublishFacts>, string, Parameters<typeof evaluateItem>[0]['price'], boolean, string]> =
-      [
-        [{ listed: true, serviceStatus: 'disabled' }, '', undefined, true, 'already_listed'],
-        [{ serviceStatus: 'disabled', categoryActive: false }, '', undefined, true, 'service_disabled'],
-        [{ categoryActive: false, categoryAllowedGroupIds: [1] }, '', undefined, true, 'category_inactive'],
-        [{ categoryAllowedGroupIds: [1], serviceType: 'file' }, '', undefined, true, 'b2b_only'],
-        [{ serviceType: 'file', supply: 'no_link' }, '', undefined, true, 'not_orderable'],
-        [{ supply: 'supplier_unavailable' }, '', undefined, true, 'supplier_unavailable'],
-        [{ supply: 'no_link' }, '', undefined, true, 'supplier_unavailable'],
-        [{ supply: 'out_of_stock' }, '', undefined, true, 'out_of_stock'],
-        [{}, '   ', undefined, true, 'title_missing'],
-        [{}, 'x'.repeat(201), undefined, true, 'title_too_long'],
-        [
-          {},
-          'Title',
-          { kind: 'refuse', reason: 'price_missing', missing: 'no_rule', detail: null },
-          true,
-          'price_missing',
-        ],
-        [{}, 'Title', decidePrice(row({ mode: 'manual', override: m('1') }), now({ cost: '10' })), true, 'below_floor'],
-        [{}, 'Title', ruleWrite, true, 'slug_taken'],
-      ];
-    for (const [overrides, title, price, staffSlugTaken, reason] of cases) {
+    const cases: Array<[Partial<PublishFacts>, string, Parameters<typeof evaluateItem>[0]['price'], string]> = [
+      [{ listed: true, serviceStatus: 'disabled' }, '', undefined, 'already_listed'],
+      [{ serviceStatus: 'disabled', categoryActive: false }, '', undefined, 'service_disabled'],
+      [{ categoryActive: false, categoryAllowedGroupIds: [1] }, '', undefined, 'category_inactive'],
+      [{ categoryAllowedGroupIds: [1], serviceType: 'file' }, '', undefined, 'b2b_only'],
+      [{ serviceType: 'file', supply: 'no_link' }, '', undefined, 'not_orderable'],
+      [{ supply: 'supplier_unavailable' }, '', undefined, 'supplier_unavailable'],
+      [{ supply: 'no_link' }, '', undefined, 'supplier_unavailable'],
+      [{ supply: 'out_of_stock' }, '', undefined, 'out_of_stock'],
+      [{}, '   ', undefined, 'title_missing'],
+      [{}, 'x'.repeat(201), undefined, 'title_too_long'],
+      [{}, 'Title', { kind: 'refuse', reason: 'price_missing', missing: 'no_cost', detail: null }, 'price_missing'],
+    ];
+    for (const [overrides, title, price, reason] of cases) {
       const result = evaluateItem({
         facts: facts(overrides),
         title,
         flags: [],
         ...(price === undefined ? {} : { price }),
-        staffSlugTaken,
       });
       expect(result.blockedReason, reason).toBe(reason as never);
       expect(result.state).toBe('blocked');
@@ -546,7 +195,7 @@ describe('evaluateItem', () => {
 
   it('puts a row with a hard flag in review and keeps a soft flag ready', () => {
     for (const flag of ['title_long', 'duplicate_name', 'title_taken', 'quantity_text', 'multi_country']) {
-      expect(evaluateItem({ facts: facts(), title: 'T', flags: [flag], price: ruleWrite }).state, flag).toBe('review');
+      expect(evaluateItem({ facts: facts(), title: 'T', flags: [flag], price: atCost }).state, flag).toBe('review');
     }
     for (const flag of [
       'title_81_100',
@@ -558,17 +207,17 @@ describe('evaluateItem', () => {
       'country_from_group',
       'carrier_no_country',
     ]) {
-      expect(evaluateItem({ facts: facts(), title: 'T', flags: [flag], price: ruleWrite }).state, flag).toBe('ready');
+      expect(evaluateItem({ facts: facts(), title: 'T', flags: [flag], price: atCost }).state, flag).toBe('ready');
     }
   });
 
   it('sets the price flags from the decision and drops stale ones, and leaves them alone without a decision', () => {
-    const lifted = decidePrice(row(), now({ cost: '10', floor: '13.50' }));
-    expect(evaluateItem({ facts: facts(), title: 'T', flags: ['no_brand', 'no_rule'], price: lifted }).flags).toEqual([
-      'price_at_floor',
-      'no_brand',
-    ]);
-    const kept = decidePrice(row({ mode: 'keep' }), now({ cost: '10', stored: '20' }));
+    // The flags of the retired rules go: a row at the cost has no price flag.
+    expect(
+      evaluateItem({ facts: facts(), title: 'T', flags: ['no_brand', 'no_rule', 'price_at_floor'], price: atCost })
+        .flags,
+    ).toEqual(['no_brand']);
+    const kept = decidePrice(row(), now({ cost: '10', stored: '20' }));
     expect(evaluateItem({ facts: facts(), title: 'T', flags: ['price_at_floor'], price: kept })).toMatchObject({
       state: 'ready',
       flags: ['price_kept'],
@@ -581,91 +230,19 @@ describe('evaluateItem', () => {
     expect(evaluateItem({ facts: facts(), title: 'T', flags: ['price_kept', 'bogus'] }).flags).toEqual(['price_kept']);
   });
 
-  it('applies the tick rule: blocked loses it, leaving blocked gets the default of the new state, otherwise it stays', () => {
-    const missing = { kind: 'refuse', reason: 'price_missing', missing: 'no_rule', detail: null } as const;
-    const ready = { facts: facts(), title: 'T', flags: [] as string[], price: ruleWrite };
-    const review = { ...ready, flags: ['title_long'] };
-    // A new row gets the default of its state.
+  it('ticks only a ready row: nothing is fixed automatically (decision 083)', () => {
+    const missing = { kind: 'refuse', reason: 'price_missing', missing: 'no_cost', detail: null } as const;
+    const ready = { facts: facts(), title: 'T', flags: [] as string[], price: atCost };
     expect(evaluateItem(ready).included).toBe(true);
-    expect(evaluateItem(review).included).toBe(false);
-    // Becoming blocked clears a tick.
-    expect(evaluateItem({ ...ready, price: missing, previous: { state: 'ready', included: true } }).included).toBe(
-      false,
-    );
-    // Leaving blocked: the default of the new state.
-    expect(evaluateItem({ ...ready, previous: { state: 'blocked', included: false } }).included).toBe(true);
-    expect(evaluateItem({ ...review, previous: { state: 'blocked', included: false } }).included).toBe(false);
-    // Otherwise the tick stays as staff left it.
-    expect(evaluateItem({ ...ready, previous: { state: 'ready', included: false } }).included).toBe(false);
-    expect(evaluateItem({ ...review, previous: { state: 'ready', included: true } }).included).toBe(true);
-    expect(evaluateItem({ ...ready, previous: { state: 'review', included: false } }).included).toBe(false);
-  });
-
-  it('refuses a cost_moved decision: a draft is evaluated with its own cost', () => {
-    const moved = decidePrice(row(), now({ cost: '100' }));
-    expect(() => evaluateItem({ facts: facts(), title: 'T', flags: [], price: moved })).toThrow(RangeError);
+    expect(evaluateItem({ ...ready, flags: ['title_long'] }).included).toBe(false);
+    expect(evaluateItem({ ...ready, price: missing }).included).toBe(false);
+    expect(evaluateItem({ ...ready, facts: facts({ supply: 'no_link' }) }).included).toBe(false);
   });
 
   it('itemState follows the reason and the hard flags', () => {
     expect(itemState('slug_taken', [])).toBe('blocked');
     expect(itemState(null, ['multi_country'])).toBe('review');
     expect(itemState(null, ['no_brand', 'price_kept'])).toBe('ready');
-  });
-});
-
-describe('reflag', () => {
-  const detected = {
-    title: 'Chimera Tool Activation 12 Months',
-    slug: 'chimera-tool-activation-12-months',
-    brand: 'Chimera',
-    brandKind: 'tool' as const,
-    carrier: '',
-    country: '',
-  };
-  const base = { flags: [] as string[], ...detected, detected };
-
-  it('recomputes the title flags from the edited title and brand', () => {
-    expect(reflag({ ...base, title: 'x'.repeat(101) })).toEqual(['title_long', 'title_lacks_brand']);
-    expect(reflag({ ...base, title: 'Chimera '.padEnd(90, 'x') })).toEqual(['title_81_100']);
-    expect(reflag({ ...base, flags: ['title_long'], title: 'Chimera short' })).toEqual([]);
-    // A tool brand the title does not hold, then a brand staff typed (no kind: never lacking), then none.
-    expect(reflag({ ...base, title: 'Activation 12 Months' })).toEqual(['title_lacks_brand']);
-    expect(reflag({ ...base, title: 'Activation 12 Months', brand: 'Octoplus' })).toEqual([]);
-    expect(reflag({ ...base, brand: '' })).toEqual(['no_brand']);
-    expect(reflag({ ...base, flags: ['no_brand'], brand: 'Apple' })).toEqual([]);
-  });
-
-  it('sets carrier_no_country from the carrier and the country, and keeps multi_country only while the country is empty', () => {
-    expect(reflag({ ...base, carrier: 'AT&T' })).toEqual(['carrier_no_country']);
-    expect(reflag({ ...base, flags: ['carrier_no_country'], carrier: 'AT&T', country: 'US' })).toEqual([]);
-    expect(reflag({ ...base, flags: ['multi_country'] })).toEqual(['multi_country']);
-    expect(reflag({ ...base, flags: ['multi_country'], country: 'US' })).toEqual([]);
-    // Never added by an edit.
-    expect(reflag({ ...base, country: '' })).toEqual([]);
-  });
-
-  it('keeps a detection flag only while its field holds the detected value', () => {
-    const withCountry = { ...base, country: 'US', detected: { ...detected, country: 'US' } };
-    expect(reflag({ ...withCountry, flags: ['country_from_group'] })).toEqual(['country_from_group']);
-    expect(reflag({ ...withCountry, flags: ['country_from_group'], country: 'GB' })).toEqual([]);
-    for (const flag of ['brackets_repaired', 'marketing_kept']) {
-      expect(reflag({ ...base, flags: [flag] })).toEqual([flag as never]);
-      expect(reflag({ ...base, flags: [flag], title: 'Chimera Tool 12 Months' })).toEqual([]);
-    }
-    expect(reflag({ ...base, flags: ['slug_suffixed'] })).toEqual(['slug_suffixed']);
-    expect(reflag({ ...base, flags: ['slug_suffixed'], slug: 'chimera' })).toEqual([]);
-  });
-
-  it('takes title_taken from the caller, and keeps the flags of the supplier name and of the price', () => {
-    expect(reflag({ ...base, flags: ['title_taken'] })).toEqual(['title_taken']);
-    expect(reflag({ ...base, flags: ['title_taken'], titleTaken: false })).toEqual([]);
-    expect(reflag({ ...base, titleTaken: true })).toEqual(['title_taken']);
-    expect(reflag({ ...base, flags: ['duplicate_name', 'quantity_text', 'price_kept', 'no_rule'] })).toEqual([
-      'duplicate_name',
-      'quantity_text',
-      'price_kept',
-      'no_rule',
-    ]);
   });
 });
 
@@ -681,112 +258,39 @@ describe('the closed lists', () => {
     ]);
   });
 
-  it('PUBLISH_RESULT_REASONS holds left_out, every blocking reason, service_gone, cost_moved and failed, once each', () => {
+  it('PUBLISH_RESULT_REASONS holds left_out, every blocking reason, every flag that needs a person, service_gone, cost_moved, over_limit and failed, once each', () => {
     expect(new Set(PUBLISH_RESULT_REASONS).size).toBe(PUBLISH_RESULT_REASONS.length);
     for (const reason of PUBLISH_BLOCK_REASONS) expect(PUBLISH_RESULT_REASONS as readonly string[]).toContain(reason);
-    for (const reason of ['left_out', 'service_gone', 'cost_moved', 'failed']) {
+    for (const reason of REVIEW_FLAGS) expect(PUBLISH_RESULT_REASONS as readonly string[]).toContain(reason);
+    for (const reason of ['left_out', 'service_gone', 'cost_moved', 'over_limit', 'failed']) {
       expect(PUBLISH_RESULT_REASONS as readonly string[]).toContain(reason);
     }
   });
+
+  it('REVIEW_FLAGS are the naming hard flags, in the order of PUBLISH_FLAGS', () => {
+    const hard: readonly string[] = PUBLISH_FLAGS.filter((flag) => HARD_NAMING_FLAGS.has(flag as never));
+    expect([...REVIEW_FLAGS] as string[]).toEqual([...hard]);
+  });
 });
 
-const T0 = new Date('2026-11-17T09:00:00.000Z');
-const COUNTS: PublishRunCounts = {
-  ready: 1,
-  review: 0,
-  blocked: 0,
-  included: 1,
-  noRule: 0,
-  published: 0,
-  skipped: 0,
-  refused: 0,
-  pending: 1,
-};
-
-function runRow(overrides: Partial<ListingPublishRun> = {}): ListingPublishRun {
-  return {
-    id: 3,
-    status: 'running',
-    source: 'console',
-    sourceRunId: null,
-    scope: { kind: 'all' },
-    replacedByRunId: null,
-    listed: true,
-    auto: false,
-    rulesVersion: 1,
-    total: 1,
-    publishedCount: 0,
-    skippedCount: 0,
-    refusedCount: 0,
-    error: null,
-    requestedBy: 2,
-    attempt: 1,
-    prepareClaimedAt: T0,
-    preparedAt: T0,
-    startedAt: T0,
-    finishedAt: null,
-    heartbeatAt: T0,
-    switchStatus: null,
-    switchListed: null,
-    switchedCount: 0,
-    switchSkippedCount: 0,
-    switchError: null,
-    createdAt: T0,
-    updatedAt: T0,
-    ...overrides,
-  };
-}
-
-describe('the stall rule and the run view', () => {
-  it('reads a live run stalled after five minutes without a heartbeat, never a finished one', () => {
-    const at = T0.getTime();
-    for (const status of ['preparing', 'queued', 'running'] as const) {
-      expect(isStalled({ status, heartbeatAt: T0 }, at + PUBLISH_STALE_MS)).toBe(false);
-      expect(isStalled({ status, heartbeatAt: T0 }, at + PUBLISH_STALE_MS + 1)).toBe(true);
-    }
-    for (const status of ['draft', 'succeeded', 'failed', 'cancelled'] as const) {
-      expect(isStalled({ status, heartbeatAt: T0 }, at + 10 * PUBLISH_STALE_MS)).toBe(false);
-    }
-    expect(isSwitchStalled({ switchStatus: 'running', heartbeatAt: T0 }, at + PUBLISH_STALE_MS + 1)).toBe(true);
-    expect(isSwitchStalled({ switchStatus: 'done', heartbeatAt: T0 }, at + 10 * PUBLISH_STALE_MS)).toBe(false);
-    expect(isSwitchStalled({ switchStatus: null, heartbeatAt: T0 }, at + 10 * PUBLISH_STALE_MS)).toBe(false);
+describe('leftOutReason (decision 083: every row that is not published ends with a reason)', () => {
+  it('names the blocking reason first', () => {
+    expect(leftOutReason({ blockedReason: 'supplier_unavailable', flags: ['title_long'] })).toBe(
+      'supplier_unavailable',
+    );
+    expect(leftOutReason({ blockedReason: 'b2b_only', flags: [] })).toBe('b2b_only');
   });
 
-  it('shows a run as the console reads it, and a stalled one as failed with its message (a read never writes)', () => {
-    const at = T0.getTime();
-    const view = runView(runRow({ sourceRunId: 9, replacedByRunId: 4 }), COUNTS, 'Rami K.', at);
-    expect(view).toEqual({
-      id: 3,
-      status: 'running',
-      source: 'console',
-      quickAddRunId: 9,
-      scope: { kind: 'all' },
-      listed: true,
-      auto: false,
-      total: 1,
-      counts: COUNTS,
-      switch: { status: null, listed: null, switched: 0, skipped: 0, error: null },
-      replacedBy: 4,
-      error: null,
-      requestedBy: 2,
-      requestedByName: 'Rami K.',
-      createdAt: T0.toISOString(),
-      preparedAt: T0.toISOString(),
-      startedAt: T0.toISOString(),
-      finishedAt: null,
-    });
-    const late = at + PUBLISH_STALE_MS + 1;
-    expect(runView(runRow(), COUNTS, null, late)).toMatchObject({ status: 'failed', error: STALLED_ERROR });
-    expect(runView(runRow({ status: 'preparing' }), COUNTS, null, late)).toMatchObject({
-      status: 'failed',
-      error: PREPARE_STALLED_ERROR,
-    });
-    expect(
-      runView(runRow({ status: 'succeeded', switchStatus: 'running', switchListed: false }), COUNTS, null, late),
-    ).toMatchObject({
-      status: 'succeeded',
-      switch: { status: 'failed', listed: false, error: SWITCH_STALLED_ERROR },
-    });
+  it('else the first flag that needs a person, in the order of PUBLISH_FLAGS', () => {
+    expect(leftOutReason({ blockedReason: null, flags: ['no_brand', 'multi_country', 'duplicate_name'] })).toBe(
+      'duplicate_name',
+    );
+    expect(leftOutReason({ blockedReason: null, flags: ['quantity_text'] })).toBe('quantity_text');
+  });
+
+  it('else left_out (a soft flag never holds a row back)', () => {
+    expect(leftOutReason({ blockedReason: null, flags: ['no_brand', 'slug_suffixed'] })).toBe('left_out');
+    expect(leftOutReason({ blockedReason: null, flags: [] })).toBe('left_out');
   });
 });
 

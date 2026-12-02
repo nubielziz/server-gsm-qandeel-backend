@@ -623,7 +623,9 @@ export const importServices = defineRoute({
     "the order forms take its IMEI: decision 071) and a link of priority 1. A changed item updates the linked service's cost and " +
     'recomputes its effective cost (price ' +
     'untouched; an archived service counts as unchanged). Ids of another supplier are ignored. `createdServiceIds` names the ' +
-    'services this call created, in creation order (decision 060). Two optional keys change only what a new item becomes (decision 063): ' +
+    'services this call created, in creation order (decision 060). The services a call created `active` go on the shop by themselves ' +
+    '(decision 083): one automatic publish run of them per call, made in the same transaction, publishes the ones that are ready at their ' +
+    "cost and gives every other one its reason (the service's `publishFailure`). Two optional keys change only what a new item becomes (decision 063): " +
     '`status` (`active`, the default, or `disabled`: the service is inserted disabled, in the same transaction, so it is never orderable) ' +
     "and `categoryId` (the category every new service goes into instead of the one named after the supplier's group; it must have the " +
     'type of each new service, else `422` on `categoryId` naming the supplier services that do not fit, and nothing is imported; an ' +
@@ -646,7 +648,7 @@ export const importServices = defineRoute({
         .max(500)
         .describe(
           'The services this call created (not the updated or unchanged ones), in creation order, at most 500; `[]` when none ' +
-            'was created: what a publish run of the new services takes (decision 060). Always sent.',
+            'was created. The active ones are already handed to the shop (decision 083). Always sent.',
         ),
     }),
   },

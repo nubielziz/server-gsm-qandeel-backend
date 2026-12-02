@@ -22,7 +22,6 @@ export const rows = [
       'service_supplier_links',
       'supplier_services',
       'suppliers',
-      'retail_price_follows',
     ],
     {
       en: 'The price grid: the cost, base, shop and per-group prices of a page of services with their margins.',

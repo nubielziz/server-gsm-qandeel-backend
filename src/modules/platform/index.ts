@@ -159,7 +159,6 @@ export {
   CUSTOMER_SECURITY_NOTICE_EVENT,
   MERCHANT_MAIL_EVENT_KEYS,
   NotificationEventRegistry,
-  RETAIL_PRICES_FOLLOWED_EVENT,
 } from './notifications/notification-events';
 export type { NotificationEventDefinition } from './notifications/notification-events';
 export { NOTIFICATION_SEND_EVENT, NotificationService } from './notifications/notification.service';
