@@ -8,12 +8,12 @@ import { ShopHandOver, type ShopHandOverChange, type ShopHandOverPort } from '..
 import { AuditService } from '../../../platform';
 import { switchListing, switchRefusal } from '../../application/listing-writes';
 import { lockOf } from '../../domain/listing-rules';
-import { findPublishFacts } from '../../infra/foreign-reads.repository';
+import { activeServiceIdsAmong, findPublishFacts } from '../../infra/foreign-reads.repository';
 import { lockListingOfService } from '../../infra/listing.repository';
 import { SearchSignals } from '../../search/application/search-signals';
 import { NAMING_RULES_VERSION } from '../domain/naming';
 import type { PublishScope } from '../domain/publish-item';
-import { insertRun } from '../infra/publish.repository';
+import { insertRun, servicesOffShopAndIdle } from '../infra/publish.repository';
 import { PublishOutbox } from './publish-outbox';
 
 /** Each id once, in ascending order (the lock order of every multi-service writer). */
@@ -23,7 +23,8 @@ const sortedIds = (ids: readonly number[]): number[] => [...new Set(ids)].sort((
  * Takes the services the catalog and the suppliers hand over and puts them on the shop.
  *
  * Why: decision 083 ("load this logic in background and publish group or single services"; one Active switch for merchants and the
- * shop): an import that created active services, and a service switched on, put their services on the shop without a click. Nothing is
+ * shop): an import that created active services, and a service switched on, put their services on the shop without a click. Decision
+ * 086: so does a staff change to an active service that has no shop page yet (`servicesEdited`). Nothing is
  * fixed automatically: the run publishes the rows that are ready and gives every other row its reason, which the service's
  * `publishFailure` shows. A listing that exists is switched on with the listing route's rule (`switchRefusal`): a listing the lock rule
  * keeps off the shop (B2B only) stays off. The run is `auto` and `listed`, `source` `console` (a staff action in the console), and
@@ -109,6 +110,25 @@ export class AutomaticPublish implements ShopHandOverPort, OnModuleInit {
     }
     if (switched.length > 0) await this.signals.listingsChanged(tx, switched);
     await this.startRun(tx, unlisted, change.staffId);
+  }
+
+  /**
+   * Tries the shop again for services staff just changed (decision 086).
+   *
+   * Why: a service staff make by hand starts automatic with no supplier, so its first way to the shop is a later change (manual
+   * fulfilment, a supplier link, codes in stock, a price), which is not a switch from off to on. Only a live, active service with no
+   * listing is taken: a listing that exists keeps its own switch (staff's, or the switch-on hand-over's). A service that a live
+   * automatic run holds is left to that run, so two changes in a row make one run.
+   *
+   * Side effects (inside the caller's transaction): one `listing_publish_runs` row and one `storefront.publish_prepare` event, or
+   * nothing.
+   *
+   * @param tx the change's transaction (it holds each service row lock)
+   * @param change the services and who changed them
+   */
+  async servicesEdited(tx: DbExecutor, change: ShopHandOverChange): Promise<void> {
+    const waiting = await servicesOffShopAndIdle(tx, sortedIds(change.serviceIds));
+    await this.startRun(tx, await activeServiceIdsAmong(tx, waiting), change.staffId);
   }
 
   /**

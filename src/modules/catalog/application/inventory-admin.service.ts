@@ -20,6 +20,7 @@ import {
 } from '../domain/inventory-codes';
 import { insertCodeRows, listInventoryRows, nextBatchNumber, voidAvailableCodes } from '../infra/inventory.repository';
 import { lockLiveService } from '../infra/service.repository';
+import { ShopHandOver } from '../ports/shop-hand-over';
 
 /** Rows inserted per statement during an import. */
 const IMPORT_CHUNK = 1_000;
@@ -74,6 +75,7 @@ export class InventoryAdminService {
     private readonly encryption: EncryptionService,
     private readonly tokens: TokenService,
     private readonly signals: CatalogSignals,
+    private readonly shopHandOver: ShopHandOver,
   ) {}
 
   /**
@@ -105,6 +107,10 @@ export class InventoryAdminService {
    * @param staffId the staff member who imports (recorded as `created_by`)
    * @param serviceId the service the codes belong to
    * @param input the pasted lines and an optional batch reference
+   *
+   * Decision 086: codes stored for an active service that has no shop page try the shop again in this transaction (a service
+   * delivered from code stock is `out_of_stock` for the shop until it holds a code): `ShopHandOver.servicesEdited`.
+   *
    * @returns how many codes were stored, counted as duplicates and rejected, and the batch reference used
    * @throws {AppError} `NOT_FOUND` (404: unknown or archived service); `VALIDATION_FAILED` (422 on `codes`, code
    *   `not_stock_service`: the service is not delivered from code stock, decision 069)
@@ -155,6 +161,7 @@ export class InventoryAdminService {
         // Counts only: a clear code never reaches the audit log.
         after: { ...result },
       });
+      if (imported > 0) await this.shopHandOver.servicesEdited(tx, { serviceIds: [serviceId], staffId });
       return result;
     });
   }

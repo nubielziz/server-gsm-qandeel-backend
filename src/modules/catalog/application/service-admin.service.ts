@@ -690,6 +690,10 @@ export class ServiceAdminService {
       // Decision 083: one Active switch for merchants and the shop; a service switched on goes back on the shop in this transaction.
       if (current.status !== 'active' && after!.status === 'active') {
         await this.shopHandOver.servicesSwitchedOn(tx, { serviceIds: [id], staffId: staffIdOf(caller) });
+      } else if (edited && after!.status === 'active') {
+        // Decision 086: a change to an active service that has no shop page tries the shop again (a service made by hand starts
+        // automatic with no supplier, and the change that makes it sellable is not a switch from off to on).
+        await this.shopHandOver.servicesEdited(tx, { serviceIds: [id], staffId: staffIdOf(caller) });
       }
       return this.viewOf(tx, id, access);
     });

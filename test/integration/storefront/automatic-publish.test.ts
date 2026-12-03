@@ -2,6 +2,8 @@
 // listing back on the shop, or goes into one automatic publish run when it has none; an import that created active services
 // (`POST /admin/suppliers/:id/import`) hands them to one automatic run per call. Both are written in the writer's transaction (the
 // catalog's `ShopHandOver`, filled by the storefront's `AutomaticPublish`); the preparation and the apply run through the outbox.
+// Decision 086: a staff change to an active service that has no shop page (the service itself, its supplier chain, codes for its stock)
+// tries the shop again the same way.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { and, asc, eq } from 'drizzle-orm';
 import { type Database, schema as s } from '@src/infra/db';
@@ -14,7 +16,7 @@ import { RUN_STOPPED_DETAIL, overLimitDetail } from '@src/modules/storefront/pub
 import { type AdminApi, adminWith } from '../../support/admin-api';
 import { type TestApp, createTestApp } from '../../support/app';
 import { clearIdentityCaches } from '../../support/auth';
-import { insertCategory, insertService, insertSupplierLink } from '../../support/catalog';
+import { insertCategory, insertService, insertSupplierLink, markStockService } from '../../support/catalog';
 import { TestClock } from '../../support/clock';
 import { closeTestDb, resetDb, testDb } from '../../support/db';
 import { publishItemsOf, seedRun } from '../../support/publish';
@@ -33,7 +35,9 @@ beforeAll(async () => {
 beforeEach(async () => {
   await resetDb();
   await clearIdentityCaches(t);
-  staff = await adminWith(t, ['catalog:*', 'suppliers:*', 'storefront:*', 'pricing:*'], { name: 'Lina S.' });
+  staff = await adminWith(t, ['catalog:*', 'suppliers:*', 'storefront:*', 'pricing:*', 'inventory:*'], {
+    name: 'Lina S.',
+  });
 });
 afterEach(() => {
   mock.restore();
@@ -132,18 +136,127 @@ describe('a service switched on (PATCH /admin/services/:id status disabled to ac
     expect(await listingOf(world.att)).toBeUndefined();
   });
 
-  it('does nothing for any other change: an edit of an active service, switching off, or a disabled service edited', async () => {
+  it('does nothing for a service whose listing staff keep off, for switching off, or for a disabled service edited', async () => {
     const world = await listingWorld(db);
     await insertListingRow(db, world.check, { isListed: false });
 
-    expect((await staff.patch(`/admin/services/${world.att}`, { name: 'Renamed' })).status).toBe(200);
-    expect((await staff.patch(`/admin/services/${world.att}`, { status: 'active' })).status).toBe(200);
+    // A listing that exists keeps its own switch: an edit of its active service does not list it.
+    expect((await staff.patch(`/admin/services/${world.check}`, { name: 'Renamed' })).status).toBe(200);
+    expect((await staff.patch(`/admin/services/${world.check}`, { status: 'active' })).status).toBe(200);
     expect((await setStatus(world.check, 'disabled')).status).toBe(200);
     expect((await staff.patch(`/admin/services/${world.check}`, { name: 'Still off' })).status).toBe(200);
+    // A service without a listing that is switched off, or edited while off, is not handed over.
+    expect((await setStatus(world.att, 'disabled')).status).toBe(200);
+    expect((await staff.patch(`/admin/services/${world.att}`, { name: 'Off and renamed' })).status).toBe(200);
 
     expect(await runs()).toEqual([]);
     expect(await listingOf(world.check)).toMatchObject({ isListed: false });
     expect(await audits('listed on storefront')).toEqual([]);
+  });
+});
+
+describe('a staff change to an active service that has no shop page (decision 086)', () => {
+  const preparer = () => t.app.get(PublishPreparer, { strict: false });
+  const runner = () => t.app.get(PublishRunner, { strict: false });
+
+  it('a service made by hand goes on the shop when staff switch it from automatic to manual', async () => {
+    // The owner's report: an active, automatic service with no supplier cannot be published; manual fulfilment needs no supplier.
+    const world = await listingWorld(db);
+
+    expect((await staff.patch(`/admin/services/${world.att}`, { executionMode: 'manual' })).status).toBe(200);
+
+    const [run] = await runs();
+    expect(run).toMatchObject({
+      status: 'preparing',
+      source: 'console',
+      auto: true,
+      listed: true,
+      scope: { kind: 'services', serviceIds: [world.att] },
+      requestedBy: staff.staffId,
+    });
+    const [prepare] = await eventsOf(PUBLISH_PREPARE_EVENT);
+    expect(prepare).toMatchObject({ aggregateType: 'listing_publish_runs', aggregateId: run!.id });
+    expect(await preparer().run(run!.id)).toBe('queued');
+    expect(await runner().run(run!.id)).toBe('succeeded');
+    expect(await listingOf(world.att)).toMatchObject({ isListed: true });
+  });
+
+  it('two changes in a row make one run, and a change after a run that ended with a reason tries again', async () => {
+    const world = await listingWorld(db);
+
+    expect((await staff.patch(`/admin/services/${world.att}`, { name: 'Renamed' })).status).toBe(200);
+    expect((await staff.patch(`/admin/services/${world.att}`, { name: 'Renamed again' })).status).toBe(200);
+    // The first run holds the service, so the second change made none.
+    const [first, ...others] = await runs();
+    expect(others).toEqual([]);
+    // No supplier link: the run ends with its reason and the service stays off the shop.
+    await preparer().run(first!.id);
+    await runner().run(first!.id);
+    expect(await listingOf(world.att)).toBeUndefined();
+
+    expect((await staff.patch(`/admin/services/${world.att}`, { executionMode: 'manual' })).status).toBe(200);
+
+    const after = await runs();
+    expect(after).toHaveLength(2);
+    expect(after[1]).toMatchObject({ status: 'preparing', scope: { kind: 'services', serviceIds: [world.att] } });
+  });
+
+  it('a supplier chain saved for it tries the shop again (PUT /admin/services/:id/supplier-links)', async () => {
+    const world = await listingWorld(db);
+    const [supplier] = await db
+      .insert(s.suppliers)
+      .values({ name: 'Chain source', driver: 'dhru', baseUrl: 'https://supplier.example', paramFormat: 'dhru_xml' })
+      .returning({ id: s.suppliers.id });
+    const [remote] = await db
+      .insert(s.supplierServices)
+      .values({ supplierId: supplier!.id, remoteId: 'c1', type: 'IMEI', name: 'Remote unlock', credit: '10.0000' })
+      .returning({ id: s.supplierServices.id });
+
+    const saved = await staff.put(`/admin/services/${world.att}/supplier-links`, {
+      links: [{ supplierServiceId: remote!.id, priority: 1 }],
+    });
+
+    expect(saved.status).toBe(200);
+    const made = await runs();
+    expect(made).toHaveLength(1);
+    expect(made[0]).toMatchObject({
+      status: 'preparing',
+      auto: true,
+      scope: { kind: 'services', serviceIds: [world.att] },
+      requestedBy: staff.staffId,
+    });
+  });
+
+  it('codes stored for its stock try the shop again, and an import that stores nothing does not (POST /admin/services/:id/inventory/import)', async () => {
+    const world = await listingWorld(db);
+    await markStockService(db, world.att);
+
+    const stored = await staff.post(`/admin/services/${world.att}/inventory/import`, { codes: ['UT-1000-A1B2'] });
+
+    expect(stored.status).toBe(200);
+    expect(stored.body).toMatchObject({ imported: 1 });
+    const [run] = await runs();
+    expect(run).toMatchObject({
+      status: 'preparing',
+      auto: true,
+      scope: { kind: 'services', serviceIds: [world.att] },
+    });
+    await preparer().run(run!.id);
+    await runner().run(run!.id);
+
+    // The same code again is a duplicate: nothing was stored, so nothing is tried.
+    const again = await staff.post(`/admin/services/${world.att}/inventory/import`, { codes: ['UT-1000-A1B2'] });
+    expect(again.body).toMatchObject({ imported: 0 });
+    expect(await runs()).toHaveLength(1);
+  });
+
+  it('leaves a service that has a shop page as it is', async () => {
+    const world = await listingWorld(db);
+    await insertListingRow(db, world.att, { isListed: true });
+
+    expect((await staff.patch(`/admin/services/${world.att}`, { executionMode: 'manual' })).status).toBe(200);
+
+    expect(await runs()).toEqual([]);
   });
 });
 

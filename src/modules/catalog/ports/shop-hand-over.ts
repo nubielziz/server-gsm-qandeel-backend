@@ -1,5 +1,5 @@
 // The seam from the catalog's and the suppliers' writes to the shop (decision 083): services that were added active, or switched on, go on
-// the shop by themselves. Declared here (the catalog and the suppliers import the catalog, never the storefront); the storefront's publish
+// the shop by themselves; a staff change to an active service that has no shop page tries the shop again (decision 086). Declared here (the catalog and the suppliers import the catalog, never the storefront); the storefront's publish
 // engine registers the implementation at boot.
 import { Injectable } from '@nestjs/common';
 import type { DbExecutor } from '../../../infra/db';
@@ -35,6 +35,14 @@ export interface ShopHandOverPort {
    * @param change the services and who switched them on
    */
   servicesSwitchedOn(tx: DbExecutor, change: ShopHandOverChange): Promise<void>;
+  /**
+   * Tries the shop again for services staff just changed: a live, active service that has no shop page and that no automatic run is
+   * working on goes into one automatic publish run (one run per call). A service with a shop page is left as it is.
+   *
+   * @param tx the change's transaction (it holds each service row lock)
+   * @param change the services and who changed them
+   */
+  servicesEdited(tx: DbExecutor, change: ShopHandOverChange): Promise<void>;
 }
 
 /**
@@ -83,6 +91,22 @@ export class ShopHandOver {
    */
   servicesSwitchedOn(tx: DbExecutor, change: ShopHandOverChange): Promise<void> {
     return this.required().servicesSwitchedOn(tx, change);
+  }
+
+  /**
+   * Tries the shop again for services staff just changed.
+   *
+   * Why: decision 086 (the owner's report: a service made by hand never reached the shop): a service staff create starts automatic with
+   * no supplier, so it cannot be published yet, and the change that makes it sellable (manual fulfilment, a supplier link, codes in
+   * stock, a price) is not a switch from off to on. Every staff write that can lift such a block calls this in its own transaction.
+   *
+   * @param tx the change's transaction
+   * @param change the services and who changed them
+   * @returns when the shop's writes are done, in the caller's transaction
+   * @throws {Error} when the storefront has not registered in this process (a wiring bug, never a client error)
+   */
+  servicesEdited(tx: DbExecutor, change: ShopHandOverChange): Promise<void> {
+    return this.required().servicesEdited(tx, change);
   }
 
   private required(): ShopHandOverPort {

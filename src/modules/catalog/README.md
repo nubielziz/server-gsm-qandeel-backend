@@ -395,8 +395,11 @@ IMEI as Dhru Fusion's `CUSTOM` block (`MerchantApiCatalog`).
 
 `ShopHandOver` (`ports/shop-hand-over.ts`, provided once by the global `CatalogModule`) is the slot through which the catalog and the
 suppliers module hand services to the shop without importing the storefront (it imports them): `servicesAdded(tx, { serviceIds, staffId })`
-(the supplier import's services created active) and `servicesSwitchedOn(tx, { serviceIds, staffId })` (a service switched on). The
-storefront's `AutomaticPublish` registers itself at boot (`register`, once); a call before that throws (a wiring bug). Both run in the
+(the supplier import's services created active), `servicesSwitchedOn(tx, { serviceIds, staffId })` (a service switched on) and
+`servicesEdited(tx, { serviceIds, staffId })` (decision 086: a staff change to an active service that has no shop page tries the shop
+again; called by `PATCH /admin/services/:id` for an edit that leaves the service active, by the suppliers module's
+`PUT /admin/services/:id/supplier-links` and by `POST /admin/services/:id/inventory/import` when a code was stored). The
+storefront's `AutomaticPublish` registers itself at boot (`register`, once); a call before that throws (a wiring bug). All run in the
 writer's transaction, after its service row locks, so the listing row is locked after the service row, as every listing writer does.
 
 The catalog's reads for the publish runs (`application/publish-sources.ts`): `supplyStates` and `serviceIdsOfImportRun` with

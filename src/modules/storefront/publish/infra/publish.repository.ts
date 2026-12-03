@@ -259,6 +259,43 @@ export async function servicesLastLeftOutFor(db: DbExecutor, reasons: readonly s
 }
 
 /**
+ * Keeps, among some services, those that have no listing and that no automatic run is working on.
+ *
+ * Why: decision 086: a staff change to an active service that has no shop page tries the shop again. A service with a listing is left
+ * to its listing's own switch; one that a live automatic run holds (a row without a result in a `preparing`, `queued` or `running` run,
+ * or the service in the scope of a `preparing` run) is left to that run, as {@link servicesLastLeftOutFor} leaves it, so a service is
+ * never put in two live automatic runs at once. Each service is judged under a transaction advisory lock of its own, taken in id order:
+ * not every caller holds the service row for itself (a code import shares it), and two changes at the same moment must not both find
+ * the service idle; the second waits for the first to commit and then finds its run.
+ *
+ * Side effects: one transaction advisory lock per service, held until the end of the caller's transaction.
+ *
+ * @param db the caller's transaction
+ * @param serviceIds the services
+ * @returns the ids that qualify, in ascending order (the caller keeps the live, active ones)
+ */
+export async function servicesOffShopAndIdle(db: DbExecutor, serviceIds: readonly number[]): Promise<number[]> {
+  const ids = [...new Set(serviceIds)].sort((a, b) => a - b);
+  const waiting: number[] = [];
+  for (const serviceId of ids) {
+    await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`storefront:shop_again:${serviceId}`}, 0))`);
+    const result = await db.execute<{ busy: boolean }>(sql`
+      select (
+        exists (select 1 from ${serviceListings} l where l.service_id = ${serviceId})
+        or exists (
+          select 1 from ${items} p join ${runs} pr on pr.id = p.run_id
+          where p.service_id = ${serviceId} and p.result is null and pr.auto
+            and pr.status in ('preparing', 'queued', 'running'))
+        or exists (
+          select 1 from ${runs} pr
+          where pr.auto and pr.status = 'preparing' and pr.scope -> 'serviceIds' @> to_jsonb(${serviceId}::bigint))
+      ) as busy`);
+    if (result.rows[0]?.busy !== true) waiting.push(serviceId);
+  }
+  return waiting;
+}
+
+/**
  * Ticks the rows of an automatic run that only a reason decision 085 removed keeps off the shop, so the apply publishes them.
  *
  * Why: decision 085 (review): an automatic run the old code prepared may still be `queued` or `running` when the new code applies it. Its

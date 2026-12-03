@@ -1,6 +1,7 @@
 // HTTP controller of the supplier chain of a service (its read: decision 060) and of the supplier call log (stage 6). Thin.
 import { Body, Controller, Param, Query } from '@nestjs/common';
 import { type BodyOf, type ParamsOf, type QueryOf, type ResultOf, Route } from '../../../common/contract';
+import { CurrentStaff, type StaffPrincipal } from '../../identity';
 import { SupplierCatalogueService } from '../application/supplier-catalogue.service';
 import { SupplierLogService } from '../application/supplier-log.service';
 import {
@@ -45,6 +46,7 @@ export class SupplierLinksLogsController {
   /**
    * Replaces the supplier chain of a service.
    *
+   * @param staff the caller
    * @param params the service id
    * @param body the new chain
    * @returns the chain as saved
@@ -52,10 +54,11 @@ export class SupplierLinksLogsController {
    */
   @Route(replaceSupplierLinks)
   replaceLinks(
+    @CurrentStaff() staff: StaffPrincipal,
     @Param() params: ParamsOf<typeof replaceSupplierLinks>,
     @Body() body: BodyOf<typeof replaceSupplierLinks>,
   ): Promise<ResultOf<typeof replaceSupplierLinks>> {
-    return this.catalogue.replaceLinks(params.id, body.links);
+    return this.catalogue.replaceLinks(params.id, body.links, staff.staffId);
   }
 
   /**

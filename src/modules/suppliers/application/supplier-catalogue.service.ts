@@ -448,12 +448,18 @@ export class SupplierCatalogueService {
    *
    * @param serviceId the service
    * @param links the new chain: supplier services with a priority
+   * @param staffId the staff member who saves the chain, or `null` (the system)
+   *
+   * Decision 086: a chain saved for an active service that has no shop page tries the shop again in this transaction (a supplier added
+   * to a service made by hand makes it sellable): `ShopHandOver.servicesEdited`.
+   *
    * @returns the chain as saved, ordered and renumbered 1..n
    * @throws {AppError} `NOT_FOUND` (no live service); `VALIDATION_FAILED` (422 on `links`: an unknown or repeated supplier service)
    */
   async replaceLinks(
     serviceId: number,
     links: ReadonlyArray<{ supplierServiceId: number; priority: number }>,
+    staffId: number | null = null,
   ): Promise<
     Array<{
       priority: number;
@@ -494,6 +500,7 @@ export class SupplierCatalogueService {
         before: { chain: before.map((step) => `${step.supplierName}: ${step.supplierServiceName}`) },
         after: { chain: chain.map((step) => `${step.supplierName}: ${step.supplierServiceName}`) },
       });
+      await this.shopHandOver.servicesEdited(tx, { serviceIds: [serviceId], staffId });
       return chain.map(({ serviceId: _service, ...step }) => step);
     });
   }

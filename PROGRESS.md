@@ -4,6 +4,13 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**A staff change to an active service that has no shop page tries the shop again (2026-12-03, decision 086).** The owner's report: a
+service made by hand (active, automatic, no supplier) never reached the shop, because only an import and a switch from off to on handed
+a service over. `ShopHandOver.servicesEdited` (storefront: `AutomaticPublish.servicesEdited`, one automatic run of a live, active service
+with no listing that no live automatic run holds, under an advisory lock per service) is called by `PATCH /admin/services/:id` (an edit
+that leaves the service active), `PUT /admin/services/:id/supplier-links` and `POST /admin/services/:id/inventory/import` (a code
+stored). No migration. **Checks:** static checks locally; the tests run on GitHub (the owner's order).
+
 **Services keep their supplier's kind; the shop publishes without the naming holds (2026-12-03, decision 085).** The owner's order. The import (preview, import, Quick add) keeps the supplier's type: an IMEI service with
 a `CUSTOM` box stays `imei` with the box as its main input (text, never a 15-digit IMEI check); the sync's adoption only puts the box first
 (type, group, search and price version untouched; it adopts while the main input is still an IMEI: `awaitsSupplierBox`). Migration
