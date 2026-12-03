@@ -847,31 +847,23 @@ describe('the shop settings of decision 088: the config and the hidden service t
     const { db } = await testDb();
     const world = await storefrontWorld(db);
     const credit = await addTyped(world, 'Server credit', 'server');
-    // A server service in a category of a type on show: counted while server is on show, not while it is hidden.
-    const mixed = await insertService(db, world.icloud.categoryId, {
-      name: 'Mixed server',
-      type: 'server',
-      basePrice: '1.0000',
-      cost: '0.1000',
-      effectiveCost: '0.1000',
-    });
-    await db.insert(s.serviceGroupPrices).values({ serviceId: mixed, groupId: world.groups.retail, price: '4.0000' });
-    await insertListing(db, mixed, { slug: 'mixed-server', publicTitle: 'Mixed server' });
-    const menu = async () =>
+    // A category holds services of its own type only (`services_category_type_fk`), so hiding a type takes whole categories away.
+    const menu = async (): Promise<[number, number][]> =>
       body(await get('/store/v1/categories')).categories.map((row: { id: number; serviceCount: number }) => [
         row.id,
         row.serviceCount,
       ]);
-    expect(await menu()).toContainEqual([credit.categoryId, 1]);
-    expect(await menu()).toContainEqual([world.icloud.categoryId, 2]);
+    const before = await menu();
+    expect(before).toContainEqual([credit.categoryId, 1]);
 
     await setShop({ hiddenServiceTypes: ['server'] });
     const hidden = await menu();
-    expect(hidden.map(([id]: [number]) => id)).not.toContain(credit.categoryId);
-    expect(hidden).toContainEqual([world.icloud.categoryId, 1]);
-    // The count still equals the list total filtered by the category.
-    const res = await get(`/store/v1/services?categoryId=${world.icloud.categoryId}&_start=0&_end=1`);
-    expect(res.headers['x-total-count']).toBe('1');
+    expect(hidden.map(([id]) => id)).not.toContain(credit.categoryId);
+    // The categories of the types on show keep their counts.
+    expect(hidden).toEqual(before.filter(([id]) => id !== credit.categoryId));
+    // The count still equals the list total filtered by the category: nothing of the hidden one.
+    const res = await get(`/store/v1/services?categoryId=${credit.categoryId}&_start=0&_end=1`);
+    expect(res.headers['x-total-count']).toBe('0');
 
     await setShop({ hiddenServiceTypes: [] });
     expect(await menu()).toContainEqual([credit.categoryId, 1]);

@@ -1,7 +1,7 @@
 {
  "generatedBy": "scripts/extract-frontend-contract.mjs",
  "frontend": "../frontend-admin",
- "count": 285,
+ "count": 284,
  "endpoints": [
   {
    "key": "DELETE /admin/alert-rules/:id",
@@ -15437,25 +15437,6 @@
      ],
      "nullable": true,
      "undefinable": true
-    }
-   }
-  },
-  {
-   "key": "GET /admin/settings",
-   "fn": "useShownServiceTypes",
-   "file": "src/lib/useShownServiceTypes.ts",
-   "line": 22,
-   "params": [],
-   "returnsText": "readonly ServiceType[]",
-   "returns": {
-    "array": {
-     "enum": [
-      "imei",
-      "server",
-      "remote",
-      "file",
-      "rent"
-     ]
     }
    }
   },

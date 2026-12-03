@@ -22,7 +22,7 @@ Frontend features covering this module: `audit`, `settings`, `orders`, `dashboar
 | `POST /client/telegram/link` | client | merchant-session | 12 |  |
 | `GET /admin/audit-logs` | admin | staff-permission `audit:read` | 2 | `listAuditLogs` |
 | `GET /admin/audit-logs/:id` | admin | staff-permission `audit:read` | 2 | `getAuditLog` |
-| `GET /admin/settings` | admin | staff-permission `settings:read` | 2 | `useShownServiceTypes` |
+| `GET /admin/settings` | admin | staff-permission `settings:read` | 2 | `getSettings` |
 | `PATCH /admin/settings` | admin | staff-permission `settings:update` | 2 | `updateSettings` |
 | `GET /admin/files/:id` | admin | staff-permission `files:read` | 5 | `orderFileUrl` |
 | `GET /admin/dashboard` | admin | staff-permission `dashboard:read` | 9 | `getDashboard` |
@@ -163,7 +163,7 @@ Frontend features covering this module: `audit`, `settings`, `orders`, `dashboar
 ## GET /admin/settings
 
 - **Map**: System settings. (إعدادات النظام) · staff-permission `settings:read` · stage 2 · tables settings
-- **Frontend**: `useShownServiceTypes` (src/lib/useShownServiceTypes.ts:22) · params none · returns `readonly ServiceType[]` · success 200 · assumed contract
+- **Frontend**: `getSettings` (src/features/settings/api/settings.ts:13) · params none · returns `Settings` · success 200 · assumed contract
 - **Response**: One flat JSON object {key: value} of every non-secret settings row (settings.key -> value jsonb); no wrapper, no paging. Values keep their JSON type or the console drops them silently (settings/lib/policies.ts:81-89, lib/system.ts:62-65): guestCheckout, require3ds, withdrawalWaiver, autoRefundFailed, imeiPrecheck are booleans; refundHoursBeforeDispatch, abandonedMinutes, imeiRetentionDays are JSON integers; adminAllowlistOnly is a boolean (read by the access page, M14). A key never set is absent. Any other key (maintenance, risk rules...) is shown read-only as JSON on the System tab (M174), so secret-bearing keys (tokens, passwords) must be omitted or masked. Also read by customers/components/PrivacyPanel.tsx:22 (imeiRetentionDays) and access/hooks/useRestriction.ts:17 (adminAllowlistOnly).
 - **Errors**: 403 FORBIDDEN (caller lacks settings:read)
 - **B65**: Map row gives no body; the table is key/value. Proposal: flat object of typed values (M174, M14). → Proposal accepted.

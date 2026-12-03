@@ -103,18 +103,7 @@ describe('a merchant orders a rent service (decision 087)', () => {
   it('lists it in the SERVER group of the Dhru list, with its field read as a server service field', async () => {
     const { serviceId } = await makeRentService();
     const fields = await admin.put(`/admin/services/${serviceId}/fields`, {
-      fields: [
-        {
-          key: 'username',
-          name: 'Username',
-          label: 'Username',
-          fieldType: 'text',
-          required: true,
-          options: [],
-          regex: '',
-          isMainInput: false,
-        },
-      ],
+      fields: [{ name: 'Username', fieldType: 'text', required: true, options: [], regex: '' }],
     });
     expect(fields.status).toBe(200);
 
@@ -145,18 +134,7 @@ describe('a merchant orders a rent service (decision 087)', () => {
     const { db } = await testDb();
     const { serviceId } = await makeRentService();
     await admin.put(`/admin/services/${serviceId}/fields`, {
-      fields: [
-        {
-          key: 'username',
-          name: 'Username',
-          label: 'Username',
-          fieldType: 'text',
-          required: true,
-          options: [],
-          regex: '',
-          isMainInput: false,
-        },
-      ],
+      fields: [{ name: 'Username', fieldType: 'text', required: true, options: [], regex: '' }],
     });
 
     const placed = await dhru.call('placeimeiorder', { ID: serviceId, CUSTOMFIELD: { username: 'ahmad77' } });
