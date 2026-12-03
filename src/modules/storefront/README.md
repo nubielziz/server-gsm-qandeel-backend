@@ -265,6 +265,28 @@ The pictures that slide in the hero of the shop's home page. Table `home_banners
   `deleted home banner`, `changed the order of`. A `PATCH` that changes nothing writes no row.
 - No cache key, queue, job or outbox event: the shop reads the public route on its own cache.
 
+## Shop settings: Help Center, hidden service types, contact details (decision 088)
+
+Six more flat keys of `settings`, written by `PATCH /admin/storefront/settings` beside the five policies (same permission, one audit row per
+changed key, all or nothing): `helpCenter` (boolean, default on), `hiddenServiceTypes` (distinct service types, at least one left on show,
+stored in `SERVICE_TYPES` order), `contactTelegram`, `contactFacebook` (`https` links to the known hosts, at most 200 characters),
+`contactEmail` (one address) and `contactPhone` (`+` optional, 6 to 20 digits with single spaces or hyphens); texts trimmed, `''` clears.
+Checks, stored form and reading back: `domain/policy-rules.ts` (`policyProblem`, `storedSettingValue`, `readSettingValue`, `shopSettingsOf`);
+audit labels `STOREFRONT_SETTING_LABELS`.
+
+- **Read side**: `StorefrontShopSettings.read()` (`application/storefront-policies.ts`) from the cached settings snapshot (`SettingsReader`),
+  once per request; a damaged row reads as the default, and a list hiding every type hides none.
+- **`GET /store/v1/config`** adds `helpCenter`, `serviceTypes` (the types on show) and `contact` (`telegram`, `email`, `phone`, `facebook`,
+  `null` when empty).
+- **Hidden types** leave every public store read (`domain/hidden-types.ts`: `typesOnShow`, `narrowTypes`): the list's database path narrows
+  `SellableFilter.types` in `listFromDatabase`; its engine path and `ResultsService` add `onShow` to `ResultFilters` (a `filter_by` clause no
+  facet group drops) and `SearchResolver.resolve` drops a hit of a hidden type; the slug page answers `404`; `categories()` narrows the
+  services and drops a category of a hidden type; the suggest filters both services searches (its cached engine part is keyed by the hidden
+  types too) and re-checks each service. Nothing hidden: every query is the one of before. The merchant API, orders, checkouts and the
+  console are not touched: to stop selling a type to merchants, switch its groups or services off.
+- **Help Center off**: `PublicContentService` answers `GET /store/v1/help` with `[]`, the article and its vote with `404`; the staff help
+  routes keep working.
+
 ## Landing pages, retired (decision 068)
 
 The owner removed the landing pages and the TAC catalogue from the console's Shop content page. A page is now a static page or a blog post and
@@ -376,9 +398,10 @@ recorded in `job_runs`.
 
 The catalog routes (`/store/v1/config`, `/store/v1/services`, `/store/v1/services/:slug`, `/store/v1/categories`) read Postgres on every
 request (only the browser caches the answers, 30 s): the legal page must always show the version a consent will reference, and the
-per-IP limit protects the reads. The search keeps display-only keys, all registered in `docs/cache-keys.md`: `search-card:{serviceId}`,
-`suggest:{sha1(p)}`, `search-facet-labels` (under the `search` version), `search-popular`, the two index locks and the day counters of the
-statistics. Prices, availability and the searchable rule are never cached. A listing's retail price write moves the
+per-IP limit protects the reads. The shop settings of decision 088 come from the platform's settings snapshot (`gsm:{env}:platform:settings:all`,
+60 s, cleared by the settings route after its commit). The search keeps display-only keys, all registered in `docs/cache-keys.md`:
+`search-card:{serviceId}`, `suggest:{sha1(p)}` (the hash also covers the hidden service types while some are hidden, decision 088),
+`search-facet-labels` (under the `search` version), `search-popular`, the two index locks and the day counters of the statistics. Prices, availability and the searchable rule are never cached. A listing's retail price write moves the
 catalog price version after its commit (owner: catalog). A server-side cache with keys per country and currency, deleted
 after the commit of listing, price, tax or currency changes, is the next step if the public routes need it.
 

@@ -183,7 +183,10 @@ export const getStoreConfig = defineRoute({
   description:
     'What the storefront needs to start: the currencies on offer with their exchange rate (the markup included), the tax windows in ' +
     'force today (a country without one has no tax), the payment methods that are on, the policy switches (`guestCheckout`, ' +
-    '`withdrawalWaiver`) and the current version of each legal document. Public; answers may be cached by the ' +
+    '`withdrawalWaiver`), the current version of each legal document, and the shop settings of decision 088: `helpCenter` (off: hide ' +
+    'the Help Center, its routes answer nothing), `serviceTypes` (the service types on show, in the order of the type list: all of them ' +
+    'unless staff hid some; the catalog and search reads never show a hidden type) and `contact` (the Telegram link, email, phone and ' +
+    'Facebook page of the footer, each `null` when staff left it empty). Public; answers may be cached by the ' +
     'browser for 30 seconds. A currency whose rate is older than `fx.max_rate_age_hours` (default 48), or held by a refresh, is not ' +
     'on offer (decision 049).',
   tags: ['storefront'],
@@ -235,6 +238,21 @@ export const getStoreConfig = defineRoute({
           effectiveFrom: zIsoDateTime.nullable(),
         }),
       ),
+      helpCenter: z.boolean().describe('Off: hide the Help Center (its public routes answer `[]` and `404`).'),
+      serviceTypes: z
+        .array(z.enum(SERVICE_TYPES))
+        .describe('The service types on show, in the order of the type list (all of them when staff hid none).'),
+      contact: z
+        .object({
+          telegram: z.string().nullable().describe('An `https` link to `t.me` or `telegram.me`.'),
+          email: z.string().nullable(),
+          phone: z
+            .string()
+            .nullable()
+            .describe('As staff typed it: an optional `+`, digits, single spaces or hyphens.'),
+          facebook: z.string().nullable().describe('An `https` link to a Facebook page.'),
+        })
+        .describe('The contact details of the footer; `null` when staff left one empty.'),
     }),
   },
   errors: [],
@@ -249,6 +267,14 @@ export const getStoreConfig = defineRoute({
       paymentMethods: [{ code: 'card', name: 'Card gateway', supports3ds: true, preset: null, logoUrl: null }],
       policies: { guestCheckout: true, withdrawalWaiver: true },
       legalDocuments: [{ type: 'terms', version: '3.2', effectiveFrom: '2025-11-22T12:00:00.000Z' }],
+      helpCenter: true,
+      serviceTypes: ['imei', 'server', 'remote'],
+      contact: {
+        telegram: 'https://t.me/example_shop',
+        email: 'support@example.com',
+        phone: '+44 20 7946 0000',
+        facebook: null,
+      },
     },
   },
 });
@@ -291,7 +317,8 @@ export const listStoreServices = defineRoute({
   description:
     "The service pages that are switched on, at the retail price: `net` before tax, `tax` of the buyer's country and `gross`, in the " +
     "buyer's currency (`buyerCountry`, `currency`). Only services the shop may sell and has priced appear (an archived, disabled or " +
-    'B2B-only service never does, and the price is never under the retail floor). Filter by `brand`, `network` and `country` ' +
+    'B2B-only service never does, and the price is never under the retail floor); nor does a service of a type staff hid ' +
+    '(decision 088: a `type` filter that names a hidden type finds nothing). Filter by `brand`, `network` and `country` ' +
     '(case-insensitive), `featured`, `type` (`imei`, `server`, `remote`, `file`; repeat the key for several), ' +
     '`categoryId` (repeatable) and `availability` (`in_stock` keeps the services the stock covers); `minPrice` and `maxPrice` bound ' +
     '`price.gross` in the requested `currency` (inclusive; `minPrice` above `maxPrice` is `422` on `maxPrice`); `q` searches title, ' +
@@ -317,8 +344,8 @@ export const showStoreService = defineRoute({
   summary: 'Show a service page',
   description:
     'One service page by slug: description, delivery time, what the order form asks for, the quantities, the published FAQs of the ' +
-    'service and its retail price (see the list). `404` when the page does not exist, is switched off, or the service cannot be ' +
-    'sold. Public; cacheable for 30 seconds.',
+    'service and its retail price (see the list). `404` when the page does not exist, is switched off, the service cannot be ' +
+    'sold, or its type is hidden (decision 088). Public; cacheable for 30 seconds.',
   tags: ['storefront'],
   surface: 'store',
   access: 'public',
@@ -356,7 +383,8 @@ export const listStoreCategories = defineRoute({
   summary: 'List the storefront categories',
   description:
     'The catalog categories that hold at least one service the shop sells: a switched-on page, a service that may be sold and a ' +
-    'retail price. `serviceCount` equals `x-total-count` of `GET /store/v1/services` filtered by `categoryId`. In category order ' +
+    'retail price. A category of a type staff hid is left out, and a service of a hidden type is never counted (decision 088). ' +
+    '`serviceCount` equals `x-total-count` of `GET /store/v1/services` filtered by `categoryId`. In category order ' +
     '(the staff `sort`), at most 500. Public; cacheable for 30 seconds.',
   tags: ['storefront'],
   surface: 'store',

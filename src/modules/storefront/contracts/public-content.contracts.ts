@@ -102,7 +102,8 @@ export const listPublicHelp = defineRoute({
   summary: 'List help articles',
   description:
     'The published articles, in the staff order (`sort`). `q` is a contains over the ' +
-    'question, the answer and the topic; `category` filters by topic. Paged like every list (`x-total-count`).',
+    'question, the answer and the topic; `category` filters by topic. Paged like every list (`x-total-count`). While staff keep the ' +
+    'Help Center off (`helpCenter` of `GET /store/v1/config`, decision 088) the answer is `200 []` with `x-total-count: 0`.',
   tags: ['storefront-public'],
   surface: 'store',
   access: 'public',
@@ -123,7 +124,7 @@ export const getPublicHelp = defineRoute({
   summary: 'Get a help article',
   description:
     'The article whose id starts the slug; the words after the id are ignored, so a link survives an edited question. An ' +
-    'unpublished or unknown article is `404`.',
+    'unpublished or unknown article is `404`; so is every article while staff keep the Help Center off (decision 088).',
   tags: ['storefront-public'],
   surface: 'store',
   access: 'public',
@@ -178,7 +179,7 @@ export const voteHelpArticle = defineRoute({
     'Counts one "helpful" (`true`) or "not helpful" (`false`) vote on a published article, found by the id that starts the slug (as ' +
     '`GET /store/v1/help/:slug`). One vote per visitor address and article per day counts; a repeat is accepted and ignored with the ' +
     "same `204`, so the answer never tells whether it counted. Voting does not change the article's `updatedAt`. An unknown or " +
-    'unpublished article is `404`.',
+    'unpublished article is `404`; so is every article while staff keep the Help Center off (decision 088).',
   tags: ['storefront-public'],
   surface: 'store',
   access: 'public',

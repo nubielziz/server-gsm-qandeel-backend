@@ -107,7 +107,8 @@ export const suggestStoreSearch = defineRoute({
     'What the shop header shows while a visitor types (English pages): the rest of the word (`ghost`), phrases that complete the ' +
     'text, up to six services (the best matches first, then nearby ones, priced before tax in `currency`), filter chips, a ' +
     '"did you mean" and, for an empty text, the popular searches. An IMEI (15 digits with a valid check, or 16) is an `intent`, not a ' +
-    'search. Every service is checked against the database before it is shown and prices never come from the engine. When the ' +
+    'search. Every service is checked against the database before it is shown and prices never come from the engine. No service ' +
+    'or filter chip comes from a service type staff hid (decision 088). When the ' +
     'engine is off or down the answer is `engine: fallback` with popular phrases only (status 200, never an error). Counted per client ' +
     'IP at 1200 a minute (`search-suggest`). Public; cacheable for 30 seconds.',
   tags: ['storefront'],
@@ -189,7 +190,8 @@ export const searchStore = defineRoute({
     'the price span. `brand`, `network`, `country`, `categoryId` and `type` repeat; `availability`, `featured`, `sort` ' +
     '(`relevance` default, `popular`, `title`, `listedAt`, `price`) and `order` take one value. `minPrice`, `maxPrice` and the price ' +
     'sort work over the best 1000 matches (`truncated`). Every hit is checked against the database and priced by the same code as ' +
-    '`GET /store/v1/services`. When the engine is off or down the answer is the simple database search with `engine: fallback` and ' +
+    '`GET /store/v1/services`. A service type staff hid is never a hit, a count or a facet value, and a `type` that names one finds ' +
+    'nothing (decision 088). When the engine is off or down the answer is the simple database search with `engine: fallback` and ' +
     '`facets: null`. Public; cacheable for 30 seconds. Header `x-search-engine: typesense|fallback`.',
   tags: ['storefront'],
   surface: 'store',

@@ -7,15 +7,17 @@ import { AppError } from '../../../../common/errors';
 import { Money } from '../../../../common/money';
 import { DbService } from '../../../../infra/db';
 import { SearchMetrics } from '../../../../infra/search';
+import type { ServiceType } from '../../../catalog';
 import {
   type ListSortField,
   type ListVisitor,
   StorefrontCatalogService,
 } from '../../application/storefront-catalog.service';
+import { StorefrontShopSettings } from '../../application/storefront-policies';
 import { StorefrontQuotes } from '../../application/storefront-quotes';
 import { applyPriceSort, type PricedListing } from '../../domain/price-sort';
 import type { searchStore } from '../contracts/store-search.contracts';
-import type { FacetGroup, FacetValue } from '../domain/filters';
+import { type FacetGroup, type FacetValue, onShowFilter } from '../domain/filters';
 import { imeiIntent } from '../domain/imei-intent';
 import { normaliseQuery } from '../domain/normalise';
 import type { EngineSort } from '../domain/ranking';
@@ -50,7 +52,9 @@ function capitalised(text: string): string {
  * Why: decision 038: the page shows what Postgres allows (`SearchResolver`), priced by `StorefrontQuotes`, as the exact card of
  * `GET /store/v1/services` (`StorefrontCatalogService.cards`); facet counts and the "did you mean" are the engine's. On any engine failure
  * the answer is today's database search (`StorefrontCatalogService.list`) with `engine: 'fallback'` and no facets. A price sort or
- * price bounds work over the best 1000 matches (`truncated` says more matched).
+ * price bounds work over the best 1000 matches (`truncated` says more matched). Decision 088: the hidden service types are read once per
+ * request; the engine keeps to the types on show (hits, totals and every facet group), each hit's type is re-checked in Postgres, and the
+ * fallback gets the same hidden types.
  *
  * Side effects: reads only; engine calls; counts the search for the statistics when it is page 1 without filters
  * (`SearchTermsCounter`).
@@ -68,6 +72,7 @@ export class ResultsService {
     private readonly labels: SearchFacetLabels,
     private readonly terms: SearchTermsCounter,
     private readonly metrics: SearchMetrics,
+    private readonly shop: StorefrontShopSettings,
   ) {}
 
   /**
@@ -105,6 +110,8 @@ export class ResultsService {
     const priceMode = query.sort === 'price' || min !== undefined || max !== undefined;
     const order = query.order ?? (query.sort === 'listedAt' ? 'desc' : 'asc');
     const sortKey: EngineSort = query.sort === 'price' ? 'relevance' : query.sort;
+    // Decision 088: read once for the whole request, the fallback included.
+    const { hiddenServiceTypes: hidden } = await this.shop.read();
     const outcome = await this.matches.find({
       route: 'results',
       q: query.q,
@@ -116,6 +123,7 @@ export class ResultsService {
         type: query.type,
         availability: query.availability === undefined ? [] : [query.availability],
         featured: query.featured,
+        ...onShowFilter(hidden),
       },
       sort: [{ field: sortKey, order }],
       offset: (query.page - 1) * query.perPage,
@@ -125,9 +133,9 @@ export class ResultsService {
     });
     let page: SearchPage;
     if (outcome.engine === 'fallback' || outcome.value === null) {
-      page = await this.fallbackPage(query, base);
+      page = await this.fallbackPage(query, base, hidden);
     } else {
-      page = await this.enginePage(query, base, outcome.value, { min, max, priceMode, order });
+      page = await this.enginePage(query, base, outcome.value, { min, max, priceMode, order, hidden });
     }
     if (page.total === 0) this.metrics.zeroResults.inc({ route: 'results' });
     const filtered =
@@ -152,8 +160,9 @@ export class ResultsService {
   private async fallbackPage(
     query: SearchQuery,
     base: { q: string; page: number; perPage: number },
+    hidden: readonly ServiceType[],
   ): Promise<SearchPage> {
-    const result = await this.catalog.list(fallbackQueryOf(query), undefined, { engine: 'skip' });
+    const result = await this.catalog.list(fallbackQueryOf(query), undefined, { engine: 'skip', hiddenTypes: hidden });
     return {
       ...base,
       engine: 'fallback',
@@ -172,7 +181,13 @@ export class ResultsService {
     query: SearchQuery,
     base: { q: string; page: number; perPage: number },
     matches: Matches,
-    options: { min: Money | undefined; max: Money | undefined; priceMode: boolean; order: 'asc' | 'desc' },
+    options: {
+      min: Money | undefined;
+      max: Money | undefined;
+      priceMode: boolean;
+      order: 'asc' | 'desc';
+      hidden: readonly ServiceType[];
+    },
   ): Promise<SearchPage> {
     const db = this.db.db;
     const labels = await this.labels.read();
@@ -198,7 +213,7 @@ export class ResultsService {
     // A search with at most 1000 matches knows every id (on any page): they are re-checked once and give the exact total, the
     // window of the page and (page 1) the price span.
     const universe = matches.allIds ?? matches.ids;
-    const hits = await this.resolver.resolve(db, context, universe);
+    const hits = await this.resolver.resolve(db, context, universe, options.hidden);
     const gross = (hit: (typeof hits)[number]) => this.quotes.amounts(context, hit.priced.unitNet, 1).display.gross;
     const pricedById = new Map(hits.map((hit) => [hit.listing.serviceId, hit.priced]));
     const start = (query.page - 1) * query.perPage;

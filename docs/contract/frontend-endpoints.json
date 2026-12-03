@@ -1,7 +1,7 @@
 {
  "generatedBy": "scripts/extract-frontend-contract.mjs",
  "frontend": "../frontend-admin",
- "count": 284,
+ "count": 285,
  "endpoints": [
   {
    "key": "DELETE /admin/alert-rules/:id",
@@ -4900,7 +4900,8 @@
           "imei",
           "server",
           "remote",
-          "file"
+          "file",
+          "rent"
          ]
         },
         "open": {
@@ -4978,6 +4979,10 @@
           },
           "file": {
            "type": "number"
+          },
+          "rent": {
+           "type": "number",
+           "optional": true
           }
          }
         }
@@ -4999,6 +5004,10 @@
           },
           "file": {
            "type": "number"
+          },
+          "rent": {
+           "type": "number",
+           "optional": true
           }
          }
         },
@@ -9662,7 +9671,8 @@
             "imei",
             "server",
             "remote",
-            "file"
+            "file",
+            "rent"
            ]
           },
           "slaMinutes": {
@@ -9909,7 +9919,8 @@
          "imei",
          "server",
          "remote",
-         "file"
+         "file",
+         "rent"
         ]
        },
        "slaMinutes": {
@@ -13868,7 +13879,8 @@
           "imei",
           "server",
           "remote",
-          "file"
+          "file",
+          "rent"
          ]
         },
         "serviceCount": {
@@ -13947,7 +13959,8 @@
        "imei",
        "server",
        "remote",
-       "file"
+       "file",
+       "rent"
       ]
      },
      "serviceCount": {
@@ -14483,7 +14496,8 @@
           "imei",
           "server",
           "remote",
-          "file"
+          "file",
+          "rent"
          ]
         },
         "status": {
@@ -14706,7 +14720,8 @@
        "imei",
        "server",
        "remote",
-       "file"
+       "file",
+       "rent"
       ]
      },
      "status": {
@@ -15422,6 +15437,25 @@
      ],
      "nullable": true,
      "undefinable": true
+    }
+   }
+  },
+  {
+   "key": "GET /admin/settings",
+   "fn": "useShownServiceTypes",
+   "file": "src/lib/useShownServiceTypes.ts",
+   "line": 22,
+   "params": [],
+   "returnsText": "readonly ServiceType[]",
+   "returns": {
+    "array": {
+     "enum": [
+      "imei",
+      "server",
+      "remote",
+      "file",
+      "rent"
+     ]
     }
    }
   },
@@ -20436,7 +20470,8 @@
           "imei",
           "server",
           "remote",
-          "file"
+          "file",
+          "rent"
          ]
         },
         "total": {
@@ -24592,7 +24627,8 @@
          "imei",
          "server",
          "remote",
-         "file"
+         "file",
+         "rent"
         ],
         "optional": true
        },
@@ -24662,7 +24698,8 @@
        "imei",
        "server",
        "remote",
-       "file"
+       "file",
+       "rent"
       ]
      },
      "serviceCount": {
@@ -24941,7 +24978,8 @@
          "imei",
          "server",
          "remote",
-         "file"
+         "file",
+         "rent"
         ],
         "optional": true
        },
@@ -25082,7 +25120,8 @@
        "imei",
        "server",
        "remote",
-       "file"
+       "file",
+       "rent"
       ]
      },
      "status": {
@@ -25479,12 +25518,12 @@
    "key": "PATCH /admin/storefront/settings",
    "fn": "updateStorefrontSettings",
    "file": "src/features/settings/api/storefront.ts",
-   "line": 12,
+   "line": 14,
    "params": [
     {
      "name": "body",
      "optional": false,
-     "typeText": "StorefrontPolicies",
+     "typeText": "StorefrontSettings",
      "shape": {
       "object": {
        "guestCheckout": {
@@ -25505,6 +25544,38 @@
        },
        "refundHoursBeforeDispatch": {
         "type": "number",
+        "optional": true
+       },
+       "helpCenter": {
+        "type": "boolean",
+        "optional": true
+       },
+       "hiddenServiceTypes": {
+        "array": {
+         "enum": [
+          "imei",
+          "server",
+          "remote",
+          "file",
+          "rent"
+         ]
+        },
+        "optional": true
+       },
+       "contactTelegram": {
+        "type": "string",
+        "optional": true
+       },
+       "contactFacebook": {
+        "type": "string",
+        "optional": true
+       },
+       "contactEmail": {
+        "type": "string",
+        "optional": true
+       },
+       "contactPhone": {
+        "type": "string",
         "optional": true
        }
       }
@@ -25531,7 +25602,7 @@
      }
     }
    ],
-   "returnsText": "StorefrontPolicies",
+   "returnsText": "StorefrontSettings",
    "returns": {
     "object": {
      "guestCheckout": {
@@ -25552,6 +25623,38 @@
      },
      "refundHoursBeforeDispatch": {
       "type": "number",
+      "optional": true
+     },
+     "helpCenter": {
+      "type": "boolean",
+      "optional": true
+     },
+     "hiddenServiceTypes": {
+      "array": {
+       "enum": [
+        "imei",
+        "server",
+        "remote",
+        "file",
+        "rent"
+       ]
+      },
+      "optional": true
+     },
+     "contactTelegram": {
+      "type": "string",
+      "optional": true
+     },
+     "contactFacebook": {
+      "type": "string",
+      "optional": true
+     },
+     "contactEmail": {
+      "type": "string",
+      "optional": true
+     },
+     "contactPhone": {
+      "type": "string",
       "optional": true
      }
     }
@@ -34975,7 +35078,8 @@
          "imei",
          "server",
          "remote",
-         "file"
+         "file",
+         "rent"
         ]
        },
        "allowedGroupIds": {
@@ -35042,7 +35146,8 @@
        "imei",
        "server",
        "remote",
-       "file"
+       "file",
+       "rent"
       ]
      },
      "serviceCount": {
@@ -35519,7 +35624,8 @@
          "imei",
          "server",
          "remote",
-         "file"
+         "file",
+         "rent"
         ]
        },
        "slaMinutes": {
@@ -35634,7 +35740,8 @@
        "imei",
        "server",
        "remote",
-       "file"
+       "file",
+       "rent"
       ]
      },
      "status": {

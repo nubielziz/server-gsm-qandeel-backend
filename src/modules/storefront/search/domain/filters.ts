@@ -1,6 +1,9 @@
 // The filters of a results-page search (feature 29, plan section 5.3): the visitor's selected values turned into a Typesense
-// `filter_by`, the facet groups, and the reading of facet counts. Pure.
+// `filter_by`, the facet groups, and the reading of facet counts. Decision 088 adds the service types on show, a bound no selection
+// lifts. Pure.
 import type { FacetCounts } from '../../../../infra/search';
+import type { ServiceType } from '../../../catalog';
+import { typesOnShow } from '../../domain/hidden-types';
 
 /** The facet groups of the results page. */
 export const FACET_GROUPS = ['brand', 'network', 'country', 'category', 'type', 'availability'] as const;
@@ -30,6 +33,11 @@ export interface ResultFilters {
   readonly type: readonly string[];
   readonly availability: readonly ('in_stock' | 'on_request')[];
   readonly featured?: boolean | undefined;
+  /**
+   * The service types on show when staff hid some (decision 088): every search keeps to them, the facet counts of every group included,
+   * whatever the visitor selected. Absent when nothing is hidden (no clause at all); never empty (the shop settings never hide every type).
+   */
+  readonly onShow?: readonly string[] | undefined;
 }
 
 /** No filter at all. */
@@ -41,6 +49,19 @@ export const NO_FILTERS: ResultFilters = {
   type: [],
   availability: [],
 };
+
+/**
+ * The part of {@link ResultFilters} the hidden service types add.
+ *
+ * Why: decision 088: a public search never shows a hidden type; with nothing hidden the search must stay exactly the one of before, so
+ * nothing is added then.
+ *
+ * @param hidden the hidden service types
+ * @returns `{ onShow }` with the types on show, or `{}` when nothing is hidden
+ */
+export function onShowFilter(hidden: readonly ServiceType[]): Pick<ResultFilters, 'onShow'> {
+  return hidden.length === 0 ? {} : { onShow: typesOnShow(hidden) };
+}
 
 /** The largest category id the index holds (`category_id` is an int32 field). */
 const MAX_CATEGORY_ID = 2_147_483_647;
@@ -85,7 +106,9 @@ export function selectedGroups(filters: ResultFilters): FacetGroup[] {
  * Why: plan section 5.3: brand and network values are lower-cased (the `*_key` fields are), country codes upper-cased, every text value
  * quoted; the facet counts of one group ignore that group's own selection, so the caller asks for the clauses `except` that group.
  * A category id outside the index's int32 range is dropped (it would make the engine answer 400, which is a refusal of our own
- * request, not a sign of its health); a selection with no id left matches nothing.
+ * request, not a sign of its health); a selection with no id left matches nothing. Decision 088: the types on show (`onShow`) are a
+ * clause of their own that `except` never drops, so the `type` facet counts only types on show, and a selected hidden type meets it and
+ * matches nothing.
  *
  * @param filters the selection
  * @param except a group whose own selection is left out
@@ -125,6 +148,8 @@ export function filterBy(filters: ResultFilters, except?: FacetGroup): string {
     clauses.push(`in_stock:=${filters.availability[0] === 'in_stock' ? 'true' : 'false'}`);
   }
   if (filters.featured !== undefined) clauses.push(`featured:=${filters.featured ? 'true' : 'false'}`);
+  // Decision 088: whatever group is left out, the types on show stay.
+  if (filters.onShow !== undefined) clauses.push(textClause('type', filters.onShow));
   return clauses.filter((clause): clause is string => clause !== null).join(' && ');
 }
 

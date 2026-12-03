@@ -273,7 +273,7 @@ Later consents reference this version. requires_reacceptance makes signed-in cus
 ## PATCH /admin/storefront/settings
 
 - **Map**: Storefront payment methods, policies (guest checkout, refund window) and customer email templates. (طرق الدفع بالمتجر والسياسات (ضيف، مهلة الاسترجاع) وقوالب إيميلات الزبون) · staff-permission `settings:storefront` · stage 16 · tables settings, payment_gateways, notification_templates, audit_logs
-- **Frontend**: `updateStorefrontSettings` (src/features/settings/api/storefront.ts:12) · params `body: StorefrontPolicies` · returns `StorefrontPolicies` · success 200 · assumed contract
+- **Frontend**: `updateStorefrontSettings` (src/features/settings/api/storefront.ts:14) · params `body: StorefrontSettings` · returns `StorefrontSettings` · success 200 · assumed contract
 - **Request**: Flat partial object of the 8 policy keys only; the Policies tab sends one key per call (PoliciesTab.tsx:25-26). Switches guestCheckout, require3ds, withdrawalWaiver, autoRefundFailed, imeiPrecheck must be JSON booleans; refundHoursBeforeDispatch integer 0-72, abandonedMinutes integer 5-1440, imeiRetentionDays integer 0-3650 (mock storefrontRoutes.ts:8-14). Any other key is a 422 on that key ('This is not a storefront setting.'). A number saves on blur/Enter, a switch at once (M169). Writes audit_logs; a require3ds change also flips the risk rule require3ds.
 - **Response**: The 8 policy keys with their values after the change (not the whole settings, storefrontRoutes.ts:35-36). GET /admin/settings must show the same values right after.
 - **Errors**: 422 VALIDATION_FAILED (value not boolean / not an integer in range / unknown key); 403 FORBIDDEN (caller lacks settings:storefront)

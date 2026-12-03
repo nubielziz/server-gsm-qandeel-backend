@@ -1,10 +1,12 @@
 // Integration tests of the public content routes (feature 15): GET /store/v1/pages/:slug (live content pages, noindex, drafts,
 // the legal documents in force) and GET /store/v1/help and /help/:slug (published articles only, search, topic filter, the derived
-// slug). Anonymous reads on the store surface. English only (decision 039): no page or article has a language.
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+// slug). Anonymous reads on the store surface. English only (decision 039): no page or article has a language. Decision 088: the Help
+// Center switch.
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { schema as s } from '@src/infra/db';
 import { type TestApp, createTestApp } from '../../support/app';
+import { clearIdentityCaches } from '../../support/auth';
 import { closeTestDb, resetDb, testDb } from '../../support/db';
 import { insertArticleRow, insertLegalRow, insertPageRow } from '../../support/storefront';
 
@@ -423,5 +425,70 @@ describe('POST /store/v1/help/:slug/vote', () => {
     );
     expect(results.every((r) => r.status === 204)).toBe(true);
     expect(await counts(article.id)).toMatchObject({ yes: 8, no: 4 });
+  });
+});
+
+describe('the Help Center switch (decision 088)', () => {
+  /** Writes `helpCenter` as the settings route would, then forgets the cached settings snapshot (the route does that after its commit). */
+  async function helpCenter(on: boolean) {
+    const { db } = await testDb();
+    await db
+      .insert(s.settings)
+      .values({ key: 'helpCenter', value: on })
+      .onConflictDoUpdate({ target: s.settings.key, set: { value: on } });
+    await clearIdentityCaches(t);
+  }
+  const helpful = async (id: number) => {
+    const { db } = await testDb();
+    const row = (await db.select().from(s.helpArticles).where(eq(s.helpArticles.id, id)))[0]!;
+    return { yes: row.helpfulYes, no: row.helpfulNo };
+  };
+  // A random address per run, so the day limiter of an earlier run never meets this one.
+  const address = () => `10.${Array.from({ length: 3 }, () => 1 + Math.floor(Math.random() * 250)).join('.')}`;
+
+  // The snapshot of the settings lives in the cache Redis: a stale one must neither reach these tests nor leave them.
+  beforeEach(async () => {
+    await clearIdentityCaches(t);
+  });
+  afterEach(async () => {
+    const { db } = await testDb();
+    await db.delete(s.settings);
+    await clearIdentityCaches(t);
+  });
+
+  it('is on until staff switch it off: the help routes answer as before', async () => {
+    const { db } = await testDb();
+    const article = await insertArticleRow(db, { question: 'Where is my order?' });
+    expect((await get('/store/v1/help')).total).toBe(1);
+    expect((await get(`/store/v1/help/${article.id}`)).status).toBe(200);
+  });
+
+  it('answers 200 [] for the list and 404 for an article and its vote while it is off, and all of it again once it is on', async () => {
+    const { db } = await testDb();
+    const article = await insertArticleRow(db, { question: 'Where is my order?' });
+    const before = await helpful(article.id);
+    await helpCenter(false);
+
+    const list = await get('/store/v1/help');
+    expect(list.status).toBe(200);
+    expect(list.body).toEqual([]);
+    expect(list.total).toBe(0);
+    expect((await get('/store/v1/help?q=order')).body).toEqual([]);
+    const shown = await get(`/store/v1/help/${article.id}-where-is-my-order`);
+    expect(shown.status).toBe(404);
+    expect(shown.body.code).toBe('NOT_FOUND');
+    const voted = await t.app.inject({
+      method: 'POST',
+      url: `/store/v1/help/${article.id}/vote`,
+      payload: { helpful: true },
+      remoteAddress: address(),
+    });
+    expect(voted.statusCode).toBe(404);
+    expect(JSON.parse(voted.body).code).toBe('NOT_FOUND');
+    expect(await helpful(article.id)).toEqual(before);
+
+    await helpCenter(true);
+    expect((await get('/store/v1/help')).total).toBe(1);
+    expect((await get(`/store/v1/help/${article.id}`)).status).toBe(200);
   });
 });

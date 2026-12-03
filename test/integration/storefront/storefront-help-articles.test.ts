@@ -70,6 +70,21 @@ describe('GET /admin/help-articles', () => {
     const other = await adminWith(t, ['legal:*']);
     expect((await other.get('/admin/help-articles')).status).toBe(403);
   });
+
+  it('keeps working while the Help Center is off, so staff can prepare articles (decision 088)', async () => {
+    const { db } = await testDb();
+    const article = await insertArticleRow(db, { question: 'Where is my order?' });
+    await db.insert(s.settings).values({ key: 'helpCenter', value: false });
+    // The settings route clears the cached snapshot after its commit; a row written by hand needs the same.
+    await clearIdentityCaches(t);
+    expect((await t.app.inject({ method: 'GET', url: '/store/v1/help' })).json()).toEqual([]);
+    const list = await admin.get('/admin/help-articles');
+    expect(list.status).toBe(200);
+    expect(list.total).toBe(1);
+    expect((await admin.get(`/admin/help-articles/${article.id}`)).body).toMatchObject({ id: article.id });
+    await db.delete(s.settings);
+    await clearIdentityCaches(t);
+  });
 });
 
 describe('GET /admin/help-articles/:id', () => {

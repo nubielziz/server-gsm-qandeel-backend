@@ -22,11 +22,12 @@ import type {
 import type { LegacySlugKind, ServiceListing } from '../db/schema';
 import { categorySlug } from '../domain/category-slug';
 import { helpIdOfSlug } from '../domain/help-slug';
+import { narrowTypes, typesOnShow } from '../domain/hidden-types';
 import { type PricedListing, applyPriceSort } from '../domain/price-sort';
 import { SearchMatches } from '../search/application/search-matches';
 import { SearchResolver } from '../search/application/search-resolver';
 import { SearchTermsCounter } from '../search/application/search-terms-counter';
-import { NO_FILTERS, type ResultFilters } from '../search/domain/filters';
+import { NO_FILTERS, type ResultFilters, onShowFilter } from '../search/domain/filters';
 import { findLegacySlug } from '../infra/legacy-slug.repository';
 import {
   type ListingSort,
@@ -38,7 +39,7 @@ import {
   pageListings,
 } from '../infra/listing.repository';
 import { CurrentLegalDocuments } from './legal-documents';
-import { StorefrontPolicies } from './storefront-policies';
+import { StorefrontPolicies, StorefrontShopSettings } from './storefront-policies';
 import { type PricedService, type QuoteContext, type QuoteInput, StorefrontQuotes } from './storefront-quotes';
 import { lockedFxRate, percentWire } from '../domain/retail-quote';
 
@@ -83,6 +84,14 @@ const SEARCH_PRICE_READ = 1000;
 
 /** The most categories the menu route returns. */
 const MAX_CATEGORIES = 500;
+
+/** What else a caller of {@link StorefrontCatalogService.list} can say. */
+export interface ListOptions {
+  /** `skip` keeps the engine out (the results route already asked it and fell back). */
+  readonly engine?: 'try' | 'skip';
+  /** The hidden service types when the caller already read them for this request (decision 088); read here when absent. */
+  readonly hiddenTypes?: readonly ServiceType[];
+}
 
 /**
  * Takes the filters that are not listing columns (`type`, `categoryId`, `availability`) out of a list request.
@@ -169,9 +178,12 @@ function imageOf(listing: ServiceListing, urls: ReadonlyMap<number, string>): st
  * `GET /store/v1/categories` (feature 22) and `GET /store/v1/legacy-slugs/:kind/:slug` (feature 30, decision 039). A listing is
  * public only when it is switched on and its service is sellable and priced for the retail group (catalog-3, b2c-7); the price
  * is `StorefrontQuotes`' (so the checkout charges what was shown); no cost, supplier, floor or `locked` flag ever leaves. English
- * only (decision 039): a service has one listing, and the list, the page and the menu take no language.
+ * only (decision 039): a service has one listing, and the list, the page and the menu take no language. Decision 088: a service of a
+ * type staff hid is not on show: the list, the page and the menu leave it out (the hidden types are read once per request; when none
+ * is hidden every query is the one of before).
  *
- * Side effects: none (reads only; nothing is cached, the routes send `Cache-Control` for the browser).
+ * Side effects: none (reads only; nothing is cached here, the routes send `Cache-Control` for the browser; the hidden types come from
+ * the cached settings snapshot).
  */
 @Injectable()
 export class StorefrontCatalogService {
@@ -181,6 +193,7 @@ export class StorefrontCatalogService {
     private readonly services: StorefrontServices,
     private readonly money: StorefrontMoney,
     private readonly policies: StorefrontPolicies,
+    private readonly shop: StorefrontShopSettings,
     private readonly legal: CurrentLegalDocuments,
     private readonly images: PublicImages,
     // Feature 29: with `q` the order and the match set come from the search engine.
@@ -193,17 +206,19 @@ export class StorefrontCatalogService {
   /**
    * Builds the storefront configuration.
    *
-   * @returns the currencies, tax windows, payment methods, policy switches and current legal documents
+   * @returns the currencies, tax windows, payment methods, policy switches, current legal documents and the shop settings of decision 088
+   *   (the Help Center switch, the service types on show, the contact details)
    */
   async config(): Promise<ConfigBody> {
     const db = this.db.db;
     const at = this.clock.now();
-    const [currencies, taxRates, paymentMethods, policies, documents] = await Promise.all([
+    const [currencies, taxRates, paymentMethods, policies, documents, shop] = await Promise.all([
       this.money.currencies(db),
       this.money.taxRatesInForce(db, at),
       this.money.paymentMethods(db),
       this.policies.switches(db),
       this.legal.listCurrent(db),
+      this.shop.read(),
     ]);
     return {
       baseCurrency: BASE_CURRENCY,
@@ -227,6 +242,9 @@ export class StorefrontCatalogService {
         version: doc.version,
         effectiveFrom: doc.effectiveFrom?.toISOString() ?? null,
       })),
+      helpCenter: shop.helpCenter,
+      serviceTypes: typesOnShow(shop.hiddenServiceTypes),
+      contact: { ...shop.contact },
     };
   }
 
@@ -239,18 +257,21 @@ export class StorefrontCatalogService {
    * the page itself, so `x-total-count` stays exact. With `q` (feature 29, B223) the match set and the order come from the search
    * engine (typos, synonyms, model codes), every hit re-checked against Postgres and priced here; a price sort or bounds then
    * work over the best 1000 matches. When the engine is off, down or not ready, the database search above answers as before
-   * (decision 038's fallback).
+   * (decision 038's fallback). Decision 088: both paths leave the hidden service types out (the database path narrows the catalog's
+   * type filter, the engine path adds the types on show to its `filter_by` and re-checks each hit's type), so the total counts only what
+   * is on show and a `type` filter that names a hidden type finds nothing.
    *
    * @param query the parsed list request (filters, search, sort, range, buyer country, currency and price bounds)
    * @param visitor who asks, for the search statistics (absent for internal callers: nothing is counted)
-   * @param options `engine: 'skip'` keeps the engine out (the results route already asked it and fell back)
+   * @param options `engine: 'skip'` keeps the engine out (the results route already asked it and fell back); `hiddenTypes` when the
+   *   caller already read them for this request
    * @returns the page, the exact total, and which engine answered when `q` was set
    * @throws {AppError} `VALIDATION_FAILED` on `currency` when it is not offered; on `maxPrice` when it is below `minPrice`
    */
   async list(
     query: ParsedListQuery<ListSortField, ListExtra>,
     visitor?: ListVisitor,
-    options: { readonly engine?: 'try' | 'skip' } = {},
+    options: ListOptions = {},
   ): Promise<ServiceListPage> {
     const db = this.db.db;
     const { minPrice, maxPrice } = query.extra;
@@ -264,6 +285,8 @@ export class StorefrontCatalogService {
     const retailGroupId = await this.quotes.retailGroupId(db);
     if (retailGroupId === undefined) return { rows: [], total: 0 };
     const context = await this.quotes.context(db, retailGroupId, buyerOf(query.extra));
+    // Decision 088: read once per request (the results route passes what it read).
+    const hidden = options.hiddenTypes ?? (await this.shop.read()).hiddenServiceTypes;
     // `relevance` names the search engine's order: the database path has no column for it and keeps the staff's order.
     const sqlQuery: ParsedListQuery<ListingSort, ListExtra> = {
       ...query,
@@ -271,13 +294,13 @@ export class StorefrontCatalogService {
     };
     const searched = query.search !== undefined;
     if (searched && options.engine !== 'skip') {
-      const answered = await this.listFromEngine(query, context, min, max);
+      const answered = await this.listFromEngine(query, context, min, max, hidden);
       if (answered !== null) {
         await this.countSearch(query, visitor, answered.total);
         return answered;
       }
     }
-    const page = await this.listFromDatabase(sqlQuery, context, retailGroupId, min, max);
+    const page = await this.listFromDatabase(sqlQuery, context, retailGroupId, min, max, hidden);
     if (!searched) return page;
     await this.countSearch(query, visitor, page.total);
     return { ...page, engine: 'fallback' };
@@ -290,10 +313,14 @@ export class StorefrontCatalogService {
     retailGroupId: number,
     min: Money | undefined,
     max: Money | undefined,
+    hidden: readonly ServiceType[],
   ): Promise<ServiceListPage> {
     const db = this.db.db;
     const { rest, narrow } = splitFilters(query.filters);
-    const ids = await this.services.priced(db, retailGroupId, narrow);
+    // Decision 088: the one place the database list narrows by type. Nothing hidden leaves the request's types as they are.
+    const types = narrowTypes(narrow.types ?? [], hidden);
+    if (types === null) return { rows: [], total: 0 };
+    const ids = await this.services.priced(db, retailGroupId, { ...narrow, types });
     const listQuery = { ...query, filters: rest };
 
     if (!min && !max && !query.sort.some((key) => key.field === 'price')) {
@@ -324,6 +351,7 @@ export class StorefrontCatalogService {
     context: QuoteContext,
     min: Money | undefined,
     max: Money | undefined,
+    hidden: readonly ServiceType[],
   ): Promise<ServiceListPage | null> {
     const db = this.db.db;
     const priceMode = min !== undefined || max !== undefined || query.sort.some((key) => key.field === 'price');
@@ -331,7 +359,7 @@ export class StorefrontCatalogService {
     const outcome = await this.matches.find({
       route: 'services',
       q: query.search!.text,
-      filters: resultFiltersOf(query.filters),
+      filters: resultFiltersOf(query.filters, hidden),
       sort: sort.length > 0 ? sort : [{ field: 'relevance', order: 'desc' }],
       offset: query.range.start,
       limit: query.range.limit,
@@ -340,7 +368,7 @@ export class StorefrontCatalogService {
     });
     if (outcome.engine === 'fallback' || outcome.value === null) return null;
     const { found, ids } = outcome.value;
-    const hits = await this.resolver.resolve(db, context, ids);
+    const hits = await this.resolver.resolve(db, context, ids, hidden);
     const pricedById = new Map(hits.map((hit) => [hit.listing.serviceId, hit.priced]));
     if (!priceMode) {
       const dropped = new Set(ids).size - hits.length;
@@ -388,7 +416,8 @@ export class StorefrontCatalogService {
    *
    * Why: the menu, the tiles and the sidebar need the categories and how many services each holds (feature 22). The count is the
    * services with a switched-on page that the catalog says may be sold and has priced: the same set `GET /store/v1/services` lists,
-   * so a category's count equals the list total filtered by it.
+   * so a category's count equals the list total filtered by it. Decision 088: a hidden service type is not on show, so its services are
+   * not counted (the same narrowing as the list) and a category of that type is left out.
    *
    * @returns the categories in category order, at most 500
    */
@@ -396,9 +425,15 @@ export class StorefrontCatalogService {
     const db = this.db.db;
     const retailGroupId = await this.quotes.retailGroupId(db);
     if (retailGroupId === undefined) return { categories: [] };
-    const ids = await this.services.priced(db, retailGroupId);
+    const { hiddenServiceTypes: hidden } = await this.shop.read();
+    // Nothing hidden: the query of before, with no type filter at all.
+    const ids = await this.services.priced(
+      db,
+      retailGroupId,
+      hidden.length === 0 ? undefined : { types: typesOnShow(hidden) },
+    );
     const listed = await listedServiceIds(db, ids);
-    const rows = await this.services.categoriesOf(db, [...listed]);
+    const rows = (await this.services.categoriesOf(db, [...listed])).filter((row) => !hidden.includes(row.type));
     return {
       categories: rows.slice(0, MAX_CATEGORIES).map((row) => ({
         id: row.id,
@@ -448,8 +483,8 @@ export class StorefrontCatalogService {
    * @param slug the page slug
    * @param buyer the buyer's country, region and currency
    * @returns the page with its fields, quantities, FAQs and price
-   * @throws {AppError} `NOT_FOUND` when there is no such switched-on page or its service cannot be sold; `VALIDATION_FAILED`
-   *   on `currency` when it is not offered
+   * @throws {AppError} `NOT_FOUND` when there is no such switched-on page, its service cannot be sold or its type is hidden (decision
+   *   088); `VALIDATION_FAILED` on `currency` when it is not offered
    */
   async page(slug: string, buyer: QuoteInput): Promise<PageBody> {
     const db = this.db.db;
@@ -459,8 +494,10 @@ export class StorefrontCatalogService {
     const listing = await findListedBySlug(db, slug);
     if (!listing) throw notFound();
     const context = await this.quotes.context(db, retailGroupId, buyer);
-    const priced = await this.quotes.price(db, context, listing.serviceId);
+    const [priced, shop] = await Promise.all([this.quotes.price(db, context, listing.serviceId), this.shop.read()]);
     if (!priced) throw notFound();
+    // Decision 088: a hidden type is not on show; its page answers as if it did not exist.
+    if (shop.hiddenServiceTypes.includes(priced.service.type)) throw notFound();
     const [fields, faqs, inStock, images] = await Promise.all([
       this.services.fields(db, listing.serviceId),
       findServiceFaqs(db, listing.serviceId),
@@ -536,8 +573,11 @@ export class StorefrontCatalogService {
   }
 }
 
-/** The list request's filters as the search engine takes them. */
-function resultFiltersOf(filters: readonly ParsedFilter[]): ResultFilters {
+/**
+ * The list request's filters as the search engine takes them; with hidden service types (decision 088), the types on show bound the
+ * search whatever the request selected (nothing hidden adds nothing).
+ */
+function resultFiltersOf(filters: readonly ParsedFilter[], hidden: readonly ServiceType[]): ResultFilters {
   const texts = (field: string) =>
     filters.filter((filter) => filter.field === field).flatMap((filter) => filter.values.map(String));
   const availability = texts('availability').filter(
@@ -553,6 +593,7 @@ function resultFiltersOf(filters: readonly ParsedFilter[]): ResultFilters {
     type: texts('type'),
     availability,
     featured: featured === undefined ? undefined : featured === 'true',
+    ...onShowFilter(hidden),
   };
 }
 

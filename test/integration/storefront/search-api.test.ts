@@ -1,9 +1,9 @@
 // Integration tests of the storefront search API (feature 29, slice B2) on real Postgres, Redis and Typesense: the suggest and results
 // routes (shape, refusals, prices from Postgres, stale hits, English only, facet labels, the `/services?q=` path), the fallback on every
 // kind of engine failure, the statistics (what is counted and what never is), the limiter, and the console's index tools (the status,
-// the rebuild, permissions; the tools decision 068 retired answer 404). The suite works under its own Typesense sub-prefix and drops it
-// in afterAll.
-import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+// the rebuild, permissions; the tools decision 068 retired answer 404). Decision 088: a hidden service type is out of every public
+// search. The suite works under its own Typesense sub-prefix and drops it in afterAll.
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import { CacheKeys } from '@src/infra/cache';
@@ -390,6 +390,74 @@ describe('GET /store/v1/services?q=', () => {
       field: 'q',
       code: 'invalid_format',
     });
+  });
+});
+
+describe('hidden service types (decision 088)', () => {
+  // Every service of the world is an IMEI service: hiding `imei` empties the shop, hiding `server` changes nothing.
+  /** Writes `hiddenServiceTypes` as the settings route would (none: the row goes), then forgets the cached settings snapshot. */
+  async function hide(types: string[]) {
+    const database = await db();
+    if (types.length === 0) {
+      await database.delete(s.settings).where(eq(s.settings.key, 'hiddenServiceTypes'));
+    } else {
+      await database
+        .insert(s.settings)
+        .values({ key: 'hiddenServiceTypes', value: types })
+        .onConflictDoUpdate({ target: s.settings.key, set: { value: types } });
+    }
+    await clearIdentityCaches(t);
+  }
+  afterEach(async () => {
+    await hide([]);
+  });
+
+  it('keeps every search as it was while only a type without services is hidden', async () => {
+    await hide(['server']);
+    const results = json(await publicGet(t, '/store/v1/search?q=samsung'));
+    expect(results).toMatchObject({ engine: 'typesense', total: 2 });
+    // The type facet counts only the types on show.
+    expect(results.facets.type.map((facet: { value: string }) => facet.value)).toEqual(['imei']);
+    const suggest = json(await publicGet(t, '/store/v1/search/suggest?q=samsung%20f'));
+    expect(suggest.services[0].slug).toBe('samsung-frp-bypass');
+    const list = await publicGet(t, '/store/v1/services?q=samsung');
+    expect(list.headers['x-search-engine']).toBe('typesense');
+    expect(list.headers['x-total-count']).toBe('2');
+  });
+
+  it('leaves every hit, count, chip and facet value of a hidden type out, and brings them back when it is on show again', async () => {
+    await hide(['imei']);
+    const results = await publicGet(t, '/store/v1/search?q=samsung');
+    expect(results.statusCode).toBe(200);
+    expect(results.headers['x-search-engine']).toBe('typesense');
+    const page = json(results);
+    expect(page).toMatchObject({ engine: 'typesense', total: 0, hits: [], priceRange: null });
+    expect(page.facets.type).toEqual([]);
+    expect(page.facets.brand).toEqual([]);
+    expect(page.facets.category).toEqual([]);
+    // A type filter that names the hidden type finds nothing, never an error.
+    const filtered = await publicGet(t, '/store/v1/search?q=samsung&type=imei');
+    expect(filtered.statusCode).toBe(200);
+    expect(json(filtered)).toMatchObject({ total: 0, hits: [] });
+
+    const suggest = json(await publicGet(t, '/store/v1/search/suggest?q=samsung%20f'));
+    expect(suggest.engine).toBe('typesense');
+    expect(suggest.services).toEqual([]);
+    expect(suggest.filters).toEqual([]);
+
+    const list = await publicGet(t, '/store/v1/services?q=samsung');
+    expect(list.statusCode).toBe(200);
+    expect(list.headers['x-search-engine']).toBe('typesense');
+    expect(list.headers['x-total-count']).toBe('0');
+    expect(json(list)).toEqual([]);
+    expect((await publicGet(t, '/store/v1/services')).headers['x-total-count']).toBe('0');
+
+    await hide([]);
+    expect(json(await publicGet(t, '/store/v1/search?q=samsung')).total).toBe(2);
+    expect(json(await publicGet(t, '/store/v1/search/suggest?q=samsung%20f')).services[0].slug).toBe(
+      'samsung-frp-bypass',
+    );
+    expect((await publicGet(t, '/store/v1/services?q=samsung')).headers['x-total-count']).toBe('2');
   });
 });
 

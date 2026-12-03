@@ -3,7 +3,7 @@
 // database can leave it out.
 import { Global, Module } from '@nestjs/common';
 import { StorefrontCatalogService } from './application/storefront-catalog.service';
-import { StorefrontPolicies } from './application/storefront-policies';
+import { StorefrontPolicies, StorefrontShopSettings } from './application/storefront-policies';
 import { StorefrontQuotes } from './application/storefront-quotes';
 import { StorefrontPublicController } from './controllers/storefront-public.controller';
 
@@ -13,13 +13,14 @@ import { StorefrontPublicController } from './controllers/storefront-public.cont
  * Why: these use cases need the global database, settings, clock, catalog and money providers, which a database-less test app
  * does not have. It is global because the customers module (checkout sessions, consents) prices a session with
  * `StorefrontQuotes` and reads `StorefrontPolicies`; `CurrentLegalDocuments` (which the catalog config and the consents use) is
- * provided by the global `StorefrontModule`.
+ * provided by the global `StorefrontModule`. `StorefrontShopSettings` (decision 088) is exported for the public help routes
+ * (`StorefrontContentModule`) and the search routes (`SearchHttpModule`).
  */
 @Global()
 @Module({
   controllers: [StorefrontPublicController],
-  providers: [StorefrontQuotes, StorefrontPolicies, StorefrontCatalogService],
+  providers: [StorefrontQuotes, StorefrontPolicies, StorefrontShopSettings, StorefrontCatalogService],
   // The catalog list builds the cards of the search results too (feature 29).
-  exports: [StorefrontQuotes, StorefrontPolicies, StorefrontCatalogService],
+  exports: [StorefrontQuotes, StorefrontPolicies, StorefrontShopSettings, StorefrontCatalogService],
 })
 export class StorefrontPublicModule {}

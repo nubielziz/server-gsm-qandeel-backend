@@ -724,9 +724,9 @@
       "module": "platform",
       "description": "System settings.",
       "frontend": {
-        "file": "src/features/settings/api/settings.ts",
-        "line": 11,
-        "fn": "getSettings"
+        "file": "src/lib/useShownServiceTypes.ts",
+        "line": 20,
+        "fn": "useShownServiceTypes"
       }
     },
     {

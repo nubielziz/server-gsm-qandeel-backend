@@ -239,210 +239,240 @@
           "imei": 17,
           "server": 1,
           "remote": 2,
-          "file": 3
+          "file": 3,
+          "rent": 0
         },
         {
           "date": "2026-10-03",
           "imei": 12,
           "server": 4,
           "remote": 1,
-          "file": 3
+          "file": 3,
+          "rent": 0
         },
         {
           "date": "2026-10-04",
           "imei": 11,
           "server": 0,
           "remote": 1,
-          "file": 1
+          "file": 1,
+          "rent": 0
         },
         {
           "date": "2026-10-05",
           "imei": 11,
           "server": 3,
           "remote": 1,
-          "file": 0
+          "file": 0,
+          "rent": 0
         },
         {
           "date": "2026-10-06",
           "imei": 11,
           "server": 4,
           "remote": 4,
-          "file": 0
+          "file": 0,
+          "rent": 0
         },
         {
           "date": "2026-10-07",
           "imei": 17,
           "server": 9,
           "remote": 3,
-          "file": 2
+          "file": 2,
+          "rent": 0
         },
         {
           "date": "2026-10-08",
           "imei": 14,
           "server": 1,
           "remote": 3,
-          "file": 1
+          "file": 1,
+          "rent": 0
         },
         {
           "date": "2026-10-09",
           "imei": 16,
           "server": 3,
           "remote": 4,
-          "file": 3
+          "file": 3,
+          "rent": 0
         },
         {
           "date": "2026-10-10",
           "imei": 17,
           "server": 3,
           "remote": 0,
-          "file": 2
+          "file": 2,
+          "rent": 0
         },
         {
           "date": "2026-10-11",
           "imei": 11,
           "server": 2,
           "remote": 0,
-          "file": 2
+          "file": 2,
+          "rent": 0
         },
         {
           "date": "2026-10-12",
           "imei": 11,
           "server": 0,
           "remote": 1,
-          "file": 3
+          "file": 3,
+          "rent": 0
         },
         {
           "date": "2026-10-13",
           "imei": 8,
           "server": 3,
           "remote": 4,
-          "file": 3
+          "file": 3,
+          "rent": 0
         },
         {
           "date": "2026-10-14",
           "imei": 22,
           "server": 7,
           "remote": 6,
-          "file": 3
+          "file": 3,
+          "rent": 0
         },
         {
           "date": "2026-10-15",
           "imei": 15,
           "server": 4,
           "remote": 3,
-          "file": 2
+          "file": 2,
+          "rent": 0
         },
         {
           "date": "2026-10-16",
           "imei": 11,
           "server": 2,
           "remote": 2,
-          "file": 4
+          "file": 4,
+          "rent": 0
         },
         {
           "date": "2026-10-17",
           "imei": 21,
           "server": 6,
           "remote": 4,
-          "file": 4
+          "file": 4,
+          "rent": 0
         },
         {
           "date": "2026-10-18",
           "imei": 11,
           "server": 4,
           "remote": 4,
-          "file": 4
+          "file": 4,
+          "rent": 0
         },
         {
           "date": "2026-10-19",
           "imei": 17,
           "server": 6,
           "remote": 1,
-          "file": 3
+          "file": 3,
+          "rent": 0
         },
         {
           "date": "2026-10-20",
           "imei": 29,
           "server": 2,
           "remote": 6,
-          "file": 1
+          "file": 1,
+          "rent": 0
         },
         {
           "date": "2026-10-21",
           "imei": 19,
           "server": 7,
           "remote": 5,
-          "file": 2
+          "file": 2,
+          "rent": 0
         },
         {
           "date": "2026-10-22",
           "imei": 25,
           "server": 5,
           "remote": 1,
-          "file": 4
+          "file": 4,
+          "rent": 0
         },
         {
           "date": "2026-10-23",
           "imei": 22,
           "server": 7,
           "remote": 4,
-          "file": 2
+          "file": 2,
+          "rent": 0
         },
         {
           "date": "2026-10-24",
           "imei": 24,
           "server": 5,
           "remote": 6,
-          "file": 6
+          "file": 6,
+          "rent": 0
         },
         {
           "date": "2026-10-25",
           "imei": 16,
           "server": 4,
           "remote": 3,
-          "file": 8
+          "file": 8,
+          "rent": 0
         },
         {
           "date": "2026-10-26",
           "imei": 25,
           "server": 2,
           "remote": 2,
-          "file": 1
+          "file": 1,
+          "rent": 0
         },
         {
           "date": "2026-10-27",
           "imei": 18,
           "server": 8,
           "remote": 2,
-          "file": 9
+          "file": 9,
+          "rent": 0
         },
         {
           "date": "2026-10-28",
           "imei": 25,
           "server": 10,
           "remote": 6,
-          "file": 3
+          "file": 3,
+          "rent": 0
         },
         {
           "date": "2026-10-29",
           "imei": 32,
           "server": 4,
           "remote": 7,
-          "file": 4
+          "file": 4,
+          "rent": 0
         },
         {
           "date": "2026-10-30",
           "imei": 31,
           "server": 9,
           "remote": 6,
-          "file": 7
+          "file": 7,
+          "rent": 0
         },
         {
           "date": "2026-10-31",
           "imei": 26,
           "server": 6,
           "remote": 2,
-          "file": 4
+          "file": 4,
+          "rent": 0
         }
       ],
       "monthly": [
@@ -451,84 +481,96 @@
           "imei": 77,
           "server": 20,
           "remote": 16,
-          "file": 14
+          "file": 14,
+          "rent": 0
         },
         {
           "month": "2025-12",
           "imei": 82,
           "server": 23,
           "remote": 16,
-          "file": 18
+          "file": 18,
+          "rent": 0
         },
         {
           "month": "2026-01",
           "imei": 99,
           "server": 30,
           "remote": 21,
-          "file": 21
+          "file": 21,
+          "rent": 0
         },
         {
           "month": "2026-02",
           "imei": 134,
           "server": 35,
           "remote": 26,
-          "file": 24
+          "file": 24,
+          "rent": 0
         },
         {
           "month": "2026-03",
           "imei": 144,
           "server": 44,
           "remote": 31,
-          "file": 32
+          "file": 32,
+          "rent": 0
         },
         {
           "month": "2026-04",
           "imei": 177,
           "server": 57,
           "remote": 39,
-          "file": 35
+          "file": 35,
+          "rent": 0
         },
         {
           "month": "2026-05",
           "imei": 236,
           "server": 59,
           "remote": 47,
-          "file": 43
+          "file": 43,
+          "rent": 0
         },
         {
           "month": "2026-06",
           "imei": 253,
           "server": 80,
           "remote": 60,
-          "file": 56
+          "file": 56,
+          "rent": 0
         },
         {
           "month": "2026-07",
           "imei": 328,
           "server": 87,
           "remote": 68,
-          "file": 60
+          "file": 60,
+          "rent": 0
         },
         {
           "month": "2026-08",
           "imei": 324,
           "server": 99,
           "remote": 75,
-          "file": 74
+          "file": 74,
+          "rent": 0
         },
         {
           "month": "2026-09",
           "imei": 372,
           "server": 124,
           "remote": 77,
-          "file": 81
+          "file": 81,
+          "rent": 0
         },
         {
           "month": "2026-10",
           "imei": 545,
           "server": 131,
           "remote": 94,
-          "file": 94
+          "file": 94,
+          "rent": 0
         }
       ]
     },

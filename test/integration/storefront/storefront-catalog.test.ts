@@ -1,9 +1,11 @@
 // Integration tests of the public storefront catalog (feature 14a): GET /store/v1/config, /store/v1/services and
 // /store/v1/services/:slug against the real API: visibility, the retail price, tax, the exchange rate, filters, paging. Decision 049: a
-// currency whose rate is too old or held by a refresh is not on offer.
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+// currency whose rate is too old or held by a refresh is not on offer. Decision 088: the shop settings of the config and the hidden
+// service types.
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { schema as s } from '@src/infra/db';
+import { SERVICE_TYPES } from '@src/modules/catalog';
 import { type TestApp, createTestApp } from '../../support/app';
 import { HOUR, TestClock } from '../../support/clock';
 import { clearIdentityCaches } from '../../support/auth';
@@ -714,5 +716,164 @@ describe('GET /store/v1/categories', () => {
 
   it('is empty without a retail group', async () => {
     expect(body(await get('/store/v1/categories'))).toEqual({ categories: [] });
+  });
+});
+
+describe('the shop settings of decision 088: the config and the hidden service types', () => {
+  /** Writes settings rows as the route would, then forgets the cached snapshot (the route does that after its commit). */
+  async function setShop(values: Record<string, unknown>) {
+    const { db } = await testDb();
+    for (const [key, value] of Object.entries(values)) {
+      await db.insert(s.settings).values({ key, value }).onConflictDoUpdate({ target: s.settings.key, set: { value } });
+    }
+    await clearIdentityCaches(t);
+  }
+  /** A priced, listed service of a type in its own category of that type. */
+  async function addTyped(world: Awaited<ReturnType<typeof storefrontWorld>>, name: string, type: 'server' | 'imei') {
+    const { db } = world;
+    const categoryId = await insertCategory(db, { name: `${name} group`, type });
+    const serviceId = await insertService(db, categoryId, {
+      name,
+      type,
+      basePrice: '1.0000',
+      cost: '0.1000',
+      effectiveCost: '0.1000',
+      slaMinutes: 30,
+    });
+    await db.insert(s.serviceGroupPrices).values({ serviceId, groupId: world.groups.retail, price: '4.0000' });
+    const slug = name.toLowerCase().replace(/\W+/g, '-');
+    await insertListing(db, serviceId, { slug, publicTitle: name });
+    return { serviceId, categoryId, slug };
+  }
+  const slugs = async (query: string) =>
+    body(await get(query === '' ? '/store/v1/services' : `/store/v1/services?${query}`)).map(
+      (row: { slug: string }) => row.slug,
+    );
+
+  // The snapshot of the settings lives in the cache Redis: a stale one must neither reach these tests nor leave them.
+  beforeEach(async () => {
+    await clearIdentityCaches(t);
+  });
+  afterEach(async () => {
+    const { db } = await testDb();
+    await db.delete(s.settings);
+    await clearIdentityCaches(t);
+  });
+
+  it('GET /store/v1/config shows the Help Center switch, the types on show and the contact details, defaults first', async () => {
+    const before = body(await get('/store/v1/config'));
+    expect(before.helpCenter).toBe(true);
+    expect(before.serviceTypes).toEqual([...SERVICE_TYPES]);
+    expect(before.contact).toEqual({ telegram: null, email: null, phone: null, facebook: null });
+    expect(before.policies).toEqual({ guestCheckout: true, withdrawalWaiver: true });
+
+    await setShop({
+      helpCenter: false,
+      hiddenServiceTypes: ['server'],
+      contactTelegram: 'https://t.me/example_shop',
+      contactFacebook: '',
+      contactEmail: 'support@shop.example',
+      contactPhone: '+44 20 7946 0000',
+    });
+    const after = body(await get('/store/v1/config'));
+    expect(after.helpCenter).toBe(false);
+    expect(after.serviceTypes).toEqual(SERVICE_TYPES.filter((type) => type !== 'server'));
+    expect(after.contact).toEqual({
+      telegram: 'https://t.me/example_shop',
+      email: 'support@shop.example',
+      phone: '+44 20 7946 0000',
+      facebook: null,
+    });
+    // The policies stay the two switches.
+    expect(after.policies).toEqual({ guestCheckout: true, withdrawalWaiver: true });
+
+    // A damaged row reads as the default: the shop keeps working.
+    await setShop({ helpCenter: 'no', hiddenServiceTypes: 'server', contactEmail: 7 });
+    const damaged = body(await get('/store/v1/config'));
+    expect(damaged.helpCenter).toBe(true);
+    expect(damaged.serviceTypes).toEqual([...SERVICE_TYPES]);
+    expect(damaged.contact.email).toBeNull();
+    // A list that would hide every type hides none (the route refuses it: "Keep at least one service type on show.").
+    await setShop({ hiddenServiceTypes: [...SERVICE_TYPES] });
+    expect(body(await get('/store/v1/config')).serviceTypes).toEqual([...SERVICE_TYPES]);
+  });
+
+  it('leaves a hidden type out of the list and its total, with or without a filter, and brings it back when shown again', async () => {
+    const { db } = await testDb();
+    const world = await storefrontWorld(db);
+    const credit = await addTyped(world, 'Server credit', 'server');
+    const shown = [world.icloud.slug, world.att.slug];
+    expect(new Set(await slugs(''))).toEqual(new Set([...shown, credit.slug]));
+
+    await setShop({ hiddenServiceTypes: ['server'] });
+    const list = await get('/store/v1/services');
+    expect(list.statusCode).toBe(200);
+    expect(list.headers['x-total-count']).toBe('2');
+    expect(body(list).map((row: { slug: string }) => row.slug)).toEqual(shown);
+    // A type filter on a hidden type finds nothing (never an error); with a type on show it keeps that type only.
+    const onHidden = await get('/store/v1/services?type=server');
+    expect(onHidden.statusCode).toBe(200);
+    expect(body(onHidden)).toEqual([]);
+    expect(onHidden.headers['x-total-count']).toBe('0');
+    expect(await slugs('type=server&type=imei')).toEqual(shown);
+    expect(await slugs(`categoryId=${credit.categoryId}`)).toEqual([]);
+    // The price path (every match priced in code) and the search keep it out too.
+    expect(new Set(await slugs('_sort=price&_order=asc'))).toEqual(new Set(shown));
+    expect(await slugs('maxPrice=1000&type=server')).toEqual([]);
+    expect(await slugs('q=credit')).toEqual([]);
+
+    await setShop({ hiddenServiceTypes: [] });
+    expect(new Set(await slugs(''))).toEqual(new Set([...shown, credit.slug]));
+    expect(await slugs('type=server')).toEqual([credit.slug]);
+    expect(await slugs('q=credit')).toEqual([credit.slug]);
+  });
+
+  it('answers 404 for the page of a hidden type, and the page again once the type is on show', async () => {
+    const { db } = await testDb();
+    const world = await storefrontWorld(db);
+    const credit = await addTyped(world, 'Server credit', 'server');
+    expect((await get(`/store/v1/services/${credit.slug}`)).statusCode).toBe(200);
+    await setShop({ hiddenServiceTypes: ['server'] });
+    const hidden = await get(`/store/v1/services/${credit.slug}`);
+    expect(hidden.statusCode).toBe(404);
+    expect(body(hidden).code).toBe('NOT_FOUND');
+    // A page of a type on show is not touched.
+    expect((await get(`/store/v1/services/${world.icloud.slug}`)).statusCode).toBe(200);
+    await setShop({ hiddenServiceTypes: [] });
+    expect((await get(`/store/v1/services/${credit.slug}`)).statusCode).toBe(200);
+  });
+
+  it('leaves the categories of a hidden type out of the menu and never counts a hidden service', async () => {
+    const { db } = await testDb();
+    const world = await storefrontWorld(db);
+    const credit = await addTyped(world, 'Server credit', 'server');
+    // A server service in a category of a type on show: counted while server is on show, not while it is hidden.
+    const mixed = await insertService(db, world.icloud.categoryId, {
+      name: 'Mixed server',
+      type: 'server',
+      basePrice: '1.0000',
+      cost: '0.1000',
+      effectiveCost: '0.1000',
+    });
+    await db.insert(s.serviceGroupPrices).values({ serviceId: mixed, groupId: world.groups.retail, price: '4.0000' });
+    await insertListing(db, mixed, { slug: 'mixed-server', publicTitle: 'Mixed server' });
+    const menu = async () =>
+      body(await get('/store/v1/categories')).categories.map((row: { id: number; serviceCount: number }) => [
+        row.id,
+        row.serviceCount,
+      ]);
+    expect(await menu()).toContainEqual([credit.categoryId, 1]);
+    expect(await menu()).toContainEqual([world.icloud.categoryId, 2]);
+
+    await setShop({ hiddenServiceTypes: ['server'] });
+    const hidden = await menu();
+    expect(hidden.map(([id]: [number]) => id)).not.toContain(credit.categoryId);
+    expect(hidden).toContainEqual([world.icloud.categoryId, 1]);
+    // The count still equals the list total filtered by the category.
+    const res = await get(`/store/v1/services?categoryId=${world.icloud.categoryId}&_start=0&_end=1`);
+    expect(res.headers['x-total-count']).toBe('1');
+
+    await setShop({ hiddenServiceTypes: [] });
+    expect(await menu()).toContainEqual([credit.categoryId, 1]);
   });
 });

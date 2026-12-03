@@ -8,7 +8,8 @@ import { CacheKeys, CacheService } from '../../../../infra/cache';
 import { DbService } from '../../../../infra/db';
 import { SearchMetrics } from '../../../../infra/search';
 import type { FallbackReason } from '../../../../infra/search';
-import { StorefrontServices } from '../../../catalog';
+import { type ServiceType, StorefrontServices } from '../../../catalog';
+import { StorefrontShopSettings } from '../../application/storefront-policies';
 import { StorefrontQuotes } from '../../application/storefront-quotes';
 import type { suggestStoreSearch } from '../contracts/store-search.contracts';
 import { imeiIntent } from '../domain/imei-intent';
@@ -22,7 +23,7 @@ import {
   typedPrefix,
 } from '../domain/suggest-assembly';
 import { popularCandidates } from '../infra/search-tables.repository';
-import { quoteFilterValue } from '../domain/filters';
+import { NO_FILTERS, filterBy, onShowFilter, quoteFilterValue } from '../domain/filters';
 import { dayOf, isPopularQuery } from '../domain/terms';
 import { POPULAR_WINDOW_DAYS } from './search-terms-build';
 import { SearchFacetLabels } from './facet-labels';
@@ -57,10 +58,13 @@ class NothingCached extends Error {}
  *
  * Why: decision 038: the engine suggests (completions, the ghost, nearby services, filter chips), Postgres decides: every service of the
  * answer is re-checked with `SearchableIds`, priced by `StorefrontQuotes` (never from the engine) and dropped if it fails either. On any
- * engine failure the answer is the fallback (popular phrases that start with the typed text), 200, with no service query.
+ * engine failure the answer is the fallback (popular phrases that start with the typed text), 200, with no service query. Decision 088:
+ * with hidden service types (read once per request) both services searches keep to the types on show, so the services and the filter
+ * chips never come from a hidden type, and each service's type is re-checked in Postgres; the phrases (completions, ghost, popular) carry
+ * no type and are left as they are.
  *
- * Side effects: cache keys `suggest:{sha1(p)}:v{search}`, `search-card:*`, `search-popular`; engine calls; `search_*` metrics; reads only
- * in Postgres.
+ * Side effects: cache keys `suggest:{sha1(p)}:v{search}` (with hidden types the hash also covers them), `search-card:*`, `search-popular`;
+ * engine calls; `search_*` metrics; reads only in Postgres.
  *
  * @see GET /store/v1/search/suggest
  */
@@ -79,6 +83,7 @@ export class SuggestService {
     private readonly services: StorefrontServices,
     private readonly metrics: SearchMetrics,
     @Inject(CLOCK) private readonly clock: Clock,
+    private readonly shop: StorefrontShopSettings,
   ) {}
 
   /**
@@ -107,9 +112,11 @@ export class SuggestService {
       return { q: query, engine: this.engine.enabled ? 'typesense' : 'fallback', ...empty, intent: 'imei' };
     }
     const p = typedPrefix(input.q);
-    const outcome = await this.enginePart(input.q, p, query);
+    // Decision 088: read once for the request; the engine part and the re-check both use it.
+    const { hiddenServiceTypes: hidden } = await this.shop.read();
+    const outcome = await this.enginePart(input.q, p, query, hidden);
     if (outcome === null) return this.fallback(query, p);
-    const body = await this.decorate(query, outcome, input.currency);
+    const body = await this.decorate(query, outcome, input.currency, hidden);
     if (body.services.length === 0 && body.completions.length === 0) this.metrics.zeroResults.inc({ route: 'suggest' });
     return body;
   }
@@ -187,9 +194,17 @@ export class SuggestService {
   /**
    * The engine's part of the answer, from the cache or the engine; `null` for the fallback.
    *
-   * Side effects: the cache key `suggest:{sha1(p)}:v{search}`; a fallback is never cached.
+   * Side effects: the cache key `suggest:{sha1(p)}:v{search}`; with hidden service types the hash covers `p` and those types, so a change
+   * of the setting never answers from a part made for other types (nothing hidden: the key of before). A fallback is never cached.
    */
-  private async enginePart(raw: string, p: string, query: string): Promise<EnginePart | null> {
+  private async enginePart(
+    raw: string,
+    p: string,
+    query: string,
+    hidden: readonly ServiceType[],
+  ): Promise<EnginePart | null> {
+    // Decision 088: '' when nothing is hidden, so the two services searches are exactly the ones of before.
+    const filter = filterBy({ ...NO_FILTERS, ...onShowFilter(hidden) });
     const fetch = async (): Promise<EnginePart> => {
       const labels = await this.labels.read();
       const outcome = await this.engine.run(
@@ -200,8 +215,8 @@ export class SuggestService {
           const [termsAnswer, servicesAnswer, nearbyAnswer] = await client.multiSearch<never>(
             [
               termsSearch(terms, p.trim()),
-              suggestServicesSearch(services, query),
-              nearbyServicesSearch(services, query),
+              suggestServicesSearch(services, query, filter),
+              nearbyServicesSearch(services, query, filter),
             ],
             { timeoutMs },
           );
@@ -238,9 +253,11 @@ export class SuggestService {
     }
     let loaded = false;
     try {
+      // The hidden types (in the fixed order of the type list) join the hashed text only when there are some (decision 088).
+      const hashed = hidden.length === 0 ? p : `${p}\u0000hidden:${hidden.join(',')}`;
       const key = await this.cache.versioned(
         SEARCH_CACHE_VERSION,
-        this.keys.searchSuggest(createHash('sha1').update(p).digest('hex')),
+        this.keys.searchSuggest(createHash('sha1').update(hashed).digest('hex')),
       );
       const part = await this.cache.getOrLoad(key, ENGINE_PART_TTL_SECONDS, async () => {
         loaded = true;
@@ -254,8 +271,13 @@ export class SuggestService {
     }
   }
 
-  /** Re-checks the candidates against Postgres, then prices them and builds the answer. */
-  private async decorate(query: string, part: EnginePart, currency: string | undefined): Promise<SuggestBody> {
+  /** Re-checks the candidates against Postgres (a hidden type included, decision 088), then prices them and builds the answer. */
+  private async decorate(
+    query: string,
+    part: EnginePart,
+    currency: string | undefined,
+    hidden: readonly ServiceType[],
+  ): Promise<SuggestBody> {
     const base = {
       q: query,
       engine: 'typesense' as const,
@@ -289,7 +311,7 @@ export class SuggestService {
       examined += 1;
       const found = priced.get(candidate.id);
       const card = facts.get(candidate.id);
-      if (found === undefined || card === undefined) continue;
+      if (found === undefined || card === undefined || hidden.includes(found.service.type)) continue;
       const { display } = this.quotes.amounts(context, found.unitNet, 1);
       services.push({
         id: candidate.id,

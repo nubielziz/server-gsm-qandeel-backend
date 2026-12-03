@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test';
+import { SERVICE_TYPES } from '@src/modules/catalog';
 import {
   NO_FILTERS,
   facetValues,
   filterBy,
+  onShowFilter,
   quoteFilterValue,
   selectedGroups,
 } from '@src/modules/storefront/search/domain/filters';
@@ -59,6 +61,36 @@ describe('filterBy', () => {
     const filters = { ...NO_FILTERS, brand: ['samsung'], country: ['GB'] };
     expect(filterBy(filters, 'brand')).toBe('country:=[`GB`]');
     expect(selectedGroups(filters)).toEqual(['brand', 'country']);
+  });
+});
+
+describe('the service types on show (decision 088)', () => {
+  // Written from SERVICE_TYPES so a new type keeps the expectations true.
+  const hidden = [SERVICE_TYPES[1]];
+  const shown = SERVICE_TYPES.filter((type) => type !== SERVICE_TYPES[1]);
+  const shownClause = `type:=[${shown.map((type) => `\`${type}\``).join(',')}]`;
+
+  it('adds nothing when nothing is hidden, so the search is the one of before', () => {
+    expect(onShowFilter([])).toEqual({});
+    expect(filterBy({ ...NO_FILTERS, ...onShowFilter([]) })).toBe('');
+    expect(filterBy({ ...NO_FILTERS, brand: ['samsung'], ...onShowFilter([]) })).toBe('brand_key:=[`samsung`]');
+  });
+
+  it('keeps every search to the types on show, in the order of the type list', () => {
+    expect(onShowFilter(hidden)).toEqual({ onShow: shown });
+    expect(filterBy({ ...NO_FILTERS, ...onShowFilter(hidden) })).toBe(shownClause);
+    expect(filterBy({ ...NO_FILTERS, brand: ['samsung'], ...onShowFilter(hidden) })).toBe(
+      `brand_key:=[\`samsung\`] && ${shownClause}`,
+    );
+  });
+
+  it('keeps the bound when a facet group is left out, the type group included, and is never a selection', () => {
+    const filters = { ...NO_FILTERS, type: [SERVICE_TYPES[1]], ...onShowFilter(hidden) };
+    // A selected hidden type meets the bound and matches nothing; the type facet still counts only the types on show.
+    expect(filterBy(filters)).toBe(`type:=[\`${SERVICE_TYPES[1]}\`] && ${shownClause}`);
+    expect(filterBy(filters, 'type')).toBe(shownClause);
+    expect(filterBy({ ...NO_FILTERS, brand: ['samsung'], ...onShowFilter(hidden) }, 'brand')).toBe(shownClause);
+    expect(selectedGroups({ ...NO_FILTERS, ...onShowFilter(hidden) })).toEqual([]);
   });
 });
 

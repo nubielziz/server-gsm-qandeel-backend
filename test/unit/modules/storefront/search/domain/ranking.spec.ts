@@ -70,6 +70,15 @@ describe('the searches', () => {
     });
   });
 
+  it('adds a filter_by to the two suggest services searches only when one is given (decision 088: the types on show)', () => {
+    expect(suggestServicesSearch('c', 'q')).not.toHaveProperty('filter_by');
+    expect(nearbyServicesSearch('c', 'q')).not.toHaveProperty('filter_by');
+    expect(suggestServicesSearch('c', 'q', '')).toEqual(suggestServicesSearch('c', 'q'));
+    expect(nearbyServicesSearch('c', 'q', '')).toEqual(nearbyServicesSearch('c', 'q'));
+    expect(suggestServicesSearch('c', 'q', 'type:=[`imei`]').filter_by).toBe('type:=[`imei`]');
+    expect(nearbyServicesSearch('c', 'q', 'type:=[`imei`]').filter_by).toBe('type:=[`imei`]');
+  });
+
   it('completes phrases with one typo, and none when the typed text holds a digit', () => {
     expect(termsSearch('t', 'samsng')).toMatchObject({ q: 'samsng', query_by: 'q', prefix: true, num_typos: 1 });
     expect(termsSearch('t', 'sm-a525')).toMatchObject({ num_typos: 0 });

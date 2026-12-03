@@ -20,6 +20,7 @@ import {
   listArticles,
 } from '../infra/help-article.repository';
 import { CurrentLegalDocuments } from './legal-documents';
+import { StorefrontShopSettings } from './storefront-policies';
 
 /** The version of a legal document a public page carries. */
 export interface PublicPageLegal {
@@ -111,7 +112,8 @@ function toArticleView(article: HelpArticle): PublicArticleView {
  *
  * Why: the storefront renders pages, the help centre and the home page's hero slider from these routes. Only what staff published is public: a draft page,
  * an unpublished article and a legal version that is not in force are all a plain 404. HTML in a body is returned as stored
- * and rendered only by the storefront.
+ * and rendered only by the storefront. Decision 088: while staff keep the Help Center off (`helpCenter`), the public help routes answer
+ * nothing (an empty list, `404` for an article and its vote); the staff help routes keep working so articles can be prepared.
  *
  * Side effects: none, except the help vote: it counts a point of the `help-vote` limiter on the cache Redis (a hashed key, one day)
  * and increments `help_articles.helpful_yes` / `helpful_no` (never `updated_at`).
@@ -125,7 +127,13 @@ export class PublicContentService {
     private readonly legal: CurrentLegalDocuments,
     private readonly limits: RateLimitService,
     private readonly images: PublicImages,
+    private readonly shop: StorefrontShopSettings,
   ) {}
+
+  /** Whether the Help Center is on (decision 088): read from the cached settings snapshot. */
+  private async helpCenterOn(): Promise<boolean> {
+    return (await this.shop.read()).helpCenter;
+  }
 
   /**
    * Finds a page by slug.
@@ -181,11 +189,12 @@ export class PublicContentService {
    * Lists the published help articles.
    *
    * @param query the parsed list request (`q`, `category`, paging, `sort`)
-   * @returns the page of articles and the exact total
+   * @returns the page of articles and the exact total; no article and a total of 0 while the Help Center is off (decision 088)
    */
   async helpList(
     query: ParsedListQuery<'sort' | 'question' | 'id', unknown>,
   ): Promise<{ rows: PublicArticleView[]; total: number }> {
+    if (!(await this.helpCenterOn())) return { rows: [], total: 0 };
     const { rows, total } = await listArticles(this.db.db, query, true);
     return { rows: rows.map(toArticleView), total };
   }
@@ -195,9 +204,10 @@ export class PublicContentService {
    *
    * @param slug `<id>-<words>`; only the id counts
    * @returns the article
-   * @throws {AppError} `NOT_FOUND` (404: no such id, or the article is not published)
+   * @throws {AppError} `NOT_FOUND` (404: no such id, the article is not published, or the Help Center is off, decision 088)
    */
   async help(slug: string): Promise<PublicArticleView> {
+    if (!(await this.helpCenterOn())) throw articleNotFound();
     const id = helpIdOfSlug(slug);
     if (id === undefined) throw articleNotFound();
     const article = await findPublishedArticle(this.db.db, id);
@@ -234,9 +244,11 @@ export class PublicContentService {
    * @param slug `<id>-<words>`; only the id counts
    * @param helpful true for a "yes", false for a "no"
    * @param ip the visitor's address (`request.ip`)
-   * @throws {AppError} `NOT_FOUND` (404: no such id, or the article is not published)
+   * @throws {AppError} `NOT_FOUND` (404: no such id, the article is not published, or the Help Center is off, decision 088: checked
+   *   first, so no limiter point is spent)
    */
   async vote(slug: string, helpful: boolean, ip: string): Promise<void> {
+    if (!(await this.helpCenterOn())) throw articleNotFound();
     const id = helpIdOfSlug(slug);
     if (id === undefined) throw articleNotFound();
     if (!(await isPublishedHelpArticle(this.db.db, id))) throw articleNotFound();

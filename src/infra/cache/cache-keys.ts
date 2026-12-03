@@ -298,7 +298,7 @@ export class CacheKeys {
    * The engine part of a suggest answer (ids, ghost, completions, filters, did-you-mean), before its `search` version suffix
    * (feature 29, slice B2).
    *
-   * @param prefixHash sha1 of the normalised typed text
+   * @param prefixHash sha1 of the normalised typed text (and of the hidden service types while staff hide some, decision 088)
    * @returns `gsm:{env}:storefront:suggest:{sha1(p)}` (read through `CacheService.versioned('search', key)`)
    */
   searchSuggest(prefixHash: string): CacheKey {
@@ -531,7 +531,8 @@ export const CACHE_KEY_FAMILIES: readonly CacheKeyFamily[] = [
     pattern: 'gsm:{env}:storefront:suggest:{sha1(p)}:v{search}',
     owner: 'storefront (search)',
     ttl: '30 s (+-15 %); the engine part only (ids, ghost, completions, filters, did-you-mean), prices and the re-check come after it',
-    invalidation: 'the search version moves after the synonym push of a rebuild; otherwise expiry',
+    invalidation:
+      'the search version moves after the synonym push of a rebuild; while staff hide service types the hash also covers them, so a change of that setting reads another key (decision 088); otherwise expiry',
   },
   {
     builder: 'searchFacetLabels',

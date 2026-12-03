@@ -4,6 +4,14 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**Shop settings: the Help Center switch, hidden service types, contact details (2026-12-03, decision 088).** The owner's three requests.
+Six flat `settings` keys on `PATCH /admin/storefront/settings` (`helpCenter`, `hiddenServiceTypes`, `contactTelegram`, `contactFacebook`,
+`contactEmail`, `contactPhone`; checked, trimmed, audited, shown by `GET /admin/settings`); `GET /store/v1/config` adds `helpCenter`,
+`serviceTypes` (the types on show) and `contact`. A hidden type leaves every public store read (list with and without `q`, both engines,
+the slug page `404`, categories, search, suggest; nothing hidden keeps every query as before); help off answers `GET /store/v1/help` with
+`[]` and the article and its vote with `404`. Not the merchant API, orders, checkouts or the console. No migration, no new cache key (the
+suggest key's hash covers the hidden types while some are hidden). **Checks:** typecheck, lint, format, English and doc lint locally; the
+tests run on GitHub (the owner's order). The contract generators were not run: the lead runs them after the merge.
 **A fifth service type, `rent` (2026-12-03, decision 087).** The owner's order: "add a new service type: rent" (tool and account rentals such
 as "UnlockTool 6 hours"). `SERVICE_TYPES` is `['imei', 'server', 'remote', 'file', 'rent']`; migration `0080_rent_service_type` re-creates the four
 CHECK constraints built from it (`services`, `service_categories`, `retail_price_rules`, `orders`). A rent service behaves exactly as a `server`

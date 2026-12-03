@@ -15414,7 +15414,8 @@
                               "imei",
                               "server",
                               "remote",
-                              "file"
+                              "file",
+                              "rent"
                             ]
                           },
                           "basePrice": {
@@ -15961,7 +15962,8 @@
                             "imei",
                             "server",
                             "remote",
-                            "file"
+                            "file",
+                            "rent"
                           ]
                         },
                         "basePrice": {
@@ -16588,7 +16590,8 @@
                             "imei",
                             "server",
                             "remote",
-                            "file"
+                            "file",
+                            "rent"
                           ]
                         },
                         "basePrice": {
@@ -52126,7 +52129,8 @@
                               "imei",
                               "server",
                               "remote",
-                              "file"
+                              "file",
+                              "rent"
                             ]
                           },
                           "open": {
@@ -52269,6 +52273,11 @@
                                 "type": "integer",
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
+                              },
+                              "rent": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
                               }
                             },
                             "required": [
@@ -52276,7 +52285,8 @@
                               "imei",
                               "server",
                               "remote",
-                              "file"
+                              "file",
+                              "rent"
                             ],
                             "additionalProperties": false
                           }
@@ -52310,6 +52320,11 @@
                                     "type": "integer",
                                     "minimum": -9007199254740991,
                                     "maximum": 9007199254740991
+                                  },
+                                  "rent": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
                                   }
                                 },
                                 "required": [
@@ -52317,7 +52332,8 @@
                                   "imei",
                                   "server",
                                   "remote",
-                                  "file"
+                                  "file",
+                                  "rent"
                                 ],
                                 "additionalProperties": false
                               }
@@ -93905,7 +93921,8 @@
                   "imei",
                   "server",
                   "remote",
-                  "file"
+                  "file",
+                  "rent"
                 ]
               }
             },
@@ -94195,7 +94212,8 @@
                               "imei",
                               "server",
                               "remote",
-                              "file"
+                              "file",
+                              "rent"
                             ]
                           },
                           "slaMinutes": {
@@ -96307,7 +96325,8 @@
                             "imei",
                             "server",
                             "remote",
-                            "file"
+                            "file",
+                            "rent"
                           ]
                         },
                         "slaMinutes": {
@@ -132668,7 +132687,8 @@
                           "imei",
                           "server",
                           "remote",
-                          "file"
+                          "file",
+                          "rent"
                         ]
                       },
                       "allowedGroupIds": {
@@ -133050,7 +133070,8 @@
                       "imei",
                       "server",
                       "remote",
-                      "file"
+                      "file",
+                      "rent"
                     ]
                   },
                   "allowedGroupIds": {
@@ -133122,7 +133143,8 @@
                         "imei",
                         "server",
                         "remote",
-                        "file"
+                        "file",
+                        "rent"
                       ]
                     },
                     "allowedGroupIds": {
@@ -133931,7 +133953,8 @@
                         "imei",
                         "server",
                         "remote",
-                        "file"
+                        "file",
+                        "rent"
                       ]
                     },
                     "allowedGroupIds": {
@@ -134316,7 +134339,8 @@
                       "imei",
                       "server",
                       "remote",
-                      "file"
+                      "file",
+                      "rent"
                     ]
                   },
                   "allowedGroupIds": {
@@ -134380,7 +134404,8 @@
                         "imei",
                         "server",
                         "remote",
-                        "file"
+                        "file",
+                        "rent"
                       ]
                     },
                     "allowedGroupIds": {
@@ -139878,7 +139903,8 @@
                   "imei",
                   "server",
                   "remote",
-                  "file"
+                  "file",
+                  "rent"
                 ]
               }
             },
@@ -139898,7 +139924,8 @@
                   "imei",
                   "server",
                   "remote",
-                  "file"
+                  "file",
+                  "rent"
                 ]
               }
             },
@@ -140112,7 +140139,8 @@
                           "imei",
                           "server",
                           "remote",
-                          "file"
+                          "file",
+                          "rent"
                         ]
                       },
                       "status": {
@@ -140825,7 +140853,7 @@
         "x-gsm-surface": "admin"
       },
       "post": {
-        "description": "Starts `active`, `auto`, with a fixed price mode, the `block_open` duplicate rule and a cost of 0 until a supplier is linked or imported. The type must be the type of the category: `422` on `categoryId` otherwise. The optional `code` (decision 074) is what staff typed; left out, the server makes it: `IMEI-<id>`, `SRV-<id>`, `RMT-<id>` or `FILE-<id>` by the type, with the new service's own id (`-2`, `-3`, ... after it when a live service already holds that code), and the answer, the stored row and the audit row `created service` carry it. A typed code that another live service has (ignoring case) is `409 CODE_TAKEN` on `code`. `basePrice` must be above zero. The optional `allowCancel`, `allowVerify` and `verifyWindowH` (0 to 720 hours, `0` = no window) switch on the merchant's cancel and verification of this service's orders; all three start off. The optional `minQty`, `maxQty` (whole, 1 to 100000) and `qtyOptions` (at most 50 whole pack sizes, no repeats) say what one order may buy; they start at 1, 1 and none. A service sells a range or packs: with `qtyOptions` the server stores `minQty` as the smallest and `maxQty` as the largest pack and refuses a different one sent (`422` `packs_set`); without packs a `maxQty` under `minQty` is `422` `below_min` on `maxQty` (`above_max` on `minQty` when only `minQty` was sent). Every pack problem (`invalid_pack`, `duplicate_pack`) is on `qtyOptions`. The optional `stockDelivery` (default `false`) makes it a service delivered from code stock, and the optional `ownCost` (0 to 1000000000, default `0`) is its own cost: the effective `cost` starts equal to it (decision 069). With `ownCost` sent, a `basePrice` under the floor it sets is `422` on `basePrice` with the code `below_floor`, as on a change. The values are in the audit row `created service`. An IMEI service is created with one custom field in the same transaction (decision 073): Name and label `IMEI`, type `imei`, required, the main input, first in the form, with the audit row `replaced custom fields of service`; staff may then change or remove it on the fields route.",
+        "description": "Starts `active`, `auto`, with a fixed price mode, the `block_open` duplicate rule and a cost of 0 until a supplier is linked or imported. The type must be the type of the category: `422` on `categoryId` otherwise. The optional `code` (decision 074) is what staff typed; left out, the server makes it: `IMEI-<id>`, `SRV-<id>`, `RMT-<id>`, `FILE-<id>` or `RENT-<id>` by the type, with the new service's own id (`-2`, `-3`, ... after it when a live service already holds that code), and the answer, the stored row and the audit row `created service` carry it. A typed code that another live service has (ignoring case) is `409 CODE_TAKEN` on `code`. `basePrice` must be above zero. The optional `allowCancel`, `allowVerify` and `verifyWindowH` (0 to 720 hours, `0` = no window) switch on the merchant's cancel and verification of this service's orders; all three start off. The optional `minQty`, `maxQty` (whole, 1 to 100000) and `qtyOptions` (at most 50 whole pack sizes, no repeats) say what one order may buy; they start at 1, 1 and none. A service sells a range or packs: with `qtyOptions` the server stores `minQty` as the smallest and `maxQty` as the largest pack and refuses a different one sent (`422` `packs_set`); without packs a `maxQty` under `minQty` is `422` `below_min` on `maxQty` (`above_max` on `minQty` when only `minQty` was sent). Every pack problem (`invalid_pack`, `duplicate_pack`) is on `qtyOptions`. The optional `stockDelivery` (default `false`) makes it a service delivered from code stock, and the optional `ownCost` (0 to 1000000000, default `0`) is its own cost: the effective `cost` starts equal to it (decision 069). With `ownCost` sent, a `basePrice` under the floor it sets is `422` on `basePrice` with the code `below_floor`, as on a change. The values are in the audit row `created service`. An IMEI service is created with one custom field in the same transaction (decision 073): Name and label `IMEI`, type `imei`, required, the main input, first in the form, with the audit row `replaced custom fields of service`; staff may then change or remove it on the fields route.",
         "operationId": "postAdminServices",
         "parameters": [],
         "requestBody": {
@@ -140841,7 +140869,7 @@
                     "maxLength": 120
                   },
                   "code": {
-                    "description": "The code staff typed (unique ignoring case among live services). Left out, the server makes it: `IMEI-<id>`, `SRV-<id>`, `RMT-<id>` or `FILE-<id>` (decision 074).",
+                    "description": "The code staff typed (unique ignoring case among live services). Left out, the server makes it: `IMEI-<id>`, `SRV-<id>`, `RMT-<id>`, `FILE-<id>` or `RENT-<id>` (decision 074, 087).",
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 40
@@ -140862,7 +140890,8 @@
                       "imei",
                       "server",
                       "remote",
-                      "file"
+                      "file",
+                      "rent"
                     ]
                   },
                   "slaMinutes": {
@@ -140980,7 +141009,8 @@
                         "imei",
                         "server",
                         "remote",
-                        "file"
+                        "file",
+                        "rent"
                       ]
                     },
                     "status": {
@@ -143162,7 +143192,8 @@
                   "imei",
                   "server",
                   "remote",
-                  "file"
+                  "file",
+                  "rent"
                 ]
               }
             },
@@ -143182,7 +143213,8 @@
                   "imei",
                   "server",
                   "remote",
-                  "file"
+                  "file",
+                  "rent"
                 ]
               }
             },
@@ -143926,7 +143958,8 @@
                         "imei",
                         "server",
                         "remote",
-                        "file"
+                        "file",
+                        "rent"
                       ]
                     },
                     "status": {
@@ -144892,7 +144925,8 @@
                       "imei",
                       "server",
                       "remote",
-                      "file"
+                      "file",
+                      "rent"
                     ]
                   },
                   "slaMinutes": {
@@ -145032,7 +145066,8 @@
                         "imei",
                         "server",
                         "remote",
-                        "file"
+                        "file",
+                        "rent"
                       ]
                     },
                     "status": {
@@ -155517,7 +155552,7 @@
     },
     "/admin/storefront/settings": {
       "patch": {
-        "description": "A flat partial object of the five policy keys: `guestCheckout`, `require3ds`, `withdrawalWaiver` and `autoRefundFailed` must be JSON booleans; `refundHoursBeforeDispatch` a whole number from 0 to 72. Any other key is `422` on that key (\"This is not a storefront setting.\"); so is a value that does not fit. Every changed key writes an audit row. The answer holds the policies that have a value after the change (the same values `GET /admin/settings` shows). `require3ds` is also the risk rule of that name: one stored value, so a change here shows on `GET /admin/risk/rules`. Sending `require3ds` also needs `risk:*`, the permission of `PUT /admin/risk/rules` (`403 FORBIDDEN`, decision 046).",
+        "description": "A flat partial object of the storefront settings. The five policies: `guestCheckout`, `require3ds`, `withdrawalWaiver` and `autoRefundFailed` must be JSON booleans; `refundHoursBeforeDispatch` a whole number from 0 to 72. The shop settings (decision 088): `helpCenter` a JSON boolean (off: `GET /store/v1/help` answers `[]`, the article and its vote `404`); `hiddenServiceTypes` a list of distinct service types that leaves at least one on show (\"Keep at least one service type on show.\"), stored in the order of the type list (a hidden type is left out of every public catalog and search read; merchants, orders and the console are not affected); `contactTelegram` (an `https` link to `t.me` or `telegram.me`), `contactFacebook` (an `https` link to `facebook.com`, `www.facebook.com`, `m.facebook.com`, `fb.com`, `www.fb.com` or `fb.me`), both at most 200 characters, `contactEmail` (one address, at most 254 characters) and `contactPhone` (an optional `+`, then 6 to 20 digits with single spaces or hyphens between them, at most 30 characters) are texts, trimmed, and an empty text clears one. Any other key is `422` on that key (\"This is not a storefront setting.\"); so is a value that does not fit. Every changed key writes an audit row. The answer holds the settings that have a value after the change (the same values `GET /admin/settings` shows). `require3ds` is also the risk rule of that name: one stored value, so a change here shows on `GET /admin/risk/rules`. Sending `require3ds` also needs `risk:*`, the permission of `PUT /admin/risk/rules` (`403 FORBIDDEN`, decision 046).",
         "operationId": "patchAdminStorefrontSettings",
         "parameters": [],
         "requestBody": {
@@ -155564,6 +155599,40 @@
                       "type": "integer",
                       "minimum": -9007199254740991,
                       "maximum": 9007199254740991
+                    },
+                    "helpCenter": {
+                      "description": "Off: the public help routes answer nothing (decision 088).",
+                      "type": "boolean"
+                    },
+                    "hiddenServiceTypes": {
+                      "description": "The service types the shop does not show, in the order of the type list (decision 088).",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "imei",
+                          "server",
+                          "remote",
+                          "file",
+                          "rent"
+                        ]
+                      }
+                    },
+                    "contactTelegram": {
+                      "description": "The shop's Telegram link; `''` when cleared.",
+                      "type": "string"
+                    },
+                    "contactFacebook": {
+                      "description": "The shop's Facebook page; `''` when cleared.",
+                      "type": "string"
+                    },
+                    "contactEmail": {
+                      "description": "The shop's contact email; `''` when cleared.",
+                      "type": "string"
+                    },
+                    "contactPhone": {
+                      "description": "The shop's phone number; `''` when cleared.",
+                      "type": "string"
                     }
                   },
                   "additionalProperties": false
@@ -155872,7 +155941,7 @@
             "staffSession": []
           }
         ],
-        "summary": "Change the storefront policies",
+        "summary": "Change the storefront settings",
         "tags": [
           "settings"
         ],
@@ -180596,7 +180665,8 @@
                               "imei",
                               "server",
                               "remote",
-                              "file"
+                              "file",
+                              "rent"
                             ]
                           },
                           "total": {
@@ -193080,7 +193150,8 @@
                                   "imei",
                                   "server",
                                   "remote",
-                                  "file"
+                                  "file",
+                                  "rent"
                                 ]
                               }
                             },
@@ -200320,7 +200391,8 @@
                   "imei",
                   "server",
                   "remote",
-                  "file"
+                  "file",
+                  "rent"
                 ]
               }
             },
@@ -200486,7 +200558,8 @@
                               "imei",
                               "server",
                               "remote",
-                              "file"
+                              "file",
+                              "rent"
                             ]
                           }
                         },
@@ -201237,7 +201310,8 @@
                                   "imei",
                                   "server",
                                   "remote",
-                                  "file"
+                                  "file",
+                                  "rent"
                                 ]
                               }
                             },
@@ -202583,7 +202657,8 @@
                             "imei",
                             "server",
                             "remote",
-                            "file"
+                            "file",
+                            "rent"
                           ]
                         }
                       },
@@ -204933,7 +205008,8 @@
                 "imei",
                 "server",
                 "remote",
-                "file"
+                "file",
+                "rent"
               ]
             }
           },
@@ -208099,7 +208175,8 @@
                   "imei",
                   "server",
                   "remote",
-                  "file"
+                  "file",
+                  "rent"
                 ]
               }
             },
@@ -208119,7 +208196,8 @@
                   "imei",
                   "server",
                   "remote",
-                  "file"
+                  "file",
+                  "rent"
                 ]
               }
             },
@@ -208184,7 +208262,8 @@
                           "imei",
                           "server",
                           "remote",
-                          "file"
+                          "file",
+                          "rent"
                         ]
                       },
                       "category": {
@@ -208655,7 +208734,8 @@
                         "imei",
                         "server",
                         "remote",
-                        "file"
+                        "file",
+                        "rent"
                       ]
                     },
                     "category": {
@@ -218627,7 +218707,7 @@
     },
     "/store/v1/categories": {
       "get": {
-        "description": "The catalog categories that hold at least one service the shop sells: a switched-on page, a service that may be sold and a retail price. `serviceCount` equals `x-total-count` of `GET /store/v1/services` filtered by `categoryId`. In category order (the staff `sort`), at most 500. Public; cacheable for 30 seconds.",
+        "description": "The catalog categories that hold at least one service the shop sells: a switched-on page, a service that may be sold and a retail price. A category of a type staff hid is left out, and a service of a hidden type is never counted (decision 088). `serviceCount` equals `x-total-count` of `GET /store/v1/services` filtered by `categoryId`. In category order (the staff `sort`), at most 500. Public; cacheable for 30 seconds.",
         "operationId": "getStoreV1Categories",
         "parameters": [],
         "responses": {
@@ -218666,7 +218746,8 @@
                               "imei",
                               "server",
                               "remote",
-                              "file"
+                              "file",
+                              "rent"
                             ]
                           },
                           "serviceCount": {
@@ -218914,7 +218995,8 @@
                             "imei",
                             "server",
                             "remote",
-                            "file"
+                            "file",
+                            "rent"
                           ]
                         },
                         "deliveryTime": {
@@ -219648,7 +219730,8 @@
                             "imei",
                             "server",
                             "remote",
-                            "file"
+                            "file",
+                            "rent"
                           ]
                         },
                         "deliveryTime": {
@@ -222331,7 +222414,7 @@
     },
     "/store/v1/config": {
       "get": {
-        "description": "What the storefront needs to start: the currencies on offer with their exchange rate (the markup included), the tax windows in force today (a country without one has no tax), the payment methods that are on, the policy switches (`guestCheckout`, `withdrawalWaiver`) and the current version of each legal document. Public; answers may be cached by the browser for 30 seconds. A currency whose rate is older than `fx.max_rate_age_hours` (default 48), or held by a refresh, is not on offer (decision 049).",
+        "description": "What the storefront needs to start: the currencies on offer with their exchange rate (the markup included), the tax windows in force today (a country without one has no tax), the payment methods that are on, the policy switches (`guestCheckout`, `withdrawalWaiver`), the current version of each legal document, and the shop settings of decision 088: `helpCenter` (off: hide the Help Center, its routes answer nothing), `serviceTypes` (the service types on show, in the order of the type list: all of them unless staff hid some; the catalog and search reads never show a hidden type) and `contact` (the Telegram link, email, phone and Facebook page of the footer, each `null` when staff left it empty). Public; answers may be cached by the browser for 30 seconds. A currency whose rate is older than `fx.max_rate_age_hours` (default 48), or held by a refresh, is not on offer (decision 049).",
         "operationId": "getStoreV1Config",
         "parameters": [],
         "responses": {
@@ -222516,6 +222599,64 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "helpCenter": {
+                      "type": "boolean",
+                      "description": "Off: hide the Help Center (its public routes answer `[]` and `404`)."
+                    },
+                    "serviceTypes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "imei",
+                          "server",
+                          "remote",
+                          "file",
+                          "rent"
+                        ]
+                      },
+                      "description": "The service types on show, in the order of the type list (all of them when staff hid none)."
+                    },
+                    "contact": {
+                      "type": "object",
+                      "properties": {
+                        "telegram": {
+                          "description": "An `https` link to `t.me` or `telegram.me`.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "email": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "phone": {
+                          "description": "As staff typed it: an optional `+`, digits, single spaces or hyphens.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "facebook": {
+                          "description": "An `https` link to a Facebook page.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "telegram",
+                        "email",
+                        "phone",
+                        "facebook"
+                      ],
+                      "additionalProperties": false,
+                      "description": "The contact details of the footer; `null` when staff left one empty."
                     }
                   },
                   "required": [
@@ -222524,7 +222665,10 @@
                     "taxRates",
                     "paymentMethods",
                     "policies",
-                    "legalDocuments"
+                    "legalDocuments",
+                    "helpCenter",
+                    "serviceTypes",
+                    "contact"
                   ],
                   "additionalProperties": false
                 },
@@ -222572,7 +222716,19 @@
                       "version": "3.2",
                       "effectiveFrom": "2025-11-22T12:00:00.000Z"
                     }
-                  ]
+                  ],
+                  "helpCenter": true,
+                  "serviceTypes": [
+                    "imei",
+                    "server",
+                    "remote"
+                  ],
+                  "contact": {
+                    "telegram": "https://t.me/example_shop",
+                    "email": "support@example.com",
+                    "phone": "+44 20 7946 0000",
+                    "facebook": null
+                  }
                 }
               }
             },
@@ -223298,7 +223454,7 @@
     },
     "/store/v1/help": {
       "get": {
-        "description": "The published articles, in the staff order (`sort`). `q` is a contains over the question, the answer and the topic; `category` filters by topic. Paged like every list (`x-total-count`).",
+        "description": "The published articles, in the staff order (`sort`). `q` is a contains over the question, the answer and the topic; `category` filters by topic. Paged like every list (`x-total-count`). While staff keep the Help Center off (`helpCenter` of `GET /store/v1/config`, decision 088) the answer is `200 []` with `x-total-count: 0`.",
         "operationId": "getStoreV1Help",
         "parameters": [
           {
@@ -223571,7 +223727,7 @@
     },
     "/store/v1/help/{slug}": {
       "get": {
-        "description": "The article whose id starts the slug; the words after the id are ignored, so a link survives an edited question. An unpublished or unknown article is `404`.",
+        "description": "The article whose id starts the slug; the words after the id are ignored, so a link survives an edited question. An unpublished or unknown article is `404`; so is every article while staff keep the Help Center off (decision 088).",
         "operationId": "getStoreV1HelpBySlug",
         "parameters": [
           {
@@ -223868,7 +224024,7 @@
     },
     "/store/v1/help/{slug}/vote": {
       "post": {
-        "description": "Counts one \"helpful\" (`true`) or \"not helpful\" (`false`) vote on a published article, found by the id that starts the slug (as `GET /store/v1/help/:slug`). One vote per visitor address and article per day counts; a repeat is accepted and ignored with the same `204`, so the answer never tells whether it counted. Voting does not change the article's `updatedAt`. An unknown or unpublished article is `404`.",
+        "description": "Counts one \"helpful\" (`true`) or \"not helpful\" (`false`) vote on a published article, found by the id that starts the slug (as `GET /store/v1/help/:slug`). One vote per visitor address and article per day counts; a repeat is accepted and ignored with the same `204`, so the answer never tells whether it counted. Voting does not change the article's `updatedAt`. An unknown or unpublished article is `404`; so is every article while staff keep the Help Center off (decision 088).",
         "operationId": "postStoreV1HelpBySlugVote",
         "parameters": [
           {
@@ -238207,7 +238363,8 @@
                             "imei",
                             "server",
                             "remote",
-                            "file"
+                            "file",
+                            "rent"
                           ]
                         },
                         "deliveryTime": {
@@ -239350,7 +239507,7 @@
     },
     "/store/v1/search": {
       "get": {
-        "description": "The results page of an English search: the services that match `q` (typos, synonyms, model codes), their facet counts and the price span. `brand`, `network`, `country`, `categoryId` and `type` repeat; `availability`, `featured`, `sort` (`relevance` default, `popular`, `title`, `listedAt`, `price`) and `order` take one value. `minPrice`, `maxPrice` and the price sort work over the best 1000 matches (`truncated`). Every hit is checked against the database and priced by the same code as `GET /store/v1/services`. When the engine is off or down the answer is the simple database search with `engine: fallback` and `facets: null`. Public; cacheable for 30 seconds. Header `x-search-engine: typesense|fallback`.",
+        "description": "The results page of an English search: the services that match `q` (typos, synonyms, model codes), their facet counts and the price span. `brand`, `network`, `country`, `categoryId` and `type` repeat; `availability`, `featured`, `sort` (`relevance` default, `popular`, `title`, `listedAt`, `price`) and `order` take one value. `minPrice`, `maxPrice` and the price sort work over the best 1000 matches (`truncated`). Every hit is checked against the database and priced by the same code as `GET /store/v1/services`. A service type staff hid is never a hit, a count or a facet value, and a `type` that names one finds nothing (decision 088). When the engine is off or down the answer is the simple database search with `engine: fallback` and `facets: null`. Public; cacheable for 30 seconds. Header `x-search-engine: typesense|fallback`.",
         "operationId": "getStoreV1Search",
         "parameters": [
           {
@@ -239487,7 +239644,8 @@
                     "imei",
                     "server",
                     "remote",
-                    "file"
+                    "file",
+                    "rent"
                   ]
                 },
                 {
@@ -239499,7 +239657,8 @@
                       "imei",
                       "server",
                       "remote",
-                      "file"
+                      "file",
+                      "rent"
                     ]
                   }
                 }
@@ -239697,7 +239856,8 @@
                               "imei",
                               "server",
                               "remote",
-                              "file"
+                              "file",
+                              "rent"
                             ]
                           },
                           "deliveryTime": {
@@ -240353,7 +240513,7 @@
     },
     "/store/v1/search/suggest": {
       "get": {
-        "description": "What the shop header shows while a visitor types (English pages): the rest of the word (`ghost`), phrases that complete the text, up to six services (the best matches first, then nearby ones, priced before tax in `currency`), filter chips, a \"did you mean\" and, for an empty text, the popular searches. An IMEI (15 digits with a valid check, or 16) is an `intent`, not a search. Every service is checked against the database before it is shown and prices never come from the engine. When the engine is off or down the answer is `engine: fallback` with popular phrases only (status 200, never an error). Counted per client IP at 1200 a minute (`search-suggest`). Public; cacheable for 30 seconds.",
+        "description": "What the shop header shows while a visitor types (English pages): the rest of the word (`ghost`), phrases that complete the text, up to six services (the best matches first, then nearby ones, priced before tax in `currency`), filter chips, a \"did you mean\" and, for an empty text, the popular searches. An IMEI (15 digits with a valid check, or 16) is an `intent`, not a search. Every service is checked against the database before it is shown and prices never come from the engine. No service or filter chip comes from a service type staff hid (decision 088). When the engine is off or down the answer is `engine: fallback` with popular phrases only (status 200, never an error). Counted per client IP at 1200 a minute (`search-suggest`). Public; cacheable for 30 seconds.",
         "operationId": "getStoreV1SearchSuggest",
         "parameters": [
           {
@@ -240471,7 +240631,8 @@
                               "imei",
                               "server",
                               "remote",
-                              "file"
+                              "file",
+                              "rent"
                             ]
                           },
                           "category": {
@@ -240898,7 +241059,7 @@
     },
     "/store/v1/services": {
       "get": {
-        "description": "The service pages that are switched on, at the retail price: `net` before tax, `tax` of the buyer's country and `gross`, in the buyer's currency (`buyerCountry`, `currency`). Only services the shop may sell and has priced appear (an archived, disabled or B2B-only service never does, and the price is never under the retail floor). Filter by `brand`, `network` and `country` (case-insensitive), `featured`, `type` (`imei`, `server`, `remote`, `file`; repeat the key for several), `categoryId` (repeatable) and `availability` (`in_stock` keeps the services the stock covers); `minPrice` and `maxPrice` bound `price.gross` in the requested `currency` (inclusive; `minPrice` above `maxPrice` is `422` on `maxPrice`); `q` searches title, summary, brand and network; sort by `featured` (default: featured first), `sort`, `title`, `popular` (best sellers: the orders of the last 30 days, refreshed every 30 minutes, no number is shown), `listedAt` (first publication), `price` (`gross`, in the requested currency) and `relevance` (how well the service matches `q`; the default order while `q` is set, ignored otherwise). With `q` the order and the match set come from the search engine, which forgives typos and knows synonyms; `x-search-engine: typesense|fallback` says which answered, and with a price sort or price bounds the set is the best 1000 matches (`x-search-truncated: true` when more matched). Pages of up to 100 rows with `x-total-count`. Public; cacheable for 30 seconds.",
+        "description": "The service pages that are switched on, at the retail price: `net` before tax, `tax` of the buyer's country and `gross`, in the buyer's currency (`buyerCountry`, `currency`). Only services the shop may sell and has priced appear (an archived, disabled or B2B-only service never does, and the price is never under the retail floor); nor does a service of a type staff hid (decision 088: a `type` filter that names a hidden type finds nothing). Filter by `brand`, `network` and `country` (case-insensitive), `featured`, `type` (`imei`, `server`, `remote`, `file`; repeat the key for several), `categoryId` (repeatable) and `availability` (`in_stock` keeps the services the stock covers); `minPrice` and `maxPrice` bound `price.gross` in the requested `currency` (inclusive; `minPrice` above `maxPrice` is `422` on `maxPrice`); `q` searches title, summary, brand and network; sort by `featured` (default: featured first), `sort`, `title`, `popular` (best sellers: the orders of the last 30 days, refreshed every 30 minutes, no number is shown), `listedAt` (first publication), `price` (`gross`, in the requested currency) and `relevance` (how well the service matches `q`; the default order while `q` is set, ignored otherwise). With `q` the order and the match set come from the search engine, which forgives typos and knows synonyms; `x-search-engine: typesense|fallback` says which answered, and with a price sort or price bounds the set is the best 1000 matches (`x-search-truncated: true` when more matched). Pages of up to 100 rows with `x-total-count`. Public; cacheable for 30 seconds.",
         "operationId": "getStoreV1Services",
         "parameters": [
           {
@@ -241026,7 +241187,8 @@
                   "imei",
                   "server",
                   "remote",
-                  "file"
+                  "file",
+                  "rent"
                 ]
               }
             },
@@ -241172,7 +241334,8 @@
                           "imei",
                           "server",
                           "remote",
-                          "file"
+                          "file",
+                          "rent"
                         ]
                       },
                       "deliveryTime": {
@@ -241500,7 +241663,7 @@
     },
     "/store/v1/services/{slug}": {
       "get": {
-        "description": "One service page by slug: description, delivery time, what the order form asks for, the quantities, the published FAQs of the service and its retail price (see the list). `404` when the page does not exist, is switched off, or the service cannot be sold. Public; cacheable for 30 seconds.",
+        "description": "One service page by slug: description, delivery time, what the order form asks for, the quantities, the published FAQs of the service and its retail price (see the list). `404` when the page does not exist, is switched off, the service cannot be sold, or its type is hidden (decision 088). Public; cacheable for 30 seconds.",
         "operationId": "getStoreV1ServicesBySlug",
         "parameters": [
           {
@@ -241595,7 +241758,8 @@
                         "imei",
                         "server",
                         "remote",
-                        "file"
+                        "file",
+                        "rent"
                       ]
                     },
                     "deliveryTime": {

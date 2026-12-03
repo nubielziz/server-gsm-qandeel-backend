@@ -29,7 +29,21 @@ interface Inner {
 function service(loaded: string[][]): { suggest: SuggestService; inner: Inner; loads: () => number } {
   const none = {} as never;
   const keys = { searchPopular: () => 'gsm:test:storefront:search-popular' } as never;
-  const suggest = new SuggestService(none, none, none, none, sharingCache(), keys, none, none, none, none, none, none);
+  const suggest = new SuggestService(
+    none,
+    none,
+    none,
+    none,
+    sharingCache(),
+    keys,
+    none,
+    none,
+    none,
+    none,
+    none,
+    none,
+    none,
+  );
   const inner = suggest as unknown as Inner;
   let calls = 0;
   inner.loadPopular = () => Promise.resolve(loaded[calls++] ?? []);

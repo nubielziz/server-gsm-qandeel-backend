@@ -126,9 +126,10 @@ export function termsTypoSearch(collection: string, q: string): MultiSearchReque
  *
  * @param collection the services alias
  * @param q the normalised query
+ * @param filter a `filter_by` (decision 088: the types on show when staff hid some); none (`''`, the default) adds no parameter
  * @returns the search (six services, the facets of the filter chips)
  */
-export function suggestServicesSearch(collection: string, q: string): MultiSearchRequest {
+export function suggestServicesSearch(collection: string, q: string, filter = ''): MultiSearchRequest {
   return {
     collection,
     ...servicesBase(q),
@@ -137,6 +138,7 @@ export function suggestServicesSearch(collection: string, q: string): MultiSearc
     facet_by: SUGGEST_FACETS,
     max_facet_values: 10,
     per_page: RANKING.suggestServices,
+    ...(filter ? { filter_by: filter } : {}),
   };
 }
 
@@ -145,9 +147,10 @@ export function suggestServicesSearch(collection: string, q: string): MultiSearc
  *
  * @param collection the services alias
  * @param q the normalised query
+ * @param filter a `filter_by` (decision 088: the types on show when staff hid some); none (`''`, the default) adds no parameter
  * @returns the search
  */
-export function nearbyServicesSearch(collection: string, q: string): MultiSearchRequest {
+export function nearbyServicesSearch(collection: string, q: string, filter = ''): MultiSearchRequest {
   return {
     collection,
     ...servicesBase(q),
@@ -156,6 +159,7 @@ export function nearbyServicesSearch(collection: string, q: string): MultiSearch
     typo_tokens_threshold: RANKING.nearbyTypoTokens,
     sort_by: RELEVANCE_SORT,
     per_page: RANKING.nearbyServices,
+    ...(filter ? { filter_by: filter } : {}),
   };
 }
 
