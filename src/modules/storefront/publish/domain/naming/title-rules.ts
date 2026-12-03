@@ -1,6 +1,7 @@
 // The shop title rules of a supplier's service name (feature 31, plan section 3.5; A3 section 3, rules R1-R14), ported from the
 // measured prototype: ordered pure string rules, the cut of a long title by whole trailing clauses, and the router-list guard.
 // Arabic script is matched with escapes only (decision 039, fact 25 of the plan): no file holds the script itself.
+import type { ServiceType } from '../../../../catalog';
 import { decodeEntities } from '../../../search/domain/normalise';
 import {
   CASING_FIXES,
@@ -11,8 +12,8 @@ import {
   type Replacement,
 } from './lexicon/typos';
 
-/** The type of a catalog service, as the publish run reads it. */
-export type PublishServiceType = 'imei' | 'server' | 'remote' | 'file';
+/** The type of a catalog service, as the publish run reads it: every catalog service type (decision 087 adds `rent`). */
+export type PublishServiceType = ServiceType;
 
 /** Which family of rules names a service: the IMEI rules, or the server rules (hours and days are the licence, no carrier). */
 export type NamingKind = 'imei' | 'server';
@@ -381,8 +382,9 @@ const RELAXED_SKIP: ReadonlySet<string> = new Set(['R7', 'R8']);
 /**
  * The family of rules that names a service type.
  *
- * Why: plan section 3.5: `imei` is named by the IMEI rules; `server`, `remote` and `file` by the server rules (a remote service is
- * a tool session; a `file` service is blocked anyway).
+ * Why: plan section 3.5: `imei` is named by the IMEI rules; `server`, `remote`, `file` and `rent` by the server rules (a remote service is
+ * a tool session; a `file` service is blocked anyway; a `rent` service is a tool or account rental that behaves as a `server` one,
+ * decision 087).
  *
  * @param type the catalog service type
  * @returns `imei` or `server`

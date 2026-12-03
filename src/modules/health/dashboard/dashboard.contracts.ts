@@ -110,6 +110,7 @@ const typeCounts = {
   server: z.number().int(),
   remote: z.number().int(),
   file: z.number().int(),
+  rent: z.number().int(),
 };
 
 const Dashboard = z.object({

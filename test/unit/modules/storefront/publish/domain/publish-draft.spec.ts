@@ -65,13 +65,25 @@ describe('namingTypeOf: which naming rules a service gets', () => {
     expect(namingTypeOf('imei', false)).toBe('imei');
     expect(namingTypeOf('server', true)).toBe('imei');
     expect(namingTypeOf('remote', true)).toBe('imei');
+    expect(namingTypeOf('rent', true)).toBe('imei');
   });
 
   it('names the others by their own type, and an unknown type as a server', () => {
     expect(namingTypeOf('server', false)).toBe('server');
     expect(namingTypeOf('remote', false)).toBe('remote');
     expect(namingTypeOf('file', false)).toBe('file');
+    expect(namingTypeOf('rent', false)).toBe('rent');
     expect(namingTypeOf('other', false)).toBe('server');
+  });
+
+  it('names a rent service by the server rules, word for word as a server service (decision 087)', () => {
+    const rows = [
+      { name: 'UnlockTool 6 hours', group: 'Tool rental' },
+      { name: 'Chimera Tool 1 day licence', group: 'Tool rental' },
+    ];
+    const asServer = nameAll(rows.map((row) => ({ ...row, type: namingTypeOf('server', false) })));
+    const asRent = nameAll(rows.map((row) => ({ ...row, type: namingTypeOf('rent', false) })));
+    expect(asRent).toEqual(asServer);
   });
 
   it('keeps the carrier and the device brand of a server service that has a main box (the plan correction)', () => {

@@ -10,6 +10,7 @@
 // Replace the bodies with calls to their services; nothing outside this file knows (the read model imports the table handles from here).
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { type DbExecutor, schema as s } from '../../../infra/db';
+import type { ServiceType } from '../../catalog';
 import type { PlacementFieldType } from '../domain/placement-rules';
 
 /** The table handles the read model joins, so no other file of this module names a foreign table. */
@@ -119,8 +120,8 @@ export async function hasActiveSupplierLink(db: DbExecutor, serviceId: number): 
 export interface ServiceAvailability {
   readonly status: string;
   readonly archived: boolean;
-  /** `imei`, `server`, `remote` or `file`: Dhru places a File service with another action. */
-  readonly type: 'imei' | 'server' | 'remote' | 'file';
+  /** `imei`, `server`, `remote`, `file` or `rent`: Dhru places a File service with another action. */
+  readonly type: ServiceType;
 }
 
 /**
@@ -254,7 +255,7 @@ export async function actorFactsOf(
 /** A service as a paid storefront order needs it. */
 export interface StorefrontServiceRecord {
   readonly id: number;
-  readonly type: 'imei' | 'server' | 'remote' | 'file';
+  readonly type: ServiceType;
   readonly fulfillment: 'auto' | 'manual';
   /** The service's effective cost (USD): what the supplier is expected to charge; booked only when a supplier executes the order. */
   readonly effectiveCost: string;

@@ -4,6 +4,16 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**A fifth service type, `rent` (2026-12-03, decision 087).** The owner's order: "add a new service type: rent" (tool and account rentals such
+as "UnlockTool 6 hours"). `SERVICE_TYPES` is `['imei', 'server', 'remote', 'file', 'rent']`; migration `0080_rent_service_type` re-creates the four
+CHECK constraints built from it (`services`, `service_categories`, `retail_price_rules`, `orders`). A rent service behaves exactly as a `server`
+one: custom fields only (`mainInputOf`), no default IMEI field, the server naming rules, the SERVER group of the Dhru `imeiservicelist`
+(`serviceserver` fields), the made code `RENT-<id>`; the dashboard, the system pipeline health and the hand-kept copies of the type list gain the
+word. No supplier kind becomes `rent` (decision 085: `IMPORTABLE_TYPES` unchanged); staff link a rent service by hand. **Checks:** static
+checks locally (typecheck, lint, format, English, doc lint); the tests (unit for the order input, the made code, the naming and the import
+list; integration `test/integration/catalog/rent-service.test.ts`) run on GitHub (the owner's order). **To do after the merge:** the lead
+runs the contract and OpenAPI generators once (the wire enums gain `rent`); the console and the shop learn the word in their own changes.
+
 **A staff change to an active service that has no shop page tries the shop again (2026-12-03, decision 086).** The owner's report: a
 service made by hand (active, automatic, no supplier) never reached the shop, because only an import and a switch from off to on handed
 a service over. `ShopHandOver.servicesEdited` (storefront: `AutomaticPublish.servicesEdited`, one automatic run of a live, active service

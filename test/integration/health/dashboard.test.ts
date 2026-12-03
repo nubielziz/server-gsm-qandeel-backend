@@ -68,7 +68,7 @@ describe('the dashboard on an empty system', () => {
     expect((await api.get('/admin/dashboard?scope=x&days=7')).body.errors[0].field).toBe('scope');
   });
 
-  it('answers zeros, nulls and four queue rows for every scope, defaulting to all and 7 days', async () => {
+  it('answers zeros, nulls and five queue rows for every scope, defaulting to all and 7 days', async () => {
     const api = await adminWith(t, ['dashboard:read']);
     const body = await dashboard(api, '');
     expect(body.generatedAt).toBe(clock.now().toISOString());
@@ -77,7 +77,7 @@ describe('the dashboard on an empty system', () => {
       previous: null,
     });
     expect(body.attention).toEqual([]);
-    expect(body.queues.map((q: { type: string }) => q.type)).toEqual(['imei', 'server', 'remote', 'file']);
+    expect(body.queues.map((q: { type: string }) => q.type)).toEqual(['imei', 'server', 'remote', 'file', 'rent']);
     expect(body.queues[0]).toEqual({ type: 'imei', open: 0, review: 0, pastSla: 0, oldestCreatedAt: null });
     expect(body.suppliers).toEqual([]);
     expect(body.ordersByType.daily).toHaveLength(30);
@@ -87,6 +87,7 @@ describe('the dashboard on an empty system', () => {
       server: 0,
       remote: 0,
       file: 0,
+      rent: 0,
     });
     expect(body.ordersByType.monthly).toBeNull();
     expect(body.revenueByChannel.daily).toHaveLength(30);

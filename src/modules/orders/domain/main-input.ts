@@ -2,6 +2,7 @@
 // written by one helper that every placement path (portal, Dhru, store, admin) calls, the carry of a shop IMEI onto the
 // supplier's main box field after the service's type changed (decision 042, until decision 085), and the bridge that puts the `imei` an older caller sends
 // for an IMEI service onto its main-input field (decisions 070 and 073). Pure; no database.
+import type { ServiceType } from '../../catalog';
 
 /** The part of a service field the helper needs. */
 export interface MainInputField {
@@ -16,8 +17,8 @@ export interface MainInputField {
 
 /** What the helper needs to know about the order being placed. */
 export interface MainInputSource {
-  /** The service type: `imei`, `server`, `remote` or `file`. */
-  readonly type: 'imei' | 'server' | 'remote' | 'file';
+  /** The service type: `imei`, `server`, `remote`, `file` or `rent` (a `rent` service takes the `server` rule, decision 087). */
+  readonly type: ServiceType;
   /** The `imei` the request sent (type `imei`: older shop pages, Dhru's `IMEI`, an item of a bulk `imeis`). */
   readonly imei?: string | undefined;
   /** The custom field values by field key. */
@@ -36,7 +37,7 @@ function bySort(a: MainInputField, b: MainInputField): number {
  * Chooses the main input of an order.
  *
  * Why: orders-suppliers-2: the console shows one input per order and the bulk reply matches on it, so every path stores the same
- * thing: the value of the first required custom field by `sort` for a server or remote service (a username, a serial, an account); for a
+ * thing: the value of the first required custom field by `sort` for a server, remote or rent service (a username, a serial, an account); for a
  * file service the first field's value when the service has fields, else the uploaded file's original name. `null` when the service
  * takes no input (the read model then sends `''`). Decision 065: the value of the field flagged as the main input comes first, when it has
  * one: the dispatch sends that value as the `IMEI` parameter, so `orders.imei` and the duplicate check of `block_open` name what the
@@ -65,7 +66,8 @@ export function mainInputOf(source: MainInputSource): string | null {
       return first ? clean(source.inputs[first.key]) : null;
     }
     case 'server':
-    case 'remote': {
+    case 'remote':
+    case 'rent': {
       const first = ordered.find((field) => field.required);
       return first ? clean(source.inputs[first.key]) : null;
     }

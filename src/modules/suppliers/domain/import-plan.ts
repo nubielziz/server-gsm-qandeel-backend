@@ -73,7 +73,12 @@ export function classifyImportItem(
     : { state: 'changed', cost, previousCost: current };
 }
 
-/** The service types an import can create (`SERVICE_TYPES`); the quick add counts a supplier service of any other type as unsupported. */
+/**
+ * The service types an import can create: `SERVICE_TYPES` without `rent`; the quick add counts a supplier service of any other type as unsupported.
+ *
+ * Why: decision 085 keeps the supplier's kind, and no supplier names a `rent` kind (decision 087): a rent service is made by staff and may be linked
+ * to a supplier service by hand, never created by an import.
+ */
 export const IMPORTABLE_TYPES = ['imei', 'server', 'remote', 'file'] as const;
 
 /** One value of {@link IMPORTABLE_TYPES}. */

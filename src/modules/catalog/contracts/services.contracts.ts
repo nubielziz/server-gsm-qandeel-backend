@@ -399,7 +399,7 @@ export const createService = defineRoute({
     'Starts `active`, `auto`, with a fixed price mode, the `block_open` duplicate rule and a cost ' +
     'of 0 until a supplier is linked or imported. The type must be the type of the category: `422` on `categoryId` ' +
     'otherwise. The optional `code` (decision 074) is what staff typed; left out, the server makes it: `IMEI-<id>`, `SRV-<id>`, ' +
-    "`RMT-<id>` or `FILE-<id>` by the type, with the new service's own id (`-2`, `-3`, ... after it when a live service already holds " +
+    "`RMT-<id>`, `FILE-<id>` or `RENT-<id>` by the type, with the new service's own id (`-2`, `-3`, ... after it when a live service already holds " +
     'that code), and the answer, the stored row and the audit row `created service` carry it. A typed code that another live service ' +
     'has (ignoring case) is `409 CODE_TAKEN` on `code`. `basePrice` must be above zero. The optional `allowCancel`, `allowVerify` and `verifyWindowH` (0 to 720 hours, `0` = no window) switch on the ' +
     "merchant's cancel and verification of this service's orders; all three start off. The optional `minQty`, `maxQty` (whole, 1 " +
@@ -420,7 +420,7 @@ export const createService = defineRoute({
   body: z.object({
     name: ServiceName,
     code: ServiceCode.optional().describe(
-      'The code staff typed (unique ignoring case among live services). Left out, the server makes it: `IMEI-<id>`, `SRV-<id>`, `RMT-<id>` or `FILE-<id>` (decision 074).',
+      'The code staff typed (unique ignoring case among live services). Left out, the server makes it: `IMEI-<id>`, `SRV-<id>`, `RMT-<id>`, `FILE-<id>` or `RENT-<id>` (decision 074, 087).',
     ),
     categoryId: zId,
     type: ServiceTypeField,

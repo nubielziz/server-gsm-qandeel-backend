@@ -30,5 +30,9 @@ export const zCheckStatus = z.enum(['ok', 'degraded', 'down', 'unknown']);
 /** The windows of the history charts (`?range=`). */
 export const zRange = z.enum(['1h', '6h', '24h', '7d']);
 
-/** The service types of an order. */
-export const zServiceType = z.enum(['imei', 'server', 'remote', 'file']);
+/**
+ * The service types of an order.
+ *
+ * Why: a copy of the catalog's `SERVICE_TYPES` (decision 087 adds `rent`): the health module never imports the catalog statically (decision 032, the barrel cycle).
+ */
+export const zServiceType = z.enum(['imei', 'server', 'remote', 'file', 'rent']);

@@ -12,6 +12,7 @@ export const SERVICE_CODE_PREFIX: Readonly<Record<ServiceType, string>> = {
   server: 'SRV',
   remote: 'RMT',
   file: 'FILE',
+  rent: 'RENT',
 };
 
 /**

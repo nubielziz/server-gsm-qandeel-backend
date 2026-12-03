@@ -15,6 +15,7 @@ import {
   PRICE_CHANGE_TOLERANCE_BOUNDS,
   PRICE_CHANGE_TOLERANCE_KEY,
   PriceResolver,
+  type ServiceType,
   type StockClaim,
   checkPriceChange,
 } from '../../catalog';
@@ -323,7 +324,7 @@ export class OrderPlacement {
   /** Checks every item against the service and returns the main input and the clean inputs of each. */
   private validate(
     request: PlacementRequest,
-    service: { type: 'imei' | 'server' | 'remote' | 'file'; minQty: number; maxQty: number; qtyOptions: number[] },
+    service: { type: ServiceType; minQty: number; maxQty: number; qtyOptions: number[] },
     fields: readonly PlacementField[],
     quantity: number,
     fileName: string | undefined,

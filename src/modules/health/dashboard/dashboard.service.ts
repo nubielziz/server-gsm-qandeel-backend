@@ -40,7 +40,7 @@ const QUEUE_WORDS: Readonly<Record<string, string>> = {
   review: 'Held for review',
   verification: 'Verification requested',
 };
-const TYPES = ['imei', 'server', 'remote', 'file'] as const;
+const TYPES = ['imei', 'server', 'remote', 'file', 'rent'] as const;
 
 /** The share of calls that worked, in percent with one decimal, or `null` without calls. */
 const successRate = (ok: number, total: number): number | null =>

@@ -4,9 +4,15 @@ import { SERVICE_TYPES } from '@src/modules/catalog/db/schema';
 import { SERVICE_CODE_PREFIX, codeAttempt, madeServiceCode } from '@src/modules/catalog/domain/service-code';
 
 describe('SERVICE_CODE_PREFIX', () => {
-  it('has one prefix for each of the four service types', () => {
+  it('has one prefix for each of the five service types', () => {
     expect(Object.keys(SERVICE_CODE_PREFIX).sort()).toEqual([...SERVICE_TYPES].sort());
-    expect(SERVICE_CODE_PREFIX).toEqual({ imei: 'IMEI', server: 'SRV', remote: 'RMT', file: 'FILE' });
+    expect(SERVICE_CODE_PREFIX).toEqual({
+      imei: 'IMEI',
+      server: 'SRV',
+      remote: 'RMT',
+      file: 'FILE',
+      rent: 'RENT',
+    });
   });
 
   it('keeps the prefixes apart, and apart from the importer family IMP', () => {
@@ -22,6 +28,7 @@ describe('madeServiceCode', () => {
     expect(madeServiceCode('server', 7)).toBe('SRV-7');
     expect(madeServiceCode('remote', 31)).toBe('RMT-31');
     expect(madeServiceCode('file', 5)).toBe('FILE-5');
+    expect(madeServiceCode('rent', 7)).toBe('RENT-7');
   });
 
   it('makes a different code for every id, so two services never make the same one', () => {

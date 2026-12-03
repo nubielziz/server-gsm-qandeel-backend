@@ -72,6 +72,11 @@ describe('importableType', () => {
     expect(importableType('file')).toBe('file');
     expect(importableType('Credits')).toBeUndefined();
   });
+
+  it('never answers rent: no supplier names that kind, and an import never creates a rent service (decision 087)', () => {
+    expect(importableType('Rent')).toBeUndefined();
+    expect(importableType('rent')).toBeUndefined();
+  });
 });
 
 // Arabic text that a supplier types is data and must keep working; the guard of decision 039 wants it written as escapes.

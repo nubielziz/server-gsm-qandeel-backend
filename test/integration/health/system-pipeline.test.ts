@@ -49,7 +49,13 @@ describe('GET /admin/system/orders-health', () => {
     expect(body.stuck.trend).toHaveLength(96);
     expect(body.needsAttention).toBe(0);
     expect(body.dispatchP95).toMatchObject({ value: null, state: 'unknown' });
-    expect(body.byServiceType.map((row: { type: string }) => row.type)).toEqual(['imei', 'server', 'remote', 'file']);
+    expect(body.byServiceType.map((row: { type: string }) => row.type)).toEqual([
+      'imei',
+      'server',
+      'remote',
+      'file',
+      'rent',
+    ]);
     expect(body.byServiceType[0]).toMatchObject({ total: 0, success: { value: null, state: 'unknown' } });
     expect(body.heldByRisk).toEqual({ count: 0, amount: '0.0000', oldestAt: null });
   });

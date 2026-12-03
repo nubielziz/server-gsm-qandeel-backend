@@ -113,12 +113,16 @@ describe('cleanTitle, rule by rule (A3 section 3)', () => {
     expect(cleanTitle('Share Cheetah Tool - 24 Hours', 'imei')).toBe('Share Cheetah Tool');
   });
 
-  it('names a remote and a file service by the server rules', () => {
+  it('names a remote, a file and a rent service by the server rules (decision 087 for rent)', () => {
     expect(namingKind('remote')).toBe('server');
     expect(namingKind('file')).toBe('server');
+    expect(namingKind('rent')).toBe('server');
     expect(namingKind('imei')).toBe('imei');
     expect(cleanTitle('Share Cheetah Tool - 24 Hours', 'remote')).toBe('Share Cheetah Tool - 24 Hours');
     expect(cleanTitle('Share Cheetah Tool - 24 Hours', 'file')).toBe('Share Cheetah Tool - 24 Hours');
+    expect(cleanTitle('Share Cheetah Tool - 24 Hours', 'rent')).toBe(
+      cleanTitle('Share Cheetah Tool - 24 Hours', 'server'),
+    );
   });
 
   it('R9 writes face values as "$10" (#869) and drops "Any Qnt" (#234)', () => {

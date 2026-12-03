@@ -29,7 +29,7 @@ export interface DraftDetected {
  */
 export function namingTypeOf(type: string, hasMainInput: boolean): PublishServiceType {
   if (type === 'imei' || hasMainInput) return 'imei';
-  return type === 'server' || type === 'remote' || type === 'file' ? type : 'server';
+  return type === 'server' || type === 'remote' || type === 'file' || type === 'rent' ? type : 'server';
 }
 
 /** The names a row falls back to when the naming leaves it no title or no address (decision 085). */

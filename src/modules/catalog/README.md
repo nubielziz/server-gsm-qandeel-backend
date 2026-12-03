@@ -333,6 +333,17 @@ No migration, no queue or cache key change.
   signal (`catalog.services_changed`, reason `price`); a request that sends only the switch writes no `edited service` row, and the value
   the service already has, sent again, changes nothing.
 
+### The `rent` service type (decision 087)
+
+`SERVICE_TYPES` has a fifth value, `rent` (tool and account rentals such as "UnlockTool 6 hours"), appended last; migration
+`0080_rent_service_type` re-creates the four CHECK constraints built from the list (services, service categories, retail price rules and
+orders). Staff make a rent group and rent services by hand. A rent service behaves exactly as a `server` service wherever the code
+branches on the type: its order input is the custom fields only (`mainInputOf`), it gets no default IMEI field, it is named by the server
+rules, the Dhru `imeiservicelist` lists it in the SERVER group (`DHRU_TYPES.rent`), and the code the server makes is `RENT-<id>`
+(`SERVICE_CODE_PREFIX`). No supplier kind becomes `rent` (decision 085): `IMPORTABLE_TYPES` is unchanged, so an import never creates one,
+and staff link a rent service to a supplier service by hand. A `Record<ServiceType, ...>` or a `switch` over the type fails to compile
+until it names `rent`; the dashboard and health modules keep their own copy of the list (decision 032), updated by hand.
+
 Known deviation (tech debt): `infra/foreign-reads.repository.ts` reads supplier links, `orders`, `service_listings`,
 `listing_publish_items`, `checkout_sessions` and `help_articles` with plain selects, because those modules export
 no service yet (the supplier chain of a service row, the archive-or-delete decision and the Catalog page's facts of decision 060;

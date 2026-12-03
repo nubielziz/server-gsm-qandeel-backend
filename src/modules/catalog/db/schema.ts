@@ -34,11 +34,13 @@ import { clients, staffUsers } from '../../identity/db/schema';
 import { orders } from '../../orders/db/schema';
 
 /**
- * The four Dhru service types (also the type of a service category and of an order).
+ * The five service types (also the type of a service category and of an order): the four Dhru types and `rent`, the fifth,
+ * appended last (decision 087).
  *
- * Why: the console's wire enum (GET /admin/services, /admin/service-categories, /admin/orders).
+ * Why: the console's wire enum (GET /admin/services, /admin/service-categories, /admin/orders). A `rent` service (a tool or
+ * account rental such as "UnlockTool 6 hours") behaves exactly as a `server` service everywhere the code branches on the type.
  */
-export const SERVICE_TYPES = ['imei', 'server', 'remote', 'file'] as const;
+export const SERVICE_TYPES = ['imei', 'server', 'remote', 'file', 'rent'] as const;
 
 /** One value of {@link SERVICE_TYPES}. */
 export type ServiceType = (typeof SERVICE_TYPES)[number];

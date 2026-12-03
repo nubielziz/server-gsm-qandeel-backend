@@ -106,7 +106,7 @@ export class PipelineHealthService {
         },
         needsAttention: held.needsAttention,
         dispatchP95: measure(SPEC.dispatch, p95),
-        byServiceType: (['imei', 'server', 'remote', 'file'] as const).map((type) => {
+        byServiceType: (['imei', 'server', 'remote', 'file', 'rent'] as const).map((type) => {
           const row = outcomes.find((candidate) => candidate.type === type);
           const finished = (row?.completed ?? 0) + (row?.rejected ?? 0);
           return {

@@ -456,7 +456,7 @@ export async function ordersByType(
     keys.map((key) => ({
       key,
       counts: Object.fromEntries(
-        ['imei', 'server', 'remote', 'file'].map((type) => [
+        ['imei', 'server', 'remote', 'file', 'rent'].map((type) => [
           type,
           rows.find((row) => row.bucket === key && row.type === type)?.n ?? 0,
         ]),

@@ -43,11 +43,24 @@ describe('mainInputOf', () => {
     expect(mainInputOf({ type: 'server', inputs, fields: [] })).toBeNull();
   });
 
+  it('a rent service stores the main input exactly as a server service does (decision 087)', () => {
+    const inputs = { serial: 'S1', username: 'amir92', account: 'acc-1' };
+    // The first required field by sort, then by id, as a server service; the file name and the sent imei play no part.
+    expect(mainInputOf({ type: 'rent', inputs, fields })).toBe('amir92');
+    expect(mainInputOf({ type: 'rent', inputs, fields }), 'rent').toBe(mainInputOf({ type: 'server', inputs, fields }));
+    expect(mainInputOf({ type: 'rent', inputs: { serial: 'S1' }, fields })).toBeNull();
+    expect(mainInputOf({ type: 'rent', inputs, fields: [] })).toBeNull();
+    expect(mainInputOf({ type: 'rent', inputs: {}, fields: [], fileName: 'input.zip' })).toBeNull();
+    // The flagged field comes first.
+    const flagged = fields.map((field) => ({ ...field, isMainInput: field.key === 'account' }));
+    expect(mainInputOf({ type: 'rent', inputs, fields: flagged })).toBe('acc-1');
+  });
+
   it('a server, remote or file service stores the flagged field first, as the dispatch sends it as IMEI (decision 065)', () => {
     // `serial` is optional and first by sort, `username` is the first required field; the flag on `account` decides.
     const flagged = fields.map((field) => ({ ...field, isMainInput: field.key === 'account' }));
     const inputs = { serial: 'S1', username: 'amir92', account: 'acc-1' };
-    for (const type of ['server', 'remote', 'file'] as const) {
+    for (const type of ['server', 'remote', 'file', 'rent'] as const) {
       expect(mainInputOf({ type, inputs, fields: flagged }), type).toBe('acc-1');
     }
     // A flagged field without a value leaves the old order: the first required field (server, remote), the first field (file).

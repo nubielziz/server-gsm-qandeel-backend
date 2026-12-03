@@ -57,11 +57,17 @@ const DHRU_FIELD_TYPES: Readonly<Record<ServiceFieldType, 'text' | 'textarea' | 
   box_sn: 'text',
 };
 
-/** The Dhru group a service type belongs to (file services are not part of `imeiservicelist`). */
+/**
+ * The Dhru group a service type belongs to (file services are not part of `imeiservicelist`).
+ *
+ * Why: decision 087: a `rent` service is listed in the SERVER group, exactly as a `server` one (Dhru has no fourth kind); a client reads
+ * it as a server service and orders it with the `SERVER` rules.
+ */
 const DHRU_TYPES: Readonly<Partial<Record<ServiceType, 'IMEI' | 'SERVER' | 'REMOTE'>>> = {
   imei: 'IMEI',
   server: 'SERVER',
   remote: 'REMOTE',
+  rent: 'SERVER',
 };
 
 /** Labels that only say IMEI, after lower-casing and dropping everything but letters and digits (the suppliers' reading of a box's name). */
@@ -125,7 +131,8 @@ function requiresOf(service: Service, fields: readonly ServiceField[]): Record<s
     // The IMEI of an IMEI service is the order's own input (`IMEI`), not a custom field a client has to draw again.
     .filter((field) => !(service.type === 'imei' && field.isMainInput))
     .map((field) => ({
-      type: `service${service.type}`,
+      // The Dhru kind of the service, so a rent service reads `serviceserver` as a server one does (decision 087).
+      type: `service${(DHRU_TYPES[service.type] ?? service.type).toLowerCase()}`,
       // The field's Name: what `CUSTOMFIELD` takes (an incoming order also accepts the hidden key, decision 065).
       fieldname: field.supplierKey,
       fieldtype: DHRU_FIELD_TYPES[field.fieldType],
@@ -169,7 +176,7 @@ export class MerchantApiCatalog implements OnModuleInit {
   }
 
   /**
-   * Builds the Dhru `LIST`: the merchant's IMEI, server and remote services grouped by category.
+   * Builds the Dhru `LIST`: the merchant's IMEI, server (rent included, decision 087) and remote services grouped by category.
    *
    * @param clientId the merchant behind the API key
    * @returns the groups by name, each with its services by id

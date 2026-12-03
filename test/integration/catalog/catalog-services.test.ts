@@ -513,9 +513,9 @@ describe('POST /admin/services', () => {
       basePrice: '2.5000',
     });
 
-    it('makes <PREFIX>-<id> for each of the four types, and the row, the answer and the audit row carry it', async () => {
+    it('makes <PREFIX>-<id> for each of the five types, and the row, the answer and the audit row carry it', async () => {
       const { db } = await testDb();
-      const prefixes = { imei: 'IMEI', server: 'SRV', remote: 'RMT', file: 'FILE' } as const;
+      const prefixes = { imei: 'IMEI', server: 'SRV', remote: 'RMT', file: 'FILE', rent: 'RENT' } as const;
       for (const [type, prefix] of Object.entries(prefixes)) {
         const category = await insertCategory(db, { name: `Made ${type}`, type: type as keyof typeof prefixes });
         const res = await admin.post('/admin/services', bodyWithoutCode(category, type));
@@ -528,8 +528,8 @@ describe('POST /admin/services', () => {
       }
       // No placeholder is left anywhere: every stored code is a made one.
       const stored = await db.select({ id: s.services.id, code: s.services.code }).from(s.services);
-      expect(stored).toHaveLength(4);
-      for (const row of stored) expect(row.code).toMatch(/^(IMEI|SRV|RMT|FILE)-\d+$/);
+      expect(stored).toHaveLength(5);
+      for (const row of stored) expect(row.code).toMatch(/^(IMEI|SRV|RMT|FILE|RENT)-\d+$/);
     });
 
     it('takes -2, -3, ... when a live service holds the made code already, ignoring case', async () => {
