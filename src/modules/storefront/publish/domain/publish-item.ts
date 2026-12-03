@@ -1,4 +1,4 @@
-// The pure rules of a publish row (feature 31, plan 31 sections 3.2 and 6.2; decision 083): the state of a row, its flags and its tick
+// The pure rules of a publish row (feature 31, plan 31 sections 3.2 and 6.2; decisions 083 and 085): the state of a row, its flags and its tick
 // (`evaluateItem`), the shop price a row publishes at (`decidePrice`: no rule, no write), the reason a row that is not published ends
 // with (`leftOutReason`), the closed lists the schema does not hold and the constants. Exact decimals: no float.
 import { Money } from '../../../../common/money';
@@ -6,7 +6,7 @@ import { pgErrorInfo } from '../../../../infra/db/pg-errors';
 import { type SupplyState, dollars, shopPrice } from '../../../catalog';
 import { PUBLISH_BLOCK_REASONS, type PublishBlockReason, type PublishItemState } from '../../db/schema';
 import { lockOf } from '../../domain/listing-rules';
-import { HARD_NAMING_FLAGS, type NamingFlag } from './naming';
+import type { NamingFlag } from './naming';
 
 /** The most services one run takes (a scope with more takes the first ones and says so). */
 export const MAX_PUBLISH_ITEMS = 5000;
@@ -24,9 +24,6 @@ export const MAX_ITEM_FAILURES = 20;
  * every chunk and page of a live worker writes the heartbeat, so a run quiet for this long has no worker.
  */
 export const PUBLISH_STALE_MS = 5 * 60_000;
-
-/** The longest shop title a row may publish (the listing route's `publicTitle` limit). */
-export const MAX_PUBLISH_TITLE_LENGTH = 200;
 
 /** The longest error text a run keeps (`error`). */
 export const MAX_RUN_ERROR_LENGTH = 500;
@@ -60,8 +57,8 @@ export const overLimitDetail = (limit: number): string =>
   `One automatic publish takes at most ${limit} services and this one was past them. Make its shop page by hand.`;
 
 /**
- * The flags of a publish row, in the order a row lists them: the hard flags (the row waits in `review`), the soft flags, then the
- * detail flags of the price.
+ * The flags of a publish row, in the order a row lists them: the naming flags, then the detail flags of the price. Every flag is
+ * information since decision 085 (the first five held a row in `review` before it, {@link REVIEW_FLAGS}).
  *
  * Why: plan 31 section 3.2: a closed list no CHECK holds, so it lives here and not in the schema file (fact 21). The naming half is
  * `NAMING_FLAGS`; the evaluation adds `price_kept` and `no_cost` (`price_at_floor` and `no_rule` were set by the shop price rules, gone
@@ -94,12 +91,13 @@ export type PublishFlag = (typeof PUBLISH_FLAGS)[number];
 const PRICE_FLAGS: ReadonlySet<PublishFlag> = new Set(['price_at_floor', 'price_kept', 'no_rule', 'no_cost']);
 
 /**
- * The flags that keep a row from being published until a person looks at it (the naming's hard flags), in the order of
- * {@link PUBLISH_FLAGS}: the first one a row holds is the reason it ends with.
+ * The flags that kept a row from being published until a person looked at it, until decision 085 removed the holds, in the order of
+ * {@link PUBLISH_FLAGS}.
  *
- * Why: decision 083 ("publish what you can and let the owner fix the error"): nothing is fixed automatically, so a row of an automatic run
- * that waits for a person ends `skipped` with the first of these as its reason, which the service's `publishFailure` shows. The list equals
- * `HARD_NAMING_FLAGS` (a unit test holds them together).
+ * Why: decision 085 (the owner's order: remove every rule that blocks a service): a row with one of these is `ready` and published, and
+ * the flag stays as information. The list stays for the rows of runs prepared before: such a row is in `review`, unticked, and ends
+ * `skipped` with the first of these it holds as its reason ({@link leftOutReason}), which old rows show and the one-time retry of decision
+ * 085 reads ({@link REMOVED_HOLD_REASONS}).
  */
 export const REVIEW_FLAGS = [
   'title_long',
@@ -110,11 +108,23 @@ export const REVIEW_FLAGS = [
 ] as const satisfies readonly NamingFlag[];
 
 /**
- * The reasons of a row's result at apply: `left_out`, the blocking reasons, the flags that need a person, and what the re-check on the
+ * The reasons decision 085 removed: the five naming holds ({@link REVIEW_FLAGS}), `title_missing` (the title now falls back to the service's
+ * name, then the supplier service's name) and `title_too_long` (the whole title is published).
+ *
+ * Why: decision 085: the one-time retry makes one automatic run of every live, active service without a listing whose latest automatic
+ * attempt ended with one of these reasons; nothing else is retried.
+ */
+export const REMOVED_HOLD_REASONS = [...REVIEW_FLAGS, 'title_missing', 'title_too_long'] as const;
+
+/** One value of {@link REMOVED_HOLD_REASONS}. */
+export type RemovedHoldReason = (typeof REMOVED_HOLD_REASONS)[number];
+
+/**
+ * The reasons of a row's result at apply: `left_out`, the blocking reasons, the flags that held a row until decision 085, and what the re-check on the
  * locked service found.
  *
- * Why: plan 31 section 3.2 (the result table) and decision 083: `skipped` with the row's blocking reason or the first flag that needs a
- * person (`left_out` only for a row of an older run that staff unticked), `skipped: already_listed`, `refused` with one of the re-check's
+ * Why: plan 31 section 3.2 (the result table) and decisions 083 and 085: `skipped` with the row's blocking reason, or for a row of a run
+ * prepared before decision 085 the first flag that held it (`left_out` only for a row of an older run that staff unticked), `skipped: already_listed`, `refused` with one of the re-check's
  * reasons or `failed` (an unexpected error), `skipped: failed` (the run stopped before it tried the row) and `skipped: over_limit` (the
  * service was past the most a run takes). `cost_moved` stays for the rows of older runs. A closed list no CHECK holds (fact 21).
  */
@@ -138,17 +148,16 @@ function ordered(flags: Iterable<string>): PublishFlag[] {
 }
 
 /**
- * The state that follows from a blocking reason and the flags: `blocked`, else `review` with a hard flag, else `ready`.
+ * The state that follows from a blocking reason: `blocked`, else `ready`.
  *
- * Why: plan 31 section 3.2.
+ * Why: plan 31 section 3.2 and decision 085: only a blocking reason keeps a row off the shop; the flags are information, so no new row is
+ * in `review` (rows of runs prepared before decision 085 may be).
  *
  * @param blockedReason the row's blocking reason, or `null`
- * @param flags the row's flags
  * @returns the state
  */
-export function itemState(blockedReason: PublishBlockReason | null, flags: readonly string[]): PublishItemState {
-  if (blockedReason !== null) return 'blocked';
-  return flags.some((flag) => HARD_NAMING_FLAGS.has(flag as NamingFlag)) ? 'review' : 'ready';
+export function itemState(blockedReason: PublishBlockReason | null): PublishItemState {
+  return blockedReason === null ? 'ready' : 'blocked';
 }
 
 /** What a publish row is judged on about its live service, read when the row is evaluated (at apply: under the service lock). */
@@ -190,11 +199,9 @@ export type PriceDecision =
       readonly detail: null;
     };
 
-/** What {@link evaluateItem} judges. */
+/** What {@link evaluateItem} judges (decision 085: not the title, which blocks nothing). */
 export interface EvaluateInput {
   readonly facts: PublishFacts;
-  /** The title the row would publish. */
-  readonly title: string;
   /** The row's flags (the naming flags are kept as given; the price flags are recomputed when `price` is given). */
   readonly flags: readonly string[];
   /** The price decision of the row ({@link decidePrice} with the row's own cost as the cost of now); left out: the facts alone. */
@@ -211,8 +218,11 @@ export interface ItemEvaluation {
   readonly included: boolean;
 }
 
-/** The first blocking reason the facts and the title give, in the order of `PUBLISH_BLOCK_REASONS` (up to `title_too_long`). */
-function factBlock(facts: PublishFacts, title: string): PublishBlockReason | null {
+/**
+ * The first blocking reason the facts give, in the order of `PUBLISH_BLOCK_REASONS` (up to `out_of_stock`). Decision 085: the title blocks
+ * nothing any more (`title_missing` and `title_too_long` stay in the list for the rows of older runs).
+ */
+function factBlock(facts: PublishFacts): PublishBlockReason | null {
   if (facts.listed) return 'already_listed';
   if (facts.serviceStatus !== 'active') return 'service_disabled';
   if (!facts.categoryActive) return 'category_inactive';
@@ -229,8 +239,6 @@ function factBlock(facts: PublishFacts, title: string): PublishBlockReason | nul
   if (facts.fulfillment === 'auto' && facts.supply !== 'ok') {
     return facts.supply === 'out_of_stock' ? 'out_of_stock' : 'supplier_unavailable';
   }
-  if (title.trim() === '') return 'title_missing';
-  if (title.length > MAX_PUBLISH_TITLE_LENGTH) return 'title_too_long';
   return null;
 }
 
@@ -245,25 +253,27 @@ function priceFlags(price: PriceDecision): PublishFlag[] {
  *
  * Why: plan 31 sections 3.2 and 6.2: one function judges a row at prepare and again at apply on the locked service (the stored state is
  * never trusted for a write). The blocking reasons are judged in their order: the facts (`already_listed` to `supplier_unavailable` and
- * `out_of_stock`, decision 069), the title and the price (`price_missing` only, from `price`: decision 083). At apply the publisher passes
- * the facts alone (step 6) and judges the price and the address itself (steps 7 and 8). The tick (decision 083): only a `ready` row is
- * ticked; a row in `review` or `blocked` waits for a person and ends with a reason ({@link leftOutReason}).
+ * `out_of_stock`, decision 069) and the price (`price_missing` only, from `price`: decision 083). Decision 085: the title and the flags
+ * block nothing (a long title is published whole, an empty one falls back before the evaluation). At apply the publisher passes the facts
+ * alone (step 6) and judges the price and the address itself (steps 7 and 8). The tick (decision 083): only a `ready` row is ticked; a
+ * `blocked` row ends with its reason ({@link leftOutReason}).
  *
- * @param input the facts, the title, the flags and the price decision
+ * @param input the facts, the flags and the price decision
  * @returns the state, the blocking reason, the flags (in the order of {@link PUBLISH_FLAGS}) and the tick
  */
 export function evaluateItem(input: EvaluateInput): ItemEvaluation {
-  const { facts, title, price } = input;
+  const { facts, price } = input;
   const kept = input.flags.filter((flag) => price === undefined || !PRICE_FLAGS.has(flag as PublishFlag));
   const flags = ordered(price === undefined ? kept : [...kept, ...priceFlags(price)]);
-  let blockedReason = factBlock(facts, title);
+  let blockedReason = factBlock(facts);
   if (blockedReason === null && price?.kind === 'refuse') blockedReason = price.reason;
-  const state = itemState(blockedReason, flags);
+  const state = itemState(blockedReason);
   return { state, blockedReason, flags, included: state === 'ready' };
 }
 
 /**
- * The reason a row that is not published ends with: its blocking reason, else the first flag that needs a person, else `left_out`.
+ * The reason a row that is not published ends with: its blocking reason, else the first flag that held it (a row of a run prepared
+ * before decision 085), else `left_out`.
  *
  * Why: decision 083 ("publish what you can and let the owner fix the error"): every row of an automatic run ends with a result and a
  * reason, which the service's `publishFailure` and the attention reason `publish_failed` show. The runner's statement

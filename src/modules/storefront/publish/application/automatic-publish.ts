@@ -111,9 +111,21 @@ export class AutomaticPublish implements ShopHandOverPort, OnModuleInit {
     await this.startRun(tx, unlisted, change.staffId);
   }
 
-  /** Inserts one automatic run of the services, and its prepare event; nothing for an empty list. */
-  private async startRun(tx: DbExecutor, serviceIds: number[], staffId: number | null): Promise<void> {
-    if (serviceIds.length === 0) return;
+  /**
+   * Inserts one automatic run of some services, and its prepare event.
+   *
+   * Why: decision 083 (the hand-overs above) and decision 085 (its one-time retry of the removed holds, by the system): every automatic
+   * run starts the same way, `preparing`, `auto` and `listed`, prepared and applied in the worker.
+   *
+   * Side effects: one `listing_publish_runs` row and one `storefront.publish_prepare` outbox event in the caller's transaction.
+   *
+   * @param tx the caller's transaction
+   * @param serviceIds the services, in ascending order
+   * @param staffId who asked (`requested_by`), or `null` for the system
+   * @returns the new run's id, or `null` for an empty list (nothing is written)
+   */
+  async startRun(tx: DbExecutor, serviceIds: number[], staffId: number | null): Promise<number | null> {
+    if (serviceIds.length === 0) return null;
     const scope: PublishScope = { kind: 'services', serviceIds };
     const run = await insertRun(tx, {
       status: 'preparing',
@@ -126,5 +138,6 @@ export class AutomaticPublish implements ShopHandOverPort, OnModuleInit {
       heartbeatAt: this.clock.now(),
     });
     await this.outbox.prepareRequested(tx, run.id);
+    return run.id;
   }
 }

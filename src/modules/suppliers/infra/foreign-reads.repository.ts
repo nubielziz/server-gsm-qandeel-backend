@@ -181,14 +181,20 @@ export interface AlignmentCandidate {
   readonly customFields: unknown[];
   /** The one active link's `field_map` (the service's field key to the supplier's name). */
   readonly fieldMap: Record<string, unknown>;
-  /** The service's fields in order: their keys, Names, whether they are required and whether each is the main input. */
-  readonly fields: Array<{ key: string; supplierKey: string; required: boolean; isMainInput: boolean }>;
+  /** The service's fields in order: their keys, Names, types, whether they are required and whether each is the main input. */
+  readonly fields: Array<{
+    key: string;
+    supplierKey: string;
+    fieldType: string;
+    required: boolean;
+    isMainInput: boolean;
+  }>;
 }
 
 /**
  * Finds the services the sync of a supplier may bring in line with what the supplier asks for.
  *
- * Why: decision 042 and feature 33 (brief section 6, second review round): a live service whose only active link (in all) points at a
+ * Why: decisions 042 and 085 and feature 33 (brief section 6, second review round): a live service whose only active link (in all) points at a
  * service of this supplier. Whether it adopts the main box (`adoptable`) or has fields to make required (`fieldsToRequire`) are the
  * caller's pure rules, so the type, the stored entry, the `Requires.Custom` list, the field map and the fields ride along.
  *
@@ -211,8 +217,8 @@ export async function alignmentCandidates(
       customFields: s.supplierServices.customFields,
       fieldMap: s.serviceSupplierLinks.fieldMap,
       fields: sql<
-        Array<{ key: string; supplierKey: string; required: boolean; isMainInput: boolean }>
-      >`coalesce((select json_agg(json_build_object('key', f.key, 'supplierKey', f.supplier_key, 'required', f.required, 'isMainInput', f.is_main_input) order by f.sort, f.id) from ${s.serviceFields} f where f.service_id = ${s.services.id}), '[]'::json)`,
+        Array<{ key: string; supplierKey: string; fieldType: string; required: boolean; isMainInput: boolean }>
+      >`coalesce((select json_agg(json_build_object('key', f.key, 'supplierKey', f.supplier_key, 'fieldType', f.field_type, 'required', f.required, 'isMainInput', f.is_main_input) order by f.sort, f.id) from ${s.serviceFields} f where f.service_id = ${s.services.id}), '[]'::json)`,
     })
     .from(s.serviceSupplierLinks)
     .innerJoin(s.supplierServices, eq(s.supplierServices.id, s.serviceSupplierLinks.supplierServiceId))

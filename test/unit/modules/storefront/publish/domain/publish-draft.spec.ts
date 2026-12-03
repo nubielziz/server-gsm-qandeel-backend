@@ -1,15 +1,17 @@
-// Unit tests of the pure side of preparing a run (feature 31, plan 31 sections 3.2, 3.5 and 6.1; decision 083): which naming rules a
-// service gets (correction 1 after the merge), and the row a run stores for a service: ready and ticked, waiting for a person, or blocked
-// by the facts of now.
+// Unit tests of the pure side of preparing a run (feature 31, plan 31 sections 3.2, 3.5 and 6.1; decisions 083 and 085): which naming rules
+// a service gets (correction 1 after the merge), the title and address a row falls back to, and the row a run stores for a service: ready
+// and ticked, or blocked by the facts of now.
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
 import { floorPrice } from '@src/modules/catalog';
-import { nameAll } from '@src/modules/storefront/publish/domain/naming';
+import { SLUG_MAX_LENGTH, isSlug } from '@src/modules/storefront/domain/slug';
+import { assignSlugs, nameAll } from '@src/modules/storefront/publish/domain/naming';
 import {
   type DraftDetected,
   type DraftRowInput,
   buildDraftRow,
   namingTypeOf,
+  withNameFallback,
 } from '@src/modules/storefront/publish/domain/publish-draft';
 import type { PriceNow, PublishFacts } from '@src/modules/storefront/publish/domain/publish-item';
 
@@ -111,15 +113,28 @@ describe('buildDraftRow', () => {
     expect(row.state).toBe('ready');
   });
 
-  it('waits in review, unticked, when a hard flag is set, and shows the typed price it keeps', () => {
+  it('is ready and ticked with a flag that held a row before decision 085, and shows the typed price it keeps', () => {
     const row = buildDraftRow(
       input({
         named: { ...naming('AT&T USA Premier Unlock'), flags: ['duplicate_name'] },
         price: price({ typed: m('20') }),
       }),
     );
-    expect(row).toMatchObject({ state: 'review', included: false, existingPrice: '20.0000' });
+    expect(row).toMatchObject({ state: 'ready', included: true, blockedReason: null, existingPrice: '20.0000' });
     expect(row.flags).toEqual(['duplicate_name', 'price_kept']);
+  });
+
+  it('publishes a title over 200 characters whole, flagged title_long, with a slug cut within the limit (decision 085)', () => {
+    const long = `Unlock ${'Samsung Galaxy S24 Ultra '.repeat(13)}Premium`.trim();
+    expect(long.length).toBeGreaterThan(300);
+    const named = naming(long);
+    expect(named.title.length).toBeGreaterThan(200);
+    const [assigned] = assignSlugs([{ id: 5, slugBase: named.slugBase }], []);
+    const row = buildDraftRow(input({ named, assigned: assigned! }));
+    expect(row).toMatchObject({ state: 'ready', included: true, blockedReason: null, title: named.title });
+    expect(row.flags).toContain('title_long');
+    expect(row.slug.length).toBeLessThanOrEqual(SLUG_MAX_LENGTH);
+    expect(isSlug(row.slug)).toBe(true);
   });
 
   it('is blocked and unticked by the facts of now', () => {
@@ -135,9 +150,60 @@ describe('buildDraftRow', () => {
     expect(buildDraftRow(input({ price: price({ cost: m('0'), typed: m('4') }) })).state).toBe('ready');
   });
 
-  it('has no title for a name with no Latin word: blocked title_missing', () => {
-    const named = naming('\u0627\u0644\u062e\u062f\u0645\u0629');
-    const row = buildDraftRow(input({ named, assigned: { slug: '', suffixed: false } }));
-    expect(row).toMatchObject({ title: '', slug: '', state: 'blocked', blockedReason: 'title_missing' });
+  it('titles a name with no Latin word by its service name, not blocked title_missing (decision 085)', () => {
+    const arabic = '\u0627\u0644\u062e\u062f\u0645\u0629';
+    const named = withNameFallback(naming(arabic), { serviceId: 5, serviceName: arabic, supplierName: null });
+    const [assigned] = assignSlugs([{ id: 5, slugBase: named.slugBase }], []);
+    const row = buildDraftRow(input({ named, assigned: assigned! }));
+    expect(row).toMatchObject({
+      title: arabic,
+      slug: 'service-5',
+      state: 'ready',
+      blockedReason: null,
+      included: true,
+    });
+  });
+});
+
+describe('withNameFallback (decision 085: no empty title, no missing address)', () => {
+  const arabic = '\u0627\u0644\u062e\u062f\u0645\u0629';
+
+  it('keeps a row the naming titled as it is', () => {
+    const named = naming('AT&T USA Premier Unlock');
+    expect(withNameFallback(named, { serviceId: 5, serviceName: 'x', supplierName: 'y' })).toBe(named);
+  });
+
+  it("falls back to the service's name, spaces collapsed, and takes the supplier service's name for the address", () => {
+    const named = withNameFallback(naming(arabic), {
+      serviceId: 5,
+      serviceName: `  ${arabic}   ${arabic} `,
+      supplierName: 'Unlock  Service 7',
+    });
+    expect(named).toMatchObject({ title: `${arabic} ${arabic}`, slugBase: 'unlock-service-7' });
+  });
+
+  it("falls back to the supplier service's name when the service's name is blank, else gives service-<id>", () => {
+    expect(
+      withNameFallback(naming(arabic), { serviceId: 9, serviceName: '   ', supplierName: ' FRP  Tool ' }),
+    ).toMatchObject({
+      title: 'FRP Tool',
+      slugBase: 'frp-tool',
+    });
+    expect(withNameFallback(naming(arabic), { serviceId: 9, serviceName: arabic, supplierName: arabic })).toMatchObject(
+      {
+        title: arabic,
+        slugBase: 'service-9',
+      },
+    );
+  });
+
+  it('cuts the address of a 300 character name within the slug limit, on a hyphen', () => {
+    const name = `${arabic} ${'word '.repeat(60)}`.trim();
+    expect(name.length).toBeGreaterThan(300);
+    const named = withNameFallback({ ...naming(arabic) }, { serviceId: 3, serviceName: name, supplierName: null });
+    expect(named.title).toBe(name);
+    expect(named.slugBase.length).toBeLessThanOrEqual(SLUG_MAX_LENGTH);
+    expect(isSlug(named.slugBase)).toBe(true);
+    expect(named.slugBase.endsWith('-')).toBe(false);
   });
 });

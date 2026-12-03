@@ -1,11 +1,12 @@
 // Unit tests of the import rules: classification of a picked item, the type check, the mapping of custom fields and what a supplier
 // service becomes in the catalog (decision 042: the supplier's own main box; decision 071: the IMEI field of a plain IMEI service and the
-// box an adoption makes).
+// box an adoption makes; decision 085: the supplier's kind is kept, and when an adoption is still due).
 import { describe, expect, it } from 'bun:test';
 import {
   IMEI_FIELD_NAME,
   MAX_NAMED_MISFITS,
   adoptedBox,
+  awaitsSupplierBox,
   categoryMismatchMessage,
   categoryMisfits,
   classifyImportItem,
@@ -192,9 +193,9 @@ const ecidEntry = {
 };
 
 describe('importShape', () => {
-  it('makes an IMEI service whose main box is an ECID a server service with that box first, regex from the lengths', () => {
+  it('keeps an IMEI service whose main box is an ECID an imei service with that box as its main input, regex from the lengths (decision 085)', () => {
     expect(importShape({ type: 'IMEI', customFields: [], raw: ecidEntry })).toEqual({
-      type: 'server',
+      type: 'imei',
       fields: [
         {
           key: 'ecid',
@@ -221,7 +222,7 @@ describe('importShape', () => {
       ],
       raw,
     });
-    expect(shape.type).toBe('server');
+    expect(shape.type).toBe('imei');
     expect(
       shape.fields.map((field) => [field.key, field.supplierKey, field.isMainInput, field.sort, field.regex]),
     ).toEqual([
@@ -412,6 +413,32 @@ describe('importShape', () => {
     expect(importShape({ type: 'Credits', customFields: [], raw }).type).toBeUndefined();
   });
 
+  it('imports an IMEI service with a CUSTOM serial box as imei: the box is its main input of type text, the IMEI field is not added (decision 085)', () => {
+    const shape = importShape({
+      type: ' imei ',
+      customFields: [{ fieldname: 'Model', fieldtype: 'dropdown', fieldoptions: 'X,Y', required: 'on' }],
+      raw: { CUSTOM: { allow: '1', customname: 'Serial Number', customlen: '10', maxlength: '12' } },
+    });
+    expect(shape.type).toBe('imei');
+    // The box is judged by its own field type (text, its length pattern), never as a 15-digit IMEI.
+    expect(shape.fields[0]).toEqual({
+      key: 'serial_number',
+      label: 'Serial Number',
+      fieldType: 'text',
+      options: [],
+      required: true,
+      supplierKey: 'Serial Number',
+      isMainInput: true,
+      sort: 0,
+      regex: '^.{10,12}$',
+    });
+    expect(shape.fields.map((field) => [field.supplierKey, field.fieldType, field.isMainInput, field.sort])).toEqual([
+      ['Serial Number', 'text', true, 0],
+      ['Model', 'select', false, 1],
+    ]);
+    expect(shape.fields.some((field) => field.fieldType === 'imei')).toBe(false);
+  });
+
   it("takes the 'SN OR IMEI' box as a main input with the length pattern, never the supplier's own regex", () => {
     const raw = {
       CUSTOM: {
@@ -551,6 +578,31 @@ describe('adoptedBox', () => {
       key: 'serial',
       supplierKey: 'ECID',
     });
+  });
+});
+
+describe('awaitsSupplierBox', () => {
+  const field = (supplierKey: string, fieldType: string, isMainInput: boolean) => ({
+    supplierKey,
+    fieldType,
+    isMainInput,
+  });
+
+  it('waits when the service has no main-input field, or its main input is the IMEI field (type imei, or Named IMEI in any case)', () => {
+    expect(awaitsSupplierBox([])).toBe(true);
+    expect(awaitsSupplierBox([field('Model', 'text', false)])).toBe(true);
+    expect(awaitsSupplierBox([field('IMEI', 'imei', true), field('Model', 'text', false)])).toBe(true);
+    expect(awaitsSupplierBox([field(' imei ', 'number', true)])).toBe(true);
+    expect(awaitsSupplierBox([field('Device', 'imei', true)])).toBe(true);
+  });
+
+  it('does not wait once the box is the main input, nor for a box staff edited later: a second sync adopts nothing (decision 085)', () => {
+    const box = adoptedBox({ label: 'Serial Number', minLength: 1, maxLength: 12 }, [
+      { key: 'imei', supplierKey: 'IMEI', isMainInput: true },
+    ]);
+    expect(awaitsSupplierBox([{ ...box.field }])).toBe(false);
+    expect(awaitsSupplierBox([field('Serial', 'textarea', true), field('IMEI', 'imei', false)])).toBe(false);
+    expect(awaitsSupplierBox([field('ECID 2', 'text', true)])).toBe(false);
   });
 });
 

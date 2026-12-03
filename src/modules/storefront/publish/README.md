@@ -29,9 +29,10 @@ service off needs nothing here: a disabled service's listing is locked off the s
 ## Nothing is fixed automatically
 
 "Publish what you can and let the owner fix the error" (decision 083): only a `ready` row is ticked. Every other row of a run ends
-`skipped` with a reason (`leftOutReason`, applied in SQL by `skipLeftOutItems`): its blocking reason, else the first flag that needs a
-person (`REVIEW_FLAGS`, the naming's hard flags), else `left_out` (only rows of older runs that staff unticked). A ticked row is judged again
-at apply on its locked service and is `published`, `skipped: already_listed` or `refused` with the re-check's reason.
+`skipped` with a reason (`leftOutReason`, applied in SQL by `skipLeftOutItems`): its blocking reason, else, on a row of a run prepared
+before decision 085, the first flag that held it (`REVIEW_FLAGS`), else `left_out` (only rows of older runs that staff unticked). A
+ticked row is judged again at apply on its locked service and is `published`, `skipped: already_listed` or `refused` with the re-check's
+reason.
 
 The catalog's `publishFailure` (`{ runId, reason, detail, at }`) and the attention reason `publish_failed` read the latest **automatic**
 attempt with a result of a service that has no listing and show it whatever its result (refused or skipped); a later `published` row or a
@@ -42,15 +43,37 @@ Nothing ends without a result either: the services past the most a run takes end
 preparation fails, 20 rows fail, an error outside the rows, or the lost-work reconcile gives it up) gives every row it did not try
 `skipped: failed` (`failUnfinishedItems`; a preparation first writes the rows of its scope it had not written, in a savepoint).
 
+## Only the owner's settings block (decision 085)
+
+The owner's order of 2026-12-02: no rule of the naming keeps a service off the shop. The blocks that stay follow the owner's settings or the
+shop's facts: `already_listed`, `service_disabled`, `category_inactive`, `b2b_only`, `not_orderable` (file services),
+`supplier_unavailable`, `out_of_stock`, `price_missing` (no typed price and a cost of 0) and `slug_taken` (only an address staff typed).
+
+- **No holds.** `title_long` (over 100 characters), `duplicate_name`, `title_taken`, `quantity_text` and `multi_country` are information
+  only: the row is `ready` and published (`itemState` reads the blocking reason alone; no new row is in `review`).
+- **Long titles.** `title_too_long` is gone: a title over 200 characters is published whole (`public_title` is `text`; the slug base is cut
+  at a hyphen within 120 characters by `slugFor`).
+- **No empty title.** `title_missing` is gone from the evaluation: a row the naming leaves without a title (a name without a Latin word) is
+  titled with the service's name, else its first supplier service's name (`withNameFallback`, the supplier names read by the catalog's
+  `supplierServiceNamesOf` for those rows only); its address falls back to the supplier service's name's slug, else `service-<id>`. The
+  publisher falls back the same way for a row prepared before decision 085 (the service's name, then `service-<id>` for the address); it
+  keeps `title_missing` only for a service with no name at all.
+- **One retry.** Migration 0079 asks for the job `publish_holds_retry` (`PublishHoldsRetry`, worker only): one automatic run of every
+  live, active service without a listing whose latest automatic attempt ended with a removed reason (`REMOVED_HOLD_REASONS`). Nothing else
+  is retried. No service is put in two live runs: one that a live automatic run holds is left to that run. A `preparing` run is prepared by
+  the new code; a `queued` or `running` run the old code prepared is applied by the new code, which first ticks its rows that only a
+  removed reason held (`tickRowsHeldByRemovedReasons`), so they are published (or end with a reason that stays) instead of ending with
+  the old reason after the retry has run.
+
 ## Layers
 
 | Layer | Files |
 | --- | --- |
-| Application | `application/automatic-publish.ts` (the hand-over of imported and switched-on services: fills the catalog's `ShopHandOver`), `publish-from-quick-add.ts` (the Quick add hand-over), `publish-preparer.ts` (the job), `publish-scope.ts` (the walk of a scope), `publish-draft-facts.ts` (the facts a row is judged on), `publish-runner.ts`, `publish-outbox.ts` (events) |
-| Domain (pure) | `domain/publish-item.ts` (states, flags, the price of a row, `leftOutReason`, the closed lists), `publish-draft.ts` (what a row stores), `publish-run.ts` (retry, error text, audit label), `naming/` (title, slug, brand, carrier, country) |
+| Application | `application/automatic-publish.ts` (the hand-over of imported and switched-on services: fills the catalog's `ShopHandOver`), `publish-holds-retry.ts` (the one-time retry of decision 085), `publish-from-quick-add.ts` (the Quick add hand-over), `publish-preparer.ts` (the job), `publish-scope.ts` (the walk of a scope), `publish-draft-facts.ts` (the facts a row is judged on), `publish-runner.ts`, `publish-outbox.ts` (events) |
+| Domain (pure) | `domain/publish-item.ts` (states, flags, the price of a row, `leftOutReason`, the closed lists), `publish-draft.ts` (what a row stores, the title and address fallback), `publish-run.ts` (retry, error text, audit label), `naming/` (title, slug, brand, carrier, country) |
 | Infra | `infra/publish.repository.ts` (own tables: claims, guarded writes, the take-up of a stalled run) |
-| Jobs | `jobs/publish.processors.ts` (`publish_prepare`, `publish_apply`, `publish_from_quick_add` on the `imports` queue), `jobs/publish-outbox-routes.ts`, `jobs/publish-reconcile.ts` (the lost-work pass, decisions 055 and 083) |
-| Modules | `publish-engine.module.ts` (API and worker: the engine and `AutomaticPublish`), `publish-worker.module.ts` (worker: the processors) |
+| Jobs | `jobs/publish.processors.ts` (`publish_prepare`, `publish_apply`, `publish_from_quick_add` on the `imports` queue), `jobs/publish-outbox-routes.ts`, `jobs/publish-reconcile.ts` (the lost-work pass, decisions 055 and 083), `jobs/publish-holds-retry.processor.ts` (`publish_holds_retry` on the `maintenance` queue, decision 085) |
+| Modules | `publish-engine.module.ts` (API and worker: the engine and `AutomaticPublish`), `publish-worker.module.ts` (worker: the processors), `jobs/publish-holds-retry.module.ts` (worker: the one-time retry and its outbox route) |
 
 ## The scope
 

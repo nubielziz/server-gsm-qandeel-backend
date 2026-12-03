@@ -174,12 +174,14 @@ preview sends, per item, `minQty`, `maxQty`, `qtyOptions` (the supplier's rule; 
 has no service list, so there is nothing to copy. An order's quantity is still sent to the supplier as `QNT`; a rule staff set wider
 than the supplier's is not refused here: the supplier refuses the order and the rejection path refunds it.
 
-## The supplier's main box (feature 33, decision 042)
+## The supplier's main box (feature 33, decisions 042 and 085)
 
 The classic service list describes the main box of an IMEI service as `CUSTOM: { allow, customname, customlen, maxlength, regex, ... }`:
 with `allow` on, the buyer types what `customname` says (an ECID, a serial number) instead of an IMEI, and the value travels as the `IMEI`
-parameter; `Requires.Custom` lists the other fields. Such a service becomes a `server` service with the box first (below). Since decision
-073 the service type `imei` forces nothing (the IMEI check belongs to the field type `imei`), but the import keeps that rule.
+parameter; `Requires.Custom` lists the other fields. Decision 085 (superseding decision 042's conversion to `server`): such a service keeps
+its supplier's kind, an `imei` service whose first field, its main input, is the box (below). Since decision 073 the service type `imei`
+forces nothing (the IMEI check belongs to the field type `imei`), so the box is judged by its own field type, never as a 15-digit IMEI.
+The services decision 042 made `server` were moved back once by the catalog's `service_kinds_restore` job (migration 0079).
 
 - `supplierMainInput(raw)` (`domain/supplier-main-input.ts`) reads the box from `supplier_services.raw`: `null` unless `CUSTOM` is an
   object, `allow` is `"1"`, `1` or `true`, and `customname` has text that does not only say IMEI (`imei`, `imeino`, `imeinumber` after
@@ -187,11 +189,11 @@ parameter; `Requires.Custom` lists the other fields. Such a service becomes a `s
   `minLength` (`customlen` 1 to the maximum, else 1). The supplier's own `regex` is never used: it is untrusted text that may be written
   for another engine (PHP's `\A`, `[[:alnum:]]`) and match nothing, or backtrack without end on every order check; staff can type a
   pattern on the field later. `isalpha`, `bulk` and `custominfo` are not used either.
-- `importShape(row)` (`domain/import-plan.ts`) is what a supplier service becomes: an `imei` one with a main box is a `server` service whose
-  first field is the box (`mainInputField`: required text with `isMainInput` set, its Name the box's own name from the supplier, the key in
-  lower snake case and unique, the regex `^.{min,max}$` from the lengths when the supplier gives a maximum, else none), followed by the
-  `Requires.Custom` fields; anything else is `importableType` and `importedFields`. The import, the preview (its `type` tag says `SERVER`
-  then) and the quick add read the type from it.
+- `importShape(row)` (`domain/import-plan.ts`) is what a supplier service becomes: the type is always the supplier's (`importableType`,
+  decision 085); an `imei` one with a main box gets the box as its first field (`mainInputField`: required text with `isMainInput` set,
+  its Name the box's own name from the supplier, the key in lower snake case and unique, the regex `^.{min,max}$` from the lengths when
+  the supplier gives a maximum, else none), followed by the `Requires.Custom` fields; anything else is `importedFields`. The import, the
+  preview (its `type` tag is the supplier's type name) and the quick add read the type from it.
 - **The IMEI field (decision 071).** A supplier never lists the IMEI of a plain IMEI service among its fields: it is the `IMEI` parameter of
   every order. Since the order forms draw only the fields (decision 070), `importShape` gives a service that stays `imei` and has no field
   named IMEI a first field (`imeiInputField`): Name and label `IMEI`, key `imei` (`imei_2`, ... on a clash), required, of type `imei`
@@ -211,22 +213,23 @@ parameter; `Requires.Custom` lists the other fields. Such a service becomes a `s
   the flagged field first). Every other value travels in `CUSTOMFIELD` under `supplierFieldName` (`src/common/dhru/main-input-key.ts`): the link's
   `field_map[key]` when it has text, else the field's Name; a stored key that no field has any more keeps its own key as the name. A
   field that its supplier itself names `IMEI` but is not flagged is an ordinary field and travels in `CUSTOMFIELD`.
-- A shop checkout opened while a service took an IMEI and paid after an adoption keeps the buyer's value: the store placement puts it
-  under the main box field (`carriedImeiInputs`, orders module) when that field has no value of its own.
+- A shop checkout opened while a service took an IMEI and paid after it became a `server` service (an adoption before decision 085, or a
+  staff edit) keeps the buyer's value: the store placement puts it under the main box field (`carriedImeiInputs`, orders module) when that
+  field has no value of its own.
 - **Adoption on sync.** In the sync's transaction, after the services are stored: every live `imei` service whose only active link (in
-  all; inactive links do not count) points at a service of this supplier with a main box is adopted, by service id (`adoptable`). Decision
+  all; inactive links do not count) points at a service of this supplier with a main box, and whose main input is still an IMEI (no
+  main-input field, or one of type `imei` or Named IMEI: `awaitsSupplierBox`), is adopted, by service id (`adoptable`). Decision
   071: when the service has a main-input field (its IMEI field), that field becomes the box (`adoptedBox` names it in `replaces`): it keeps
   its id and key and takes the box's Name, label, type (`text`), options (none), pattern and `required`; a service without one gets the box
   inserted first. `adoptMainInput`
   leaves a service alone when its flagged field is not the one `replaces` names, or another field holds the box's key or its Name (ignoring
   letter case), so the unique indexes are never hit. The
-  candidates are locked in id order (the effective cost recompute already locked every linked service in id order, decision 069) and read again. The catalog's `ServiceImporter.adoptMainInput` makes it a `server` service in the
-  `server` category of the same name (an existing one is reused as it is, with its own switch and groups; only a category created for
-  the move copies the old one's switch and groups) and puts the box first; price,
-  cost, status, quantities, SLA, links and listing stay. Each adoption writes the search index's `catalog.services_changed` event and
-  one audit row (`adopted the supplier's input`, entity `service`, the system as the actor, `before { type, categoryId }` with `field { key,
-  name, label }` when a field became the box, `after { type, categoryId, field { key, name, label } }`); the catalog price version moves
-  after the commit.
+  candidates are locked in id order (the effective cost recompute already locked every linked service in id order, decision 069) and read
+  again. The catalog's `ServiceImporter.adoptMainInput` puts the box first and changes nothing else (decision 085: the type, the group,
+  price, cost, status, quantities, SLA, links and listing stay), like a staff save of the fields: no search event, no price version.
+  Each adoption writes one audit row (`adopted the supplier's input`, entity `service`, the system as the actor, `before { field }` with
+  `{ key, name, label }` when a field became the box, else `null`, `after { field { key, name, label } }`). The adopted box is a text field
+  Named after the box, so a second sync finds nothing to adopt, and a box staff edited later stays as they saved it.
 - **Required fields (feature 33, second review round).** A Dhru Fusion site describes a `Requires.Custom` field as `{ type, fieldname,
   fieldtype, description, fieldoptions, required, regexpr, adminonly }` and writes a set flag as `"on"` (an unset one as `""`).
   `isSupplierFlagOn` (`domain/import-plan.ts`) reads a flag: `true`, `1`, or text that is `on`, `1`, `yes`, `true`, `required` or `y`
@@ -305,7 +308,7 @@ before (the preview items carry no new field, the audit row has no new key).
   had `serviceStatus`; both go through `createImportedService`. An updated or unchanged item is never touched by it.
 - **`categoryId`**. Every service the call creates goes into that category instead of the one named after the supplier's group. A category
   holds one service type (`service_categories.type`, the composite key of `services`), so the type each new service becomes
-  (`importShape`: an IMEI service whose main box is not an IMEI is a `server` service, decision 042) must be the category's; else `422` on
+  (`importShape`: the supplier's kind, decision 085) must be the category's; else `422` on
   `categoryId`, code `kind_mismatch`, whose message names the supplier services that do not fit (ten at most, then a count) and nothing is
   imported. An unknown id is `422` on `categoryId`, code `unknown`. Items the call will not create (matching, changed, archived link) are
   not checked. The category is read under a share lock (`findCategoryChoice`), so a rename or a type change waits for the import.

@@ -334,7 +334,9 @@ publishes one service per transaction. The module is `publish/` (see its `README
 services (`supplier.quick_add_done`, job `publish_from_quick_add`), by an import that created active services and by a service switched on
 (both through the catalog's `ShopHandOver`, which `AutomaticPublish` fills: the run and its `storefront.publish_prepare` event in the writer's
 transaction; a service switched on whose listing exists gets its listing switched on instead). Only ready rows are published; every other
-row ends `skipped` with its reason, which the catalog's `publishFailure` shows. Events written: `storefront.publish_prepare`,
+row ends `skipped` with its reason, which the catalog's `publishFailure` shows. Decision 085: only the owner's settings and the shop's facts
+block a row (no naming hold, a long title is published whole, an empty one falls back to the service's name); its one-time retry
+(`publish_holds_retry`, worker only, migration 0079) gives the services the removed holds kept off one more automatic run. Events written: `storefront.publish_prepare`,
 `storefront.publish_apply` (ids only), consumed by the `imports` queue (`publish/jobs/publish-outbox-routes.ts`; `docs/queues.md`). A published
 service writes what a hand-made listing writes (the listing and its switch, `storefront.listing_changed`, the audit row), in one
 transaction; no price.

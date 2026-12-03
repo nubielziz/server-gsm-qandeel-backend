@@ -15,6 +15,7 @@ import {
   zUploadedFile,
 } from '../../../common/contract';
 import {
+  LISTING_TITLE_MAX,
   ListingCountryField,
   ListingSortField,
   SeoDescriptionField,
@@ -200,7 +201,7 @@ export const createListing = defineRoute({
   permission: 'storefront:create',
   body: z.object({
     serviceId: zId,
-    publicTitle: titleField('Enter the title customers see.'),
+    publicTitle: titleField('Enter the title customers see.', LISTING_TITLE_MAX),
     slug: SlugField.optional(),
     ...CONTENT_FIELDS,
   }),
@@ -255,7 +256,7 @@ export const updateListing = defineRoute({
         .describe(
           'The typed shop price (net USD before VAT); `null` removes it, so the shop sells at the cost again (decision 083).',
         ),
-      publicTitle: titleField('Enter the title customers see.').optional(),
+      publicTitle: titleField('Enter the title customers see.', LISTING_TITLE_MAX).optional(),
       slug: SlugField.optional(),
       ...CONTENT_FIELDS,
     })

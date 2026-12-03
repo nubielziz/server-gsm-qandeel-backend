@@ -1,5 +1,6 @@
 // The catalog's reads for the publish runs (feature 31, plan 31 sections 3.2 and 6.1): whether a service can be fulfilled now by a
-// supplier or, decision 069, by its code stock (`supplyStates`), and the services a Quick add run created, in keyset pages. Decision 083
+// supplier or, decision 069, by its code stock (`supplyStates`), the services a Quick add run created, in keyset pages, and the name of
+// a service's first supplier service (`supplierServiceNamesOf`, the title a row falls back to, decision 085). Decision 083
 // removed the staff routes, and with them the scopes of a category, a supplier and every live service and their existence checks.
 //
 // DEVIATION to resolve when suppliers exports a read: decision 016 wants this through the suppliers' public service. The
@@ -112,4 +113,39 @@ export async function serviceIdsOfImportRun(
     .orderBy(asc(s.services.id))
     .limit(Math.min(limit, SCOPE_PAGE_SIZE));
   return rows.map((row) => row.id);
+}
+
+/**
+ * Reads, for several services, the name of the supplier service of each one's first supplier link.
+ *
+ * Why: decision 085: a publish row whose service name gives no shop title (and no address) falls back to the supplier service's name. The
+ * first link is the one the dispatch tries first: an active link before an inactive one, then by priority, then by id.
+ *
+ * Side effects: none (reads only, no lock).
+ *
+ * @param db the database or a transaction
+ * @param serviceIds the services
+ * @returns the name by service id; a service without a link is absent
+ */
+export async function supplierServiceNamesOf(
+  db: DbExecutor,
+  serviceIds: readonly number[],
+): Promise<Map<number, string>> {
+  const ids = [...new Set(serviceIds)];
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .selectDistinctOn([s.serviceSupplierLinks.serviceId], {
+      serviceId: s.serviceSupplierLinks.serviceId,
+      name: s.supplierServices.name,
+    })
+    .from(s.serviceSupplierLinks)
+    .innerJoin(s.supplierServices, eq(s.supplierServices.id, s.serviceSupplierLinks.supplierServiceId))
+    .where(inArray(s.serviceSupplierLinks.serviceId, ids))
+    .orderBy(
+      s.serviceSupplierLinks.serviceId,
+      sql`${s.serviceSupplierLinks.isActive} desc`,
+      asc(s.serviceSupplierLinks.priority),
+      asc(s.serviceSupplierLinks.id),
+    );
+  return new Map(rows.map((row) => [row.serviceId, row.name]));
 }

@@ -36,7 +36,12 @@ export { PriceResolver, PricingContext } from './application/price-resolver';
 export type { ContextOptions, FloorQuote, PriceRequest } from './application/price-resolver';
 export { RetailFloorError, RetailPrices } from './application/retail-prices';
 export type { LockedService, RetailPriceSource, RetailQuote } from './application/retail-prices';
-export { SCOPE_PAGE_SIZE, serviceIdsOfImportRun, supplyStates } from './application/publish-sources';
+export {
+  SCOPE_PAGE_SIZE,
+  serviceIdsOfImportRun,
+  supplierServiceNamesOf,
+  supplyStates,
+} from './application/publish-sources';
 export type { SupplyState } from './domain/code-stock';
 export { ListedPrices } from './application/listed-prices';
 export type { ListedPrice, ListedPriceEntry } from './application/listed-prices';
@@ -116,3 +121,12 @@ export {
 } from './application/field-pattern-review';
 export type { FieldPatternReviewResult } from './application/field-pattern-review';
 export { FieldPatternReviewModule } from './jobs/field-pattern-review.module';
+export {
+  KIND_RESTORED_AUDIT_ACTION,
+  KIND_RESTORE_HELD_AUDIT_ACTION,
+  SERVICE_KINDS_RESTORE_EVENT,
+  SERVICE_KINDS_RESTORE_JOB,
+  ServiceKindRestore,
+} from './application/service-kind-restore';
+export type { ServiceKindRestoreResult } from './application/service-kind-restore';
+export { ServiceKindRestoreModule } from './jobs/service-kind-restore.module';

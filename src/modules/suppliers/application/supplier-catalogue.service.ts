@@ -20,7 +20,6 @@ import {
   categoryMismatchMessage,
   classifyImportItem,
   importShape,
-  importableType,
   quantityDiffers,
 } from '../domain/import-plan';
 import { supplierQuantityRule } from '../domain/supplier-quantity';
@@ -230,13 +229,13 @@ export class SupplierCatalogueService {
       const found = linked.get(row.id) ?? null;
       const { state, cost, previousCost } = classifyImportItem(row, supplier.creditRate, found);
       const rule = supplierQuantityRule(row.raw);
-      // The supplier's type name, unless the import makes the service another type (decision 042: an IMEI service whose main box
-      // is not an IMEI becomes a server service); the console shows the tag upper-cased either way.
+      // The supplier's type name: decision 085 keeps the supplier's kind, so the service the import makes has the type it names (the
+      // console shows the tag upper-cased).
       const shaped = importShape(row).type;
       const item: ImportPreviewItem = {
         supplierServiceId: row.id,
         name: row.name,
-        type: shaped !== undefined && shaped !== importableType(row.type) ? shaped.toUpperCase() : row.type,
+        type: row.type,
         state,
         serviceId: found?.serviceId ?? null,
         serviceName: found?.name ?? null,

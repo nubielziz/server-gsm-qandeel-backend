@@ -2,7 +2,6 @@
 // before the cut, the flags of a row alone, and the title flags the row edit recomputes. `#n` is the line of the real name.
 import { describe, expect, it } from 'bun:test';
 import {
-  HARD_NAMING_FLAGS,
   NAMING_FLAGS,
   NAMING_RULES_VERSION,
   detectFacts,
@@ -109,15 +108,14 @@ describe('the flag list', () => {
     expect(orderFlags(['no_brand', 'title_long', 'no_brand'])).toEqual(['title_long', 'no_brand']);
   });
 
-  it('holds the five hard flags of plan section 3.2', () => {
-    expect([...HARD_NAMING_FLAGS]).toEqual([
+  it('lists first the five flags that held a row in review until decision 085 (information only since)', () => {
+    expect(NAMING_FLAGS.slice(0, 5)).toEqual([
       'title_long',
       'duplicate_name',
       'title_taken',
       'quantity_text',
       'multi_country',
     ]);
-    expect(NAMING_FLAGS.slice(0, 5)).toEqual([...HARD_NAMING_FLAGS]);
     expect(NAMING_RULES_VERSION).toBe(1);
   });
 });

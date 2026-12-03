@@ -256,6 +256,26 @@ export async function liveServiceIdsAmong(db: DbExecutor, serviceIds: readonly n
   return new Set(rows.map((row) => row.id));
 }
 
+/**
+ * Keeps, among some services, the live and active ones.
+ *
+ * Why: decision 085: the one-time retry of the removed publish holds hands only live, active services to a new automatic run (a disabled
+ * one would end `service_disabled` again).
+ *
+ * @param db the database or a transaction
+ * @param serviceIds the services
+ * @returns the ids that exist, are not archived and are `active`
+ */
+export async function activeServiceIdsAmong(db: DbExecutor, serviceIds: readonly number[]): Promise<number[]> {
+  const ids = [...new Set(serviceIds)];
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select({ id: s.services.id })
+    .from(s.services)
+    .where(and(inArray(s.services.id, ids), isNull(s.services.archivedAt), eq(s.services.status, 'active')));
+  return rows.map((row) => row.id).sort((a, b) => a - b);
+}
+
 /** The storefront orders of a service over a window. */
 export interface Sales {
   readonly orders: number;

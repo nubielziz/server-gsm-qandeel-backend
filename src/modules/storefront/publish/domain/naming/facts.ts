@@ -12,8 +12,9 @@ import { type PublishServiceType, bracketsBalanced, cleanTitle, groupText, namin
 export const NAMING_RULES_VERSION = 1;
 
 /**
- * The flags the naming gives a row, in the order they are listed. Hard flags put the row in `review`: `title_long`,
- * `duplicate_name`, `title_taken`, `quantity_text`, `multi_country`; the others are soft (the row stays `ready`).
+ * The flags the naming gives a row, in the order they are listed. Every flag is information: the row stays `ready` (decision 085). The
+ * first five (`title_long`, `duplicate_name`, `title_taken`, `quantity_text`, `multi_country`) were the hard flags that held a row in
+ * `review` until decision 085 removed the holds; rows of older runs keep them as their reason (`REVIEW_FLAGS` of the publish rule).
  *
  * Why: plan section 3.2: the naming half of `PUBLISH_FLAGS` (the price flags are the evaluation's).
  */
@@ -37,19 +38,9 @@ export const NAMING_FLAGS = [
 export type NamingFlag = (typeof NAMING_FLAGS)[number];
 
 /**
- * The naming flags that put a row in `review` (a person should look).
- *
- * Why: plan section 3.2, the hard flags.
+ * A title longer than this is flagged `title_long` (the end of such a name is what tells its variants apart); since decision 085 the flag
+ * is information and the whole title is published.
  */
-export const HARD_NAMING_FLAGS: ReadonlySet<NamingFlag> = new Set([
-  'title_long',
-  'duplicate_name',
-  'title_taken',
-  'quantity_text',
-  'multi_country',
-]);
-
-/** A title longer than this is a hard `title_long` (the end of such a name is what tells its variants apart). */
 export const TITLE_LONG_LENGTH = 100;
 
 /** A title longer than this (and at most {@link TITLE_LONG_LENGTH}) is a soft `title_81_100`. */

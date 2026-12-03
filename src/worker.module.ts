@@ -16,7 +16,12 @@ import { RealtimeModule } from './infra/realtime';
 import { RedisModule } from './infra/redis';
 import { SearchModule } from './infra/search';
 import { StorageModule } from './infra/storage';
-import { CategoryNameCleanupModule, FieldPatternReviewModule, PriceChangeScanModule } from './modules/catalog';
+import {
+  CategoryNameCleanupModule,
+  FieldPatternReviewModule,
+  PriceChangeScanModule,
+  ServiceKindRestoreModule,
+} from './modules/catalog';
 import { CheckoutTokenSealModule, CustomerDirectoryModule, CustomerNotificationsModule } from './modules/customers';
 import { HealthJobsModule, JobRunsModule } from './modules/health';
 import {
@@ -38,7 +43,12 @@ import {
   PlatformRetentionModule,
 } from './modules/platform';
 import { RiskServicesModule } from './modules/risk';
-import { PublishWorkerModule, SearchWorkerModule, StorefrontPopularityModule } from './modules/storefront';
+import {
+  PublishHoldsRetryModule,
+  PublishWorkerModule,
+  SearchWorkerModule,
+  StorefrontPopularityModule,
+} from './modules/storefront';
 import { SupplierJobsModule } from './modules/suppliers';
 import { SupportEventsModule, SupportJobsModule, SupportMailModule, TicketTokenSealModule } from './modules/support';
 
@@ -83,12 +93,14 @@ import { SupportEventsModule, SupportJobsModule, SupportMailModule, TicketTokenS
     StorefrontPopularityModule,
     SearchWorkerModule,
     PublishWorkerModule,
+    PublishHoldsRetryModule,
     NotificationEventsModule,
     NotificationDeliveryModule,
     MailHealthProbeModule,
     PriceChangeScanModule,
     CategoryNameCleanupModule,
     FieldPatternReviewModule,
+    ServiceKindRestoreModule,
     CheckoutTokenSealModule,
     TrackingTokenSealModule,
     TicketTokenSealModule,

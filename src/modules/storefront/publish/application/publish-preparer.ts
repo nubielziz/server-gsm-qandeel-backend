@@ -4,11 +4,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { CLOCK, type Clock } from '../../../../common/clock';
 import { DbService } from '../../../../infra/db';
+import { supplierServiceNamesOf } from '../../../catalog';
 import { AuditService } from '../../../platform';
 import type { ListingPublishRun } from '../../db/schema';
 import { listingNamesOfAll } from '../../infra/listing.repository';
 import { type BatchInput, assignSlugs, nameAll } from '../domain/naming';
-import { type DraftRow, buildDraftRow, namingTypeOf } from '../domain/publish-draft';
+import { type DraftRow, buildDraftRow, namingTypeOf, withNameFallback } from '../domain/publish-draft';
 import { MAX_PUBLISH_ITEMS, type PublishScope, overLimitDetail } from '../domain/publish-item';
 import { publishRunLabel, runErrorText } from '../domain/publish-run';
 import {
@@ -203,8 +204,10 @@ export class PublishPreparer {
   }
 
   /**
-   * Names the whole run and builds every row (plan 31 section 6.1 step 4 and the evaluation of step 5, which is pure). The slugs are
-   * assigned over every row, against the listings' slugs.
+   * Names the whole run and builds every row (plan 31 section 6.1 step 4 and the evaluation of step 5, which is pure). A row the naming
+   * left without a title or an address falls back to the service's name, then its supplier service's name (decision 085,
+   * `withNameFallback`; the supplier names are read only for those rows). The slugs are assigned over every row, against the listings'
+   * slugs.
    */
   private async detect(live: readonly ScopedService[], known: ReadonlyMap<number, DraftFacts>): Promise<DraftRow[]> {
     const listings = await listingNamesOfAll(this.db.db);
@@ -217,6 +220,18 @@ export class PublishPreparer {
       };
     });
     const named = nameAll(inputs, { listingTitles: listings.map((listing) => listing.publicTitle) });
+    const untitled = live.filter((_service, index) => named[index]!.title === '' || named[index]!.slugBase === '');
+    const supplierNames = await supplierServiceNamesOf(
+      this.db.db,
+      untitled.map((service) => service.serviceId),
+    );
+    live.forEach((service, index) => {
+      named[index] = withNameFallback(named[index]!, {
+        serviceId: service.serviceId,
+        serviceName: known.get(service.serviceId)!.service.name,
+        supplierName: supplierNames.get(service.serviceId) ?? null,
+      });
+    });
     const assigned = assignSlugs(
       live.map((service, index) => ({ id: service.serviceId, slugBase: named[index]!.slugBase })),
       new Set(listings.map((listing) => listing.slug)),

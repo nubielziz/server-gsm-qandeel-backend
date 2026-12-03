@@ -1,7 +1,7 @@
-// Feature 33 (decision 042) on the storefront: a supplier service whose main box asks for an ECID is imported as a server service with
-// that box first; a shop order for it, once paid, sends the ECID as the classic XML string's `IMEI` and nothing of it in CUSTOMFIELD.
-// A checkout opened while a service took an IMEI and paid after the sync adopted the supplier's box keeps the buyer's value (card webhook
-// and store balance). Decision 071: a plain IMEI supplier service is imported with the IMEI field, which the shop's page lists flagged and
+// Feature 33 (decisions 042 and 085) on the storefront: a supplier service whose main box asks for an ECID is imported as an IMEI service
+// whose main input is that box (decision 085 keeps the supplier's kind); a shop order for it, once paid, sends the ECID as the classic XML
+// string's `IMEI` and nothing of it in CUSTOMFIELD. A checkout opened while a service took an IMEI and paid after the sync adopted the
+// supplier's box keeps the buyer's value (card webhook and store balance). Decision 071: a plain IMEI supplier service is imported with the IMEI field, which the shop's page lists flagged and
 // whose value a paid order sends as `IMEI`. Real Postgres and Redis, a stand-in card gateway and the fake Dhru supplier; the service
 // entries are made-up samples.
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
@@ -71,7 +71,7 @@ afterAll(async () => {
 });
 
 describe("a shop order for a service whose supplier's main box is an ECID", () => {
-  it('is drawn and checked as a server service, and its paid order sends the ECID as <IMEI>', async () => {
+  it('is drawn and checked as an imei service whose main input is the box, and its paid order sends the ECID as <IMEI>', async () => {
     supplier.services = [
       {
         id: '9201',
@@ -105,14 +105,17 @@ describe("a shop order for a service whose supplier's main box is an ECID", () =
       publicTitle: 'Sample shop ECID report',
     });
 
+    // The shop sends no `imei` for it: its form is its fields, the box first (decision 070).
     const paid = await paidOrder(t, clock, world, {
       serviceId,
       email: 'buyer@mail.example',
+      imei: null,
       inputs: { ecid: '0001A2B3C4D5E6' },
     });
     expect(await orderRow(world.db, paid.orderId)).toMatchObject({
-      type: 'server',
+      type: 'imei',
       imei: '0001A2B3C4D5E6',
+      inputs: { ecid: '0001A2B3C4D5E6' },
       dispatchState: 'pending',
     });
     expect(
@@ -278,16 +281,16 @@ describe("a checkout opened while the service took an IMEI and paid after the sy
   async function adopt(supplierId: number, serviceId: number) {
     const synced = await t.app.get(SupplierSync, { strict: false }).run(supplierId, { audit: false });
     expect(synced).toMatchObject({ ok: true, result: { adopted: 1 } });
+    // Decision 085: the adoption keeps the service an IMEI service.
     const [service] = await world.db.select().from(s.services).where(eq(s.services.id, serviceId));
-    expect(service!.type).toBe('server');
+    expect(service!.type).toBe('imei');
   }
 
-  async function expectSentAsImei(orderId: number, boxKey = 'serial_or_imei') {
-    expect(await orderRow(world.db, orderId)).toMatchObject({
-      type: 'server',
-      imei: APPLE_IMEI,
-      inputs: { [boxKey]: APPLE_IMEI },
-    });
+  async function expectSentAsImei(orderId: number, inputs: Record<string, string> = {}) {
+    // The service is still imei, so the order keeps the buyer's IMEI as its main input (under the box's key when typed there).
+    const order = await orderRow(world.db, orderId);
+    expect(order).toMatchObject({ type: 'imei', imei: APPLE_IMEI });
+    expect(order.inputs).toEqual(inputs);
     expect(await t.app.get(SupplierDispatch, { strict: false }).run(orderId, { lastAttempt: false })).toMatchObject({
       status: 'sent',
     });
@@ -297,7 +300,7 @@ describe("a checkout opened while the service took an IMEI and paid after the sy
     );
   }
 
-  it('paid by card (the gateway webhook): the order is a server order whose input is the typed value, sent as <IMEI>', async () => {
+  it('paid by card (the gateway webhook): the order is an imei order holding the typed value, sent as <IMEI>', async () => {
     const { supplierId, serviceId } = await imeiServiceBeforeAdoption();
     const { token } = await openCheckout(t, world, { serviceId, email: 'early@mail.example' });
     await adopt(supplierId, serviceId);
@@ -339,7 +342,7 @@ describe("a checkout opened while the service took an IMEI and paid after the sy
     });
     expect((await hook(t, clock, 'payments', world.gateway.code, body)).statusCode).toBe(200);
     const [order] = await world.db.select().from(s.orders).where(eq(s.orders.serviceId, serviceId));
-    await expectSentAsImei(order!.id, 'imei');
+    await expectSentAsImei(order!.id, { imei: APPLE_IMEI });
   });
 
   it('paid from the store balance: the same', async () => {

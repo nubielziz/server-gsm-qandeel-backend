@@ -1,6 +1,7 @@
 // The supplier's own main box of a Dhru service (decision 042, feature 33): the classic service list describes it as `CUSTOM`; when it
-// asks for something other than an IMEI (an ECID, a serial number), our catalog makes the service a `server` service whose first field
-// is that box, sent to the supplier as `IMEI`. Pure; the import and the sync's adoption read it from `supplier_services.raw`.
+// asks for something other than an IMEI (an ECID, a serial number), the service stays an `imei` service (decision 085: it keeps its
+// supplier's kind) whose first, main-input field is that box, sent to the supplier as `IMEI`. Pure; the import and the sync's adoption
+// read it from `supplier_services.raw`; the catalog's one-time move of decision 085 holds a copy of the check (`hasSupplierMainBox`).
 
 /** The main box a supplier service asks for instead of an IMEI. */
 export interface SupplierMainInput {

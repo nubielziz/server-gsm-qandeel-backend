@@ -11,6 +11,7 @@ import {
   type ServiceField,
   type ServiceGroupPrice,
   type ServiceOption,
+  type ServiceType,
   clientGroups,
   pricingRules,
   serviceCategories,
@@ -448,6 +449,31 @@ export async function lockLiveServicesOfCategory(db: DbExecutor, categoryId: num
     .where(and(eq(services.categoryId, categoryId), live))
     .orderBy(asc(services.id))
     .for('update');
+}
+
+/**
+ * Moves live services into another group, with that group's type, in one statement.
+ *
+ * Why: decision 085 and RESOLUTIONS catalog-13: a service's type is always its group's (the composite key `services_category_type_fk`), so
+ * the type and the group change together in one statement and the key sees them agree.
+ *
+ * @param db the transaction (the services and both groups are locked)
+ * @param serviceIds the services to move
+ * @param to the group and its type
+ * @returns the moved services' ids and names, in id order (an archived one is left alone)
+ */
+export async function moveServicesToCategory(
+  db: DbExecutor,
+  serviceIds: readonly number[],
+  to: { readonly categoryId: number; readonly type: ServiceType },
+): Promise<Array<{ id: number; name: string }>> {
+  if (serviceIds.length === 0) return [];
+  const rows = await db
+    .update(services)
+    .set({ type: to.type, categoryId: to.categoryId })
+    .where(and(inArray(services.id, [...serviceIds]), live))
+    .returning({ id: services.id, name: services.name });
+  return rows.sort((a, b) => a.id - b.id);
 }
 
 /**

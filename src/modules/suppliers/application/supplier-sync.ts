@@ -3,11 +3,11 @@
 // waits for the job) both run `run`; a sync is one transaction and safe to repeat (resolution orders-suppliers-6, user rule 9).
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { CLOCK, type Clock } from '../../../common/clock';
-import { DbService, type DbExecutor, type TransactionContext, pgErrorInfo } from '../../../infra/db';
+import { DbService, type DbExecutor, pgErrorInfo } from '../../../infra/db';
 import { CatalogPriceVersion, ServiceImporter, recomputeEffectiveCost } from '../../catalog';
 import { AuditService } from '../../platform';
 import type { Supplier } from '../db/schema';
-import { adoptedBox, fieldsToRequire } from '../domain/import-plan';
+import { adoptedBox, awaitsSupplierBox, fieldsToRequire } from '../domain/import-plan';
 import { supplierMainInput } from '../domain/supplier-main-input';
 import { syncCounts } from '../domain/sync-plan';
 import {
@@ -33,8 +33,9 @@ export interface SyncResult {
   readonly changed: number;
   readonly removed: number;
   /**
-   * Services this sync brought in line with what their supplier asks for (feature 33), each counted once: an IMEI service made a
-   * `server` service with the supplier's main box first (decision 042), fields the supplier requires made required, or both.
+   * Services this sync brought in line with what their supplier asks for (feature 33), each counted once: an IMEI service given the
+   * supplier's main box as its first, main-input field (decisions 042, 071 and 085: its type and group stay), fields the supplier requires
+   * made required, or both.
    */
   readonly adopted: number;
   readonly balance: string;
@@ -42,18 +43,19 @@ export interface SyncResult {
 }
 
 /**
- * Whether the sync may adopt a candidate's main box: it is an `imei` service and its supplier service has a main box.
+ * Whether the sync may adopt a candidate's main box: it is an `imei` service, its supplier service has a main box, and its main input is
+ * still an IMEI.
  *
- * Why: decisions 042 and 071. Until decision 071 a service whose field was already the main input was left alone; since then every IMEI
- * service has a main-input field (its IMEI: the import and migration `0071_imei_main_input_field` give one to each), so that field becomes
- * the box (`adoptedBox`) instead of the service never being adopted. The adoption makes the service a `server` service, so a second sync
- * finds nothing to adopt.
+ * Why: decisions 042, 071 and 085. Since decision 071 every IMEI service has a main-input field (its IMEI: the import and migration
+ * `0071_imei_main_input_field` give one to each), so that field becomes the box (`adoptedBox`). Decision 085: the adoption keeps the
+ * service's type and group, so what tells an adopted service from one that waits is its main-input field (`awaitsSupplierBox`): a second
+ * sync finds the box there and adopts nothing, and a box staff edited later stays as they saved it.
  *
  * @param row the candidate as `alignmentCandidates` reads it
- * @returns true when the service should become a server service with the supplier's box first
+ * @returns true when the service's main input should become the supplier's box
  */
 export function adoptable(row: AlignmentCandidate): boolean {
-  return row.type === 'imei' && supplierMainInput(row.raw) !== null;
+  return row.type === 'imei' && supplierMainInput(row.raw) !== null && awaitsSupplierBox(row.fields);
 }
 
 /** The audit phrase of an adopted service (`<actor> <action> <entityLabel>`, the system as the actor). */
@@ -184,9 +186,9 @@ export async function writeCallLogSafely(
  * (`accountinfo`), upserts `supplier_services` (a changed credit sets `price_changed_at`, a service no longer listed becomes
  * unavailable), recomputes the effective cost of every linked service and, when one moved, moves the catalog price version after the
  * commit, so price lists, the price floor and the price change scan follow. Both calls are logged with no order. Nothing is written
- * unless both calls worked. In the same transaction it adopts the supplier's main box (decision 042): an IMEI service made before,
- * whose only active link points at a service of this supplier with a main box that is not an IMEI, becomes a `server` service with
- * that box first (`ServiceImporter.adoptMainInput`); and on every such service (its only active link at this supplier) it makes required
+ * unless both calls worked. In the same transaction it adopts the supplier's main box (decisions 042 and 085): an IMEI service whose only
+ * active link points at a service of this supplier with a main box that is not an IMEI, and whose main input is still an IMEI, gets that
+ * box as its first, main-input field (`ServiceImporter.adoptMainInput`; its type and group stay); and on every such service (its only active link at this supplier) it makes required
  * the fields the supplier requires that the import made optional (`ServiceImporter.requireFields`, feature 33). A field is never made
  * optional, so a staff member who makes one optional again sees the next sync make it required again.
  *
@@ -195,10 +197,9 @@ export async function writeCallLogSafely(
  * nothing and answers `SUPPLIER_UNAVAILABLE` with the two currencies.
  *
  * Side effects: two `supplier_api_logs` rows; one transaction that writes `supplier_services`, `suppliers` (balance, check time,
- * `prices_synced_at`), `services` (effective cost; type and category of an adopted one), `service_fields` and `service_categories` (an
- * adoption; `required` of a repaired field), `outbox_events` (`catalog.services_changed` per adoption) and `audit_logs` (when asked, and
- * one row per adoption and one per service whose fields were made required);
- * the catalog price version after the commit.
+ * `prices_synced_at`), `services` (effective cost), `service_fields` (an adoption; `required` of a repaired field) and `audit_logs` (when
+ * asked, and one row per adoption and one per service whose fields were made required); the catalog price version after the commit when
+ * an effective cost moved.
  *
  * Decision 051: a service whose price is not a number from 0 to 1000000000 is left out of the list (so the sync marks the stored row
  * unavailable), and a balance outside -1000000000 to 1000000000 is not saved (the stored balance stays); each is counted in one warning of
@@ -271,7 +272,7 @@ export class SupplierSync {
       await upsertSupplierServices(tx, supplier.id, services, now);
       const moved = await recomputeEffectiveCost(tx, await serviceIdsLinkedToSupplier(tx, supplier.id));
       if (moved.length > 0) this.priceVersion.bumpAfterCommit(work);
-      const adopted = await this.alignServices(work, supplier.id);
+      const adopted = await this.alignServices(tx, supplier.id);
       await updateSupplier(
         tx,
         supplier.id,
@@ -326,14 +327,13 @@ export class SupplierSync {
   }
 
   /**
-   * Brings the services of this supplier in line with what it asks for, in the sync's transaction (decision 042, feature 33): adopts the
-   * main box on the IMEI services made before (brief section 6), then makes required the fields the supplier requires that the import
+   * Brings the services of this supplier in line with what it asks for, in the sync's transaction (decisions 042 and 085, feature 33):
+   * adopts the main box on the IMEI services whose main input is still an IMEI (brief section 6), then makes required the fields the supplier requires that the import
    * made optional. One audit row per change, each service counted once.
    *
    * @returns how many services changed
    */
-  private async alignServices(work: TransactionContext, supplierId: number): Promise<number> {
-    const { tx } = work;
+  private async alignServices(tx: DbExecutor, supplierId: number): Promise<number> {
     const wanted = (await alignmentCandidates(tx, supplierId)).filter(needsAlignment);
     if (wanted.length === 0) return 0;
     // Locks: the supplier row is held since the start of the sync. `recomputeEffectiveCost` above already locked every linked service
@@ -349,7 +349,6 @@ export class SupplierSync {
       )
     ).filter(needsAlignment);
     let changed = 0;
-    let adoptedAny = false;
     for (const row of candidates) {
       let touched = false;
       const main = adoptable(row) ? supplierMainInput(row.raw) : null;
@@ -359,22 +358,14 @@ export class SupplierSync {
         const done = await this.importer.adoptMainInput(tx, { serviceId: row.serviceId, field, replaces });
         if (done !== null) {
           touched = true;
-          adoptedAny = true;
+          // Decision 085: the fields only; the type and the group stay.
           await this.audit.record(tx, {
             action: ADOPTED_AUDIT_ACTION,
             entityType: 'service',
             entityId: done.serviceId,
             entityLabel: done.name,
-            before: {
-              type: done.before.type,
-              categoryId: done.before.categoryId,
-              ...(done.replaced === null ? {} : { field: done.replaced }),
-            },
-            after: {
-              type: done.after.type,
-              categoryId: done.after.categoryId,
-              field: { key: field.key, name: field.supplierKey, label: field.label },
-            },
+            before: done.replaced === null ? { field: null } : { field: done.replaced },
+            after: { field: { key: field.key, name: field.supplierKey, label: field.label } },
           });
         }
       }
@@ -393,9 +384,7 @@ export class SupplierSync {
       }
       if (touched) changed += 1;
     }
-    // A type and a category are what merchants see: cached price lists start over, as after a staff edit. A field's `required` is
-    // not (a staff save of the fields moves nothing either).
-    if (adoptedAny) this.priceVersion.bumpAfterCommit(work);
+    // Fields only (decision 085: the adoption keeps the type and the group): a staff save of the fields moves no price version either.
     return changed;
   }
 

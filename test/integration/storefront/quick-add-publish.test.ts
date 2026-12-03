@@ -645,7 +645,7 @@ describe('the hand-over job (publish_from_quick_add)', () => {
 });
 
 describe('from the Quick add to the shop (plan 31 section 6.3, decision 083)', () => {
-  /** 30 services in the group `Apple`: 28 with names of their own and two that share one name (they wait for a person). */
+  /** 30 services in the group `Apple`: 28 with names of their own and two that share one name (flagged `duplicate_name`, information only since decision 085). */
   async function thirty(supplierId: number): Promise<{ plain: number[]; twins: number[] }> {
     const plain: number[] = [];
     for (let i = 1; i <= 28; i += 1) {
@@ -658,7 +658,7 @@ describe('from the Quick add to the shop (plan 31 section 6.3, decision 083)', (
     return { plain, twins };
   }
 
-  it('publishes the ready services at their cost, and leaves the flagged ones for a person with their reason', async () => {
+  it('publishes every service at its cost, the two that share a name too: duplicate_name holds nothing (decision 085)', async () => {
     await shop();
     const supplierId = await newSupplier();
     const { twins } = await thirty(supplierId);
@@ -674,7 +674,8 @@ describe('from the Quick add to the shop (plan 31 section 6.3, decision 083)', (
       .from(s.listingPublishItems)
       .where(eq(s.listingPublishItems.runId, run!.id))
       .orderBy(asc(s.listingPublishItems.id));
-    expect(items.filter((row) => row.included)).toHaveLength(28);
+    expect(items.filter((row) => row.included)).toHaveLength(30);
+    expect(items.every((row) => row.state === 'ready')).toBe(true);
 
     // The worker applies the queued run.
     expect(await t.app.get(PublishRunner, { strict: false }).run(run!.id)).toBe('succeeded');
@@ -685,8 +686,8 @@ describe('from the Quick add to the shop (plan 31 section 6.3, decision 083)', (
       source: 'quick_add',
       auto: true,
       sourceRunId: quick.body.id,
-      publishedCount: 28,
-      skippedCount: 2,
+      publishedCount: 30,
+      skippedCount: 0,
       refusedCount: 0,
     });
     const twinIds = await twinServiceIds(twins);
@@ -701,30 +702,31 @@ describe('from the Quick add to the shop (plan 31 section 6.3, decision 083)', (
           left.map((row) => row.id),
         ),
       );
-    // Decision 083: the first flag that needs a person is the reason (two services of one supplier name).
-    expect(after.map((row) => [row.result, row.resultReason])).toEqual([
-      ['skipped', 'duplicate_name'],
-      ['skipped', 'duplicate_name'],
+    // Decision 085: the flag stays as information and both are published, the second under the next free address.
+    expect(after.map((row) => [row.result, row.resultReason, row.flags.includes('duplicate_name')])).toEqual([
+      ['published', null, true],
+      ['published', null, true],
     ]);
+    expect(new Set(after.map((row) => row.slug)).size).toBe(2);
 
-    // On the shop at their cost, with no price written (decision 083); the twins are not there.
+    // On the shop at their cost, with no price written (decision 083).
     const listings = await db.select().from(s.serviceListings);
-    expect(listings).toHaveLength(28);
+    expect(listings).toHaveLength(30);
     expect(listings.every((listing) => listing.isListed)).toBe(true);
-    expect((await shopSlugs()).length).toBe(28);
+    expect((await shopSlugs()).length).toBe(30);
     expect(await db.select().from(s.serviceGroupPrices)).toHaveLength(0);
     const published = await db
       .select({ price: s.listingPublishItems.publishedPrice })
       .from(s.listingPublishItems)
       .where(and(eq(s.listingPublishItems.runId, run!.id), eq(s.listingPublishItems.result, 'published')));
     expect(new Set(published.map((row) => row.price))).toEqual(new Set(['10.0000']));
-    expect(await auditsOf('published to the storefront')).toHaveLength(28);
+    expect(await auditsOf('published to the storefront')).toHaveLength(30);
 
-    // The twins say why they are not on the shop (decision 083: publish_failed and publishFailure).
+    // Nothing to say about the twins: they are on the shop.
     const [twin] = await twinServiceIds(twins);
     const detail = await staff.get(`/admin/services/${twin}`);
-    expect(detail.body.attention).toContain('publish_failed');
-    expect(detail.body.publishFailure).toMatchObject({ runId: run!.id, reason: 'duplicate_name' });
+    expect(detail.body.attention).not.toContain('publish_failed');
+    expect(detail.body.publishFailure ?? null).toBeNull();
   });
 
   it('puts the ready services on the shop switched on even when the Quick add asked for listed false', async () => {
@@ -738,9 +740,9 @@ describe('from the Quick add to the shop (plan 31 section 6.3, decision 083)', (
     await t.app.get(PublishRunner, { strict: false }).run(run!.id);
 
     const listings = await db.select().from(s.serviceListings);
-    expect(listings).toHaveLength(28);
+    expect(listings).toHaveLength(30);
     expect(listings.every((listing) => listing.isListed)).toBe(true);
-    expect(await shopSlugs()).toHaveLength(28);
+    expect(await shopSlugs()).toHaveLength(30);
   });
 
   it('does not touch a service that was already on the shop, and never lists a Quick add service twice', async () => {
@@ -870,7 +872,7 @@ describe('the category an import makes (plan 31 section 3.5)', () => {
     expect(await categoriesOf()).toEqual(['Apple & Samsung', 'Nokia & HMD']);
   });
 
-  it('keeps the adoption of a main box on its exact-name lookup: the server category carries the old name as it is', async () => {
+  it('keeps the service of an adopted main box in its own group: no server category is made (decision 085)', async () => {
     const rawName = 'Legacy &amp; Reports';
     const oldCategory = await insertCategory(db, { name: rawName });
     const serviceId = await insertService(db, oldCategory, { name: 'Old report' });
@@ -885,7 +887,11 @@ describe('the category an import makes (plan 31 section 3.5)', () => {
         t.app.get(ServiceImporter, { strict: false }).adoptMainInput(tx, { serviceId, field }),
       );
 
-    expect(adopted).toMatchObject({ before: { type: 'imei' }, after: { type: 'server' }, categoryCreated: true });
-    expect(await categoriesOf('server')).toEqual([rawName]);
+    expect(adopted).toMatchObject({ serviceId, replaced: null });
+    expect(await categoriesOf('server')).toEqual([]);
+    expect((await db.select().from(s.services).where(eq(s.services.id, serviceId)))[0]).toMatchObject({
+      type: 'imei',
+      categoryId: oldCategory,
+    });
   });
 });

@@ -527,23 +527,17 @@ describe('ListingPublisher: every refusal writes nothing', () => {
     expect(outcome.price.toWire()).toBe('4.0000');
   });
 
-  it('refuses an empty title and a title over 200 characters, and publishes one of exactly 200', async () => {
+  it("publishes an empty title under the service's name, and a title over 200 characters whole (decision 085)", async () => {
     const w = await world();
     const untitled = await service(w);
-    expect(await publishNothing(await preparedInput(t, untitled.id, { title: '  ' }))).toEqual({
-      result: 'refused',
-      reason: 'title_missing',
-      detail: null,
-    });
+    const name = (await db()).select({ name: s.services.name }).from(s.services).where(eq(s.services.id, untitled.id));
+    published(await publishOne(t, await preparedInput(t, untitled.id, { title: '  ' })));
+    expect((await listingOf(untitled.id))!.publicTitle).toBe((await name)[0]!.name);
     const long = await service(w);
-    expect(await publishNothing(await preparedInput(t, long.id, { title: 'x'.repeat(201) }))).toEqual({
-      result: 'refused',
-      reason: 'title_too_long',
-      detail: null,
-    });
-    const longest = await service(w);
-    published(await publishOne(t, await preparedInput(t, longest.id, { title: 'x'.repeat(200) })));
-    expect((await listingOf(longest.id))!.publicTitle).toHaveLength(200);
+    const title = `Long ${'x'.repeat(296)}`;
+    published(await publishOne(t, await preparedInput(t, long.id, { title })));
+    expect((await listingOf(long.id))!.publicTitle).toBe(title);
+    expect((await listingOf(long.id))!.publicTitle).toHaveLength(301);
   });
 
   it('skips a service listed since the preview: no price, no audit row, no search event, the listing untouched', async () => {
@@ -612,15 +606,15 @@ describe('ListingPublisher: slugs', () => {
     }
   });
 
-  it('refuses title_missing for a proposed row with no usable address: neither its title nor its slug gives one', async () => {
+  it('gives a proposed row with no usable address service-<id>: neither its title nor its slug gives one (decision 085)', async () => {
     const w = await world();
     for (const slug of ['', 'Not A Slug']) {
       const one = await service(w);
-      expect(await publishNothing(await preparedInput(t, one.id, { title: '***', slug })), slug).toEqual({
-        result: 'refused',
-        reason: 'title_missing',
-        detail: 'No address can be made from the title. Type a title or an address.',
-      });
+      // Before decision 085 this was refused `title_missing`; a row of a run the old code prepared may still come with no address.
+      expect(
+        published(await publishOne(t, await preparedInput(t, one.id, { title: '***', slug }))),
+        slug,
+      ).toMatchObject({ slug: `service-${one.id}`, detail: null });
     }
   });
 
@@ -977,8 +971,8 @@ describe('ListingPublisher: the supplier links (supplyStates)', () => {
   });
 });
 
-describe('ListingPublisher: a service adopted into server since the preview (feature 33)', () => {
-  /** What the supplier sync does to the service (decision 042): the real adoption of the supplier's main box. */
+describe('ListingPublisher: a service whose main box was adopted since the preview (feature 33, decision 085)', () => {
+  /** What the supplier sync does to the service (decisions 042 and 085): the real adoption of the supplier's main box, fields only. */
   const adopt = async (serviceId: number) => {
     const field = mainInputField(
       { label: 'Serial Number', minLength: 1, maxLength: null },
@@ -987,15 +981,17 @@ describe('ListingPublisher: a service adopted into server since the preview (fea
     const adopted = await t.app
       .get(DbService)
       .runInTransaction(({ tx }) => t.app.get(ServiceImporter).adoptMainInput(tx, { serviceId, field }));
-    expect(adopted).toMatchObject({ before: { type: 'imei' }, after: { type: 'server' } });
+    expect(adopted).toMatchObject({ serviceId, replaced: null });
     return adopted!;
   };
-  it('publishes it at its cost after the adoption: the type and the category do not price it (decision 083)', async () => {
+  it('publishes it at its cost after the adoption (decision 083), still an imei service in its group (decision 085)', async () => {
     const w = await world();
     const one = await service(w);
     const input = await preparedInput(t, one.id);
-    const adopted = await adopt(one.id);
-    expect(adopted.categoryCreated).toBe(true);
+    const before = (await (await db()).select().from(s.services).where(eq(s.services.id, one.id)))[0]!;
+    await adopt(one.id);
+    const after = (await (await db()).select().from(s.services).where(eq(s.services.id, one.id)))[0]!;
+    expect(after).toMatchObject({ type: 'imei', categoryId: before.categoryId });
     const outcome = published(await publishOne(t, input));
     expect(outcome).toMatchObject({ pricing: 'cost', detail: null });
     expect(outcome.price.toWire()).toBe('10.0000');
@@ -1003,19 +999,19 @@ describe('ListingPublisher: a service adopted into server since the preview (fea
     expect(await shopSlugs()).toEqual([input.slug]);
   });
 
-  it('judges the server category it moved into: closed to the retail group is b2b_only, switched off is category_inactive', async () => {
+  it('keeps judging its own group: a closed or switched-off server group of the same name is not its group any more', async () => {
     const w = await world();
-    const cases: Array<[Partial<typeof s.serviceCategories.$inferInsert>, RefusalReason]> = [
-      [{ allowedGroupIds: [w.groups.standard] }, 'b2b_only'],
-      [{ isActive: false }, 'category_inactive'],
+    const cases: Array<[Partial<typeof s.serviceCategories.$inferInsert>, string]> = [
+      [{ allowedGroupIds: [w.groups.standard] }, 'closed'],
+      [{ isActive: false }, 'off'],
     ];
-    for (const [values, reason] of cases) {
-      const sameName = await insertCategory(await db(), { name: `Group ${reason}` });
-      const reused = await insertCategory(await db(), { name: `Group ${reason}`, type: 'server', ...values });
+    for (const [values, label] of cases) {
+      const sameName = await insertCategory(await db(), { name: `Group ${label}` });
+      await insertCategory(await db(), { name: `Group ${label}`, type: 'server', ...values });
       const one = await service(w, { values: { categoryId: sameName } });
       const input = await preparedInput(t, one.id);
-      expect(await adopt(one.id)).toMatchObject({ categoryCreated: false, after: { categoryId: reused } });
-      expect(await publishNothing(input), reason).toEqual({ result: 'refused', reason, detail: null });
+      await adopt(one.id);
+      expect(published(await publishOne(t, input)), label).toMatchObject({ pricing: 'cost' });
     }
   });
 });

@@ -25,8 +25,8 @@ export type PublishFromQuickAddOutcome = PublishPrepareOutcome | 'exists';
  *
  * Why: plan 31 section 6.3 and decision 083 (the owner's one Active switch): the active services a Quick add created are named and, for
  * the ready rows, published at their cost without another click. The run is `auto` (its apply is always queued when the preparation
- * closes) and `source = quick_add`; a row with a hard flag or a blocking reason is not published and ends `skipped` with its reason, which
- * the service's `publishFailure` shows. No permission beyond starting the Quick add is checked (decision 083: `storefront:publish` is not
+ * closes) and `source = quick_add`; a row with a blocking reason is not published and ends `skipped` with its reason, which the service's
+ * `publishFailure` shows (decision 085: no naming flag holds a row back). No permission beyond starting the Quick add is checked (decision 083: `storefront:publish` is not
  * needed); the worker acts as `system` and records the staff member who started it as `requested_by`.
  *
  * Side effects: inserts one `listing_publish_runs` row, then everything {@link PublishPreparer.run} writes (its rows, the apply event and

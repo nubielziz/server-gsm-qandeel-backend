@@ -101,8 +101,8 @@ const ServiceEntry = z.looseObject({
     .optional()
     .describe(
       'The main box of the service: `{ allow, customname, customlen, maxlength, regex, ... }`. With `allow` 1 and a `customname` that ' +
-        'is not an IMEI, the buyer types that value instead of an IMEI and it is sent as `IMEI`; the import makes such an IMEI service a ' +
-        'server service whose first field is that box (decision 042). Kept in the synced entry; not read by the sync.',
+        'is not an IMEI, the buyer types that value instead of an IMEI and it is sent as `IMEI`; the import keeps such a service an IMEI ' +
+        'service whose first field, its main input, is that box (decision 085). Kept in the synced entry; not read by the sync.',
     ),
 });
 

@@ -1,5 +1,5 @@
-// The rules of the supplier import (resolutions orders-suppliers-10, catalog-9, decisions 042 and 071): what a picked supplier service becomes in our
-// catalog, how its custom fields map to ours and what the item costs. Pure (the suggested price needs the catalog's suggested profit: the use case computes it).
+// The rules of the supplier import (resolutions orders-suppliers-10, catalog-9, decisions 042, 071 and 085): what a picked supplier service becomes in
+// our catalog, how its custom fields map to ours and what the item costs. Pure (the suggested price needs the catalog's suggested profit: the use case computes it).
 import { supplierFieldName } from '../../../common/dhru';
 import {
   fieldKeyBase,
@@ -114,8 +114,9 @@ function text(value: unknown): string {
 /**
  * The service field of a supplier's main box.
  *
- * Why: decisions 042 and 065: the box becomes the first required text field of a `server` service with `isMainInput` set, so every channel
- * draws and checks it like any field and the dispatcher sends its value as `IMEI`. Its Name is the box's own name from the supplier
+ * Why: decisions 042, 065 and 085: the box becomes the first required text field of the service (an `imei` service: decision 085 keeps
+ * the supplier's kind) with `isMainInput` set, so every channel draws and checks it like any field, by its own field type (never as a
+ * 15-digit IMEI), and the dispatcher sends its value as `IMEI`. Its Name is the box's own name from the supplier
  * (its label); the Name is never sent, so on a clash with another field of the service the box takes the number (`Name 2`) and the
  * supplier's field keeps its name. Its pattern is `^.{min,max}$` from the lengths when the supplier gives a maximum, else none; the
  * supplier's own `regex` is never copied (staff can type one on the field).
@@ -188,8 +189,8 @@ export interface AdoptedBox {
 /**
  * The box an adoption gives an IMEI service whose supplier service has a main box of its own.
  *
- * Why: decisions 042 and 071: an `imei` service whose supplier's main box is not an IMEI becomes a `server` service with that box first.
- * Since decision 071 every IMEI service has a main-input field (its IMEI), and a service has at most one: that field becomes the box (its
+ * Why: decisions 042, 071 and 085: an `imei` service whose supplier's main box is not an IMEI gets that box as its first, main-input
+ * field; since decision 085 it stays an `imei` service in its own group (the adoption no longer makes it a `server` service). Since decision 071 every IMEI service has a main-input field (its IMEI), and a service has at most one: that field becomes the box (its
  * key and id stay, so the answers of older orders stored under the key show under the box's label) instead of a second flagged field being
  * inserted. Everything else is what {@link mainInputField} makes (Name, label, text type, no options, pattern, `required`), the Name
  * checked against the service's other fields only (` 2`, ` 3`, ... on a clash). A service without a main-input field gets the box as a
@@ -212,6 +213,32 @@ export function adoptedBox(
   return flagged === undefined
     ? { field, replaces: null }
     : { field: { ...field, key: flagged.key }, replaces: flagged.key };
+}
+
+/** A service field as {@link awaitsSupplierBox} reads it. */
+export interface BoxCandidateField {
+  /** The field's Name (decision 065). */
+  readonly supplierKey: string;
+  readonly fieldType: string;
+  readonly isMainInput: boolean;
+}
+
+/**
+ * Tells whether an IMEI service whose supplier has a main box of its own still waits for the supplier sync to adopt that box.
+ *
+ * Why: decision 085: the adoption keeps the service's type and group, so the type no longer tells an adopted service from one that waits
+ * (until then the adoption made it a `server` service and a second sync found nothing). A service waits when it has no main-input field,
+ * or when its main-input field is the IMEI field of decision 071: of type `imei`, or Named IMEI in any letter case. The box the adoption
+ * writes is a text field Named after the box, never IMEI (`supplierMainInput` refuses a box named only IMEI), so a second sync finds
+ * nothing to adopt, and a box staff edited later (its label, its pattern, a type other than `imei`) stays as they saved it.
+ *
+ * @param fields the service's fields
+ * @returns true when the adoption should write the box
+ */
+export function awaitsSupplierBox(fields: readonly BoxCandidateField[]): boolean {
+  const flagged = fields.find((field) => field.isMainInput);
+  if (flagged === undefined) return true;
+  return flagged.fieldType === 'imei' || fieldNameKey(flagged.supplierKey) === fieldNameKey(IMEI_FIELD_NAME);
 }
 
 /** The texts a supplier writes for a flag that is set (trimmed, lower-case): a Dhru Fusion site writes `"on"` for a checkbox. */
@@ -347,9 +374,10 @@ export interface ImportShape {
 /**
  * Says what a supplier service becomes in our catalog.
  *
- * Why: decision 042: our `imei` type means a real 15-digit IMEI everywhere, so an IMEI service whose main box asks for something else
- * (`CUSTOM`, read by {@link supplierMainInput}) becomes a `server` service whose first field is that box, followed by the fields of
- * `Requires.Custom`. Every reader of the catalog type of a supplier service (the import, the preview, the quick add) asks this.
+ * Why: decision 085 (superseding decision 042's conversion): a supplier service keeps its supplier's kind, so an IMEI service whose main
+ * box asks for something else (`CUSTOM`, read by {@link supplierMainInput}: a serial number, an ECID) stays an `imei` service whose first
+ * field is that box ({@link mainInputField}: the main input, judged by its own field type, never as a 15-digit IMEI), followed by the
+ * fields of `Requires.Custom`. Every reader of the catalog type of a supplier service (the import, the preview, the quick add) asks this.
  * A `server`, `remote` or `file` supplier service is never changed by `CUSTOM`. Decision 065: a service that stays `imei` takes the
  * first field whose Name is IMEI in any letter case as its main input ({@link imeiNamedFieldIndex}): it is the IMEI itself, so no form
  * draws a second IMEI box for it and its value is never sent in CUSTOMFIELD; decision 073 makes it of type `imei` when the supplier's type
@@ -391,7 +419,8 @@ export function importShape(row: {
     keys: new Set(others.map((other) => other.key)),
     names: new Set(others.map((other) => fieldNameKey(other.supplierKey))),
   });
-  return { type: 'server', fields: [field, ...others.map((other, index) => ({ ...other, sort: index + 1 }))] };
+  // Decision 085: the supplier's kind is kept; the box is the IMEI service's main input in place of an IMEI.
+  return { type, fields: [field, ...others.map((other, index) => ({ ...other, sort: index + 1 }))] };
 }
 
 /** A service an import would create, as the category choice reads it: the supplier service's name and the type it becomes ({@link importShape}). */

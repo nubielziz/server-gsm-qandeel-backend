@@ -3,7 +3,6 @@
 export { BRAND_KINDS, type BrandKind, type DetectedBrand, detectBrand, toolFromGroup } from './brand';
 export { type CountrySource, type DetectedGeo, detectCountries, detectGeo } from './carrier-country';
 export {
-  HARD_NAMING_FLAGS,
   NAMING_FLAGS,
   NAMING_RULES_VERSION,
   type NamingFlag,

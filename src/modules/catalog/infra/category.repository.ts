@@ -1,5 +1,6 @@
 // Drizzle queries of the service category routes on `service_categories`, with the live service count of each category, the
-// service counts the delete and type-change guards need, and the category-scope pricing rules that go with a category.
+// service counts the delete and type-change guards need, and the category-scope pricing rules that go with a category (or, in the move of
+// decision 085, to another one).
 import { and, asc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
 import type { ParsedListQuery } from '../../../common/contract';
 import { type DbExecutor, type ListColumns, listOrderBy, listWhere } from '../../../infra/db';
@@ -306,6 +307,110 @@ export async function writeCategoryPositions(
     where target.id = changed.id and target.sort is distinct from changed.sort
     returning target.id`);
   return result.rows.map((row) => Number(row.id)).sort((a, b) => a - b);
+}
+
+/** A category-scope pricing rule as the move of decision 085 weighs it: its id, its switch and the end of its window. */
+export interface CategoryRuleKey {
+  readonly id: number;
+  readonly isActive: boolean;
+  /** The end of the rule's window, or `null` for no end. */
+  readonly endsAt: Date | null;
+}
+
+/**
+ * Reads the pricing rules that apply to one category, locked `FOR UPDATE`, in id order.
+ *
+ * Why: decision 085 (review): the move of services back to their supplier's kind weighs the rules of the `server` group and of the `imei`
+ * group before it moves anything, and carries the old group's rules along; the rows are locked so a staff edit of one of them waits for
+ * the move (the caller holds the category row, which a new rule of the category takes first).
+ *
+ * Side effects: row locks until the end of the transaction.
+ *
+ * @param db the transaction
+ * @param categoryId the category
+ * @returns the rules' ids, switches and window ends
+ */
+export function lockCategoryRules(db: DbExecutor, categoryId: number): Promise<CategoryRuleKey[]> {
+  return db
+    .select({ id: pricingRules.id, isActive: pricingRules.isActive, endsAt: pricingRules.endsAt })
+    .from(pricingRules)
+    .where(and(eq(pricingRules.scope, 'category'), eq(pricingRules.targetId, categoryId)))
+    .orderBy(asc(pricingRules.id))
+    .for('update');
+}
+
+/**
+ * Points every category-scope pricing rule of one category at another category.
+ *
+ * Why: decision 085 (review): the rules of a `server` group the move empties go with its services to their `imei` group, so the merchant
+ * prices of the moved services stay as they were.
+ *
+ * Side effects: updates `pricing_rules` (`target_id`; `updated_at` by the column's own update hook).
+ *
+ * @param db the transaction (both categories and the rules are locked)
+ * @param fromCategoryId the category the rules apply to now
+ * @param toCategoryId the category they apply to afterwards
+ * @returns the ids of the moved rules, in ascending order
+ */
+export async function retargetCategoryRules(
+  db: DbExecutor,
+  fromCategoryId: number,
+  toCategoryId: number,
+): Promise<number[]> {
+  const rows = await db
+    .update(pricingRules)
+    .set({ targetId: toCategoryId })
+    .where(and(eq(pricingRules.scope, 'category'), eq(pricingRules.targetId, fromCategoryId)))
+    .returning({ id: pricingRules.id });
+  return rows.map((row) => row.id).sort((a, b) => a - b);
+}
+
+/**
+ * Copies every category-scope pricing rule of one category onto another category.
+ *
+ * Why: decision 085 (second review): a `server` group that keeps other services keeps its rules, and the services moved out of it into
+ * an `imei` group with no live service and no rule that can apply get copies, so their merchant prices stay as they were. The copies are
+ * inserted one by one in id order: the resolver's last tie-break is the id, so the copies keep the order of the originals.
+ *
+ * Side effects: inserts `pricing_rules` rows.
+ *
+ * @param db the transaction (both categories and the rules are locked)
+ * @param fromCategoryId the category whose rules are copied
+ * @param toCategoryId the category the copies apply to
+ * @returns the ids of the new rules, in the order of the originals
+ */
+export async function copyCategoryRules(
+  db: DbExecutor,
+  fromCategoryId: number,
+  toCategoryId: number,
+): Promise<number[]> {
+  const rules = await db
+    .select()
+    .from(pricingRules)
+    .where(and(eq(pricingRules.scope, 'category'), eq(pricingRules.targetId, fromCategoryId)))
+    .orderBy(asc(pricingRules.id));
+  const made: number[] = [];
+  for (const rule of rules) {
+    const [row] = await db
+      .insert(pricingRules)
+      .values({
+        scope: 'category',
+        targetId: toCategoryId,
+        groupId: rule.groupId,
+        kind: rule.kind,
+        percent: rule.percent,
+        fixed: rule.fixed,
+        rounding: rule.rounding,
+        minProfit: rule.minProfit,
+        priority: rule.priority,
+        isActive: rule.isActive,
+        startsAt: rule.startsAt,
+        endsAt: rule.endsAt,
+      })
+      .returning({ id: pricingRules.id });
+    made.push(row!.id);
+  }
+  return made;
 }
 
 /**

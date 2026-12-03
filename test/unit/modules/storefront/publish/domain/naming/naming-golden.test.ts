@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isSlug } from '@src/modules/storefront/domain/slug';
 import {
-  HARD_NAMING_FLAGS,
+  NAMING_FLAGS,
   type NamedService,
   assignSlugs,
   cleanTitle,
@@ -123,12 +123,15 @@ describe('the shop naming on the 1157 real supplier names (plan section 8.2)', (
     expect(dirty).toEqual([]);
   });
 
-  it('sends at most 60 rows to blocked or review by the name alone (59 on this list)', () => {
-    const waiting = count(
-      (row) => row.title === '' || row.title.length > 200 || row.flags.some((flag) => HARD_NAMING_FLAGS.has(flag)),
+  it('flags at most 60 rows a person may want to read by the name alone (59 on this list); since decision 085 none is held', () => {
+    // The five flags that held a row until decision 085 (information only now), an empty title (it falls back to the service's name)
+    // and a title over 200 characters (published whole).
+    const oldHolds: ReadonlySet<string> = new Set(NAMING_FLAGS.slice(0, 5));
+    const flagged = count(
+      (row) => row.title === '' || row.title.length > 200 || row.flags.some((flag) => oldHolds.has(flag)),
     );
-    expect(waiting).toBeLessThanOrEqual(60);
-    expect(waiting).toBe(59);
+    expect(flagged).toBeLessThanOrEqual(60);
+    expect(flagged).toBe(59);
   });
 
   it('changes no title when a clean title is cleaned again', () => {

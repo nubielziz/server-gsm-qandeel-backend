@@ -1,22 +1,28 @@
 // The bulk publish through the real queues (feature 31, plan 31 section 6): the outbox relay hands `supplier.quick_add_done` to its processor,
 // and the job chain goes on by itself to the shop; the event migration 0046 writes reaches the pass over the category names. Real Postgres
-// and Redis (a private BullMQ prefix), real workers; the waits are polls for the effect.
+// and Redis (a private BullMQ prefix), real workers; the waits are polls for the effect. Migration 0079 (decision 085) reaches the move of
+// services back to their supplier's kind and the retry of the removed publish holds the same way.
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { asc, eq, sql } from 'drizzle-orm';
+import { asc, eq, inArray, sql } from 'drizzle-orm';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { schema as s } from '@src/infra/db';
 import { QueueWorkersModule, QueuesService } from '@src/infra/queues';
 import { RedisService } from '@src/infra/redis';
-import { CATEGORY_NAMES_CLEAN_EVENT, CategoryNameCleanupModule } from '@src/modules/catalog';
+import {
+  CATEGORY_NAMES_CLEAN_EVENT,
+  CategoryNameCleanupModule,
+  SERVICE_KINDS_RESTORE_EVENT,
+  ServiceKindRestoreModule,
+} from '@src/modules/catalog';
 import { OutboxRelayModule } from '@src/modules/platform';
-import { PublishWorkerModule } from '@src/modules/storefront';
+import { PUBLISH_HOLDS_RETRY_EVENT, PublishHoldsRetryModule, PublishWorkerModule } from '@src/modules/storefront';
 import { QuickAddRunner } from '@src/modules/suppliers';
 import { QUICK_ADD_DONE_EVENT } from '@src/modules/suppliers/application/quick-add-outbox';
 import { type AdminApi, adminWith } from '../../support/admin-api';
 import { type TestApp, createTestApp } from '../../support/app';
 import { clearIdentityCaches } from '../../support/auth';
-import { insertCategory } from '../../support/catalog';
+import { insertCategory, insertService } from '../../support/catalog';
 import { closeTestDb, resetDb, testDb } from '../../support/db';
 import { insertUsd } from '../../support/fixtures';
 import { eventually } from '../../support/infra';
@@ -32,7 +38,14 @@ let staff: AdminApi;
 
 beforeAll(async () => {
   t = await createTestApp({
-    imports: [QueueWorkersModule, OutboxRelayModule, PublishWorkerModule, CategoryNameCleanupModule],
+    imports: [
+      QueueWorkersModule,
+      OutboxRelayModule,
+      PublishWorkerModule,
+      CategoryNameCleanupModule,
+      ServiceKindRestoreModule,
+      PublishHoldsRetryModule,
+    ],
     env: { BULL_PREFIX: prefix },
   });
   ({ db } = await testDb());
@@ -123,5 +136,77 @@ describe('the bulk publish through the real queues', () => {
     const audits = await db.select().from(s.auditLogs).where(eq(s.auditLogs.action, 'edited category'));
     expect(audits).toHaveLength(2);
     expect(audits.every((row) => row.actorType === 'system')).toBe(true);
+  });
+
+  it('runs the two passes of decision 085 from the events migration 0079 writes', async () => {
+    const [supplier] = await db
+      .insert(s.suppliers)
+      .values({ name: 'Kind Source', driver: 'dhru', baseUrl: 'https://supplier.example', paramFormat: 'dhru_xml' })
+      .returning({ id: s.suppliers.id });
+    const serverGroup = await insertCategory(db, { name: 'Kind Reports', type: 'server' });
+    // A service the old rule converted: its IMEI supplier service describes a main box that is not an IMEI, and the service has that box
+    // as its main-input field (the move takes nothing else, decision 085).
+    const serviceId = await insertService(db, serverGroup, { type: 'server', name: 'Kind report' });
+    await db.insert(s.serviceFields).values({
+      serviceId,
+      key: 'serial_number',
+      label: 'Serial Number',
+      supplierKey: 'Serial Number',
+      required: true,
+      isMainInput: true,
+      regex: '^.{1,12}$',
+    });
+    const [remote] = await db
+      .insert(s.supplierServices)
+      .values({
+        supplierId: supplier!.id,
+        remoteId: 'k1',
+        type: 'IMEI',
+        name: 'Kind report',
+        credit: '1.0000',
+        raw: {
+          CUSTOM: {
+            allow: '1',
+            bulk: '0',
+            customname: 'Serial Number',
+            custominfo: '',
+            customlen: '12',
+            maxlength: '12',
+          },
+        },
+      })
+      .returning({ id: s.supplierServices.id });
+    await db.insert(s.serviceSupplierLinks).values({ serviceId, supplierServiceId: remote!.id, priority: 1 });
+    const migration = readFileSync(
+      join(import.meta.dir, '../../../drizzle/0079_supplier_kind_and_publish_retry.sql'),
+      'utf8',
+    );
+
+    for (const statement of migration.split('--> statement-breakpoint')) await db.execute(sql.raw(statement));
+
+    const events = await db
+      .select({ type: s.outboxEvents.type })
+      .from(s.outboxEvents)
+      .where(inArray(s.outboxEvents.type, [SERVICE_KINDS_RESTORE_EVENT, PUBLISH_HOLDS_RETRY_EVENT]));
+    expect(events.map((event) => event.type).sort()).toEqual(
+      [PUBLISH_HOLDS_RETRY_EVENT, SERVICE_KINDS_RESTORE_EVENT].sort(),
+    );
+    const moved = await eventually(async () => {
+      const [row] = await db.select().from(s.services).where(eq(s.services.id, serviceId));
+      return row?.type === 'imei' ? row : undefined;
+    }, 30_000);
+    expect(moved.categoryId).not.toBe(serverGroup);
+    // Both jobs ran once and were recorded; the retry found nothing to hand over here.
+    const runs = await eventually(async () => {
+      const rows = await db
+        .select()
+        .from(s.jobRuns)
+        .where(inArray(s.jobRuns.job, ['service_kinds_restore', 'publish_holds_retry']));
+      return rows.filter((row) => row.status === 'succeeded').length === 2 ? rows : undefined;
+    }, 30_000);
+    expect(runs.map((row) => [row.job, row.trigger]).sort()).toEqual([
+      ['publish_holds_retry', 'event'],
+      ['service_kinds_restore', 'event'],
+    ]);
   });
 });

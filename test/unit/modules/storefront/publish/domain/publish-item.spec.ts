@@ -1,15 +1,17 @@
-// Unit tests of the publish row rules (feature 31, plan 31 section 8.1; decision 083): the shop price a row publishes at (`decidePrice`:
-// the typed price, else the cost, never a write), the state, flags and tick (`evaluateItem`: only a ready row is ticked), the reason a
-// row that is not published ends with (`leftOutReason`), the closed lists and the failure reason.
+// Unit tests of the publish row rules (feature 31, plan 31 section 8.1; decisions 083 and 085): the shop price a row publishes at
+// (`decidePrice`: the typed price, else the cost, never a write), the state, flags and tick (`evaluateItem`: only a ready row is ticked;
+// no naming hold and no title block since decision 085), the reason a row that is not published ends with (`leftOutReason`), the closed
+// lists and the failure reason.
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
 import { floorPrice } from '@src/modules/catalog';
 import { PUBLISH_BLOCK_REASONS } from '@src/modules/storefront/db/schema';
-import { HARD_NAMING_FLAGS, NAMING_FLAGS } from '@src/modules/storefront/publish/domain/naming';
+import { NAMING_FLAGS } from '@src/modules/storefront/publish/domain/naming';
 import {
   MAX_RESULT_DETAIL_LENGTH,
   PUBLISH_FLAGS,
   PUBLISH_RESULT_REASONS,
+  REMOVED_HOLD_REASONS,
   REVIEW_FLAGS,
   type PriceNow,
   type PriceShown,
@@ -131,23 +133,20 @@ const atCost = decidePrice(row(), now({ cost: '10' }));
 
 describe('evaluateItem', () => {
   it('judges every blocking reason in its order, the first that applies winning', () => {
-    const cases: Array<[Partial<PublishFacts>, string, Parameters<typeof evaluateItem>[0]['price'], string]> = [
-      [{ listed: true, serviceStatus: 'disabled' }, '', undefined, 'already_listed'],
-      [{ serviceStatus: 'disabled', categoryActive: false }, '', undefined, 'service_disabled'],
-      [{ categoryActive: false, categoryAllowedGroupIds: [1] }, '', undefined, 'category_inactive'],
-      [{ categoryAllowedGroupIds: [1], serviceType: 'file' }, '', undefined, 'b2b_only'],
-      [{ serviceType: 'file', supply: 'no_link' }, '', undefined, 'not_orderable'],
-      [{ supply: 'supplier_unavailable' }, '', undefined, 'supplier_unavailable'],
-      [{ supply: 'no_link' }, '', undefined, 'supplier_unavailable'],
-      [{ supply: 'out_of_stock' }, '', undefined, 'out_of_stock'],
-      [{}, '   ', undefined, 'title_missing'],
-      [{}, 'x'.repeat(201), undefined, 'title_too_long'],
-      [{}, 'Title', { kind: 'refuse', reason: 'price_missing', missing: 'no_cost', detail: null }, 'price_missing'],
+    const cases: Array<[Partial<PublishFacts>, Parameters<typeof evaluateItem>[0]['price'], string]> = [
+      [{ listed: true, serviceStatus: 'disabled' }, undefined, 'already_listed'],
+      [{ serviceStatus: 'disabled', categoryActive: false }, undefined, 'service_disabled'],
+      [{ categoryActive: false, categoryAllowedGroupIds: [1] }, undefined, 'category_inactive'],
+      [{ categoryAllowedGroupIds: [1], serviceType: 'file' }, undefined, 'b2b_only'],
+      [{ serviceType: 'file', supply: 'no_link' }, undefined, 'not_orderable'],
+      [{ supply: 'supplier_unavailable' }, undefined, 'supplier_unavailable'],
+      [{ supply: 'no_link' }, undefined, 'supplier_unavailable'],
+      [{ supply: 'out_of_stock' }, undefined, 'out_of_stock'],
+      [{}, { kind: 'refuse', reason: 'price_missing', missing: 'no_cost', detail: null }, 'price_missing'],
     ];
-    for (const [overrides, title, price, reason] of cases) {
+    for (const [overrides, price, reason] of cases) {
       const result = evaluateItem({
         facts: facts(overrides),
-        title,
         flags: [],
         ...(price === undefined ? {} : { price }),
       });
@@ -158,19 +157,17 @@ describe('evaluateItem', () => {
   });
 
   it('blocks an automatic stock service with no supplier and no code out_of_stock, and lets one with a code through (decision 069)', () => {
-    // `supplyStates` reads a stock service with an available code as `ok`, so the row is judged on the title and the price only.
-    expect(evaluateItem({ facts: facts({ supply: 'ok' }), title: 'T', flags: [] }).blockedReason).toBeNull();
-    const empty = evaluateItem({ facts: facts({ supply: 'out_of_stock' }), title: 'T', flags: [] });
+    // `supplyStates` reads a stock service with an available code as `ok`, so the row is judged on the price only.
+    expect(evaluateItem({ facts: facts({ supply: 'ok' }), flags: [] }).blockedReason).toBeNull();
+    const empty = evaluateItem({ facts: facts({ supply: 'out_of_stock' }), flags: [] });
     expect(empty).toMatchObject({ state: 'blocked', blockedReason: 'out_of_stock', included: false });
     // A manual stock service waits for staff when its stock runs out: never blocked for it.
     expect(
-      evaluateItem({ facts: facts({ fulfillment: 'manual', supply: 'out_of_stock' }), title: 'T', flags: [] })
-        .blockedReason,
+      evaluateItem({ facts: facts({ fulfillment: 'manual', supply: 'out_of_stock' }), flags: [] }).blockedReason,
     ).toBeNull();
     // The facts come first: a disabled service stays service_disabled.
     expect(
-      evaluateItem({ facts: facts({ serviceStatus: 'disabled', supply: 'out_of_stock' }), title: 'T', flags: [] })
-        .blockedReason,
+      evaluateItem({ facts: facts({ serviceStatus: 'disabled', supply: 'out_of_stock' }), flags: [] }).blockedReason,
     ).toBe('service_disabled');
   });
 
@@ -179,24 +176,30 @@ describe('evaluateItem', () => {
     expect(reasons.indexOf('out_of_stock')).toBe(reasons.indexOf('supplier_unavailable') + 1);
   });
 
-  it('lets a manual service without a supplier through, a 200 character title, and a B2B category that names the retail group', () => {
+  it('lets a manual service without a supplier through, and a B2B category that names the retail group', () => {
+    expect(evaluateItem({ facts: facts({ fulfillment: 'manual', supply: 'no_link' }), flags: [] }).blockedReason).toBe(
+      null,
+    );
+    expect(evaluateItem({ facts: facts({ categoryAllowedGroupIds: [1, 4] }), flags: [] }).blockedReason).toBe(null);
     expect(
-      evaluateItem({ facts: facts({ fulfillment: 'manual', supply: 'no_link' }), title: 'T', flags: [] }).blockedReason,
-    ).toBe(null);
-    expect(evaluateItem({ facts: facts(), title: 'x'.repeat(200), flags: [] }).blockedReason).toBe(null);
-    expect(
-      evaluateItem({ facts: facts({ categoryAllowedGroupIds: [1, 4] }), title: 'T', flags: [] }).blockedReason,
-    ).toBe(null);
-    expect(
-      evaluateItem({ facts: facts({ retailGroupId: null, categoryAllowedGroupIds: [1] }), title: 'T', flags: [] })
-        .blockedReason,
+      evaluateItem({ facts: facts({ retailGroupId: null, categoryAllowedGroupIds: [1] }), flags: [] }).blockedReason,
     ).toBe('b2b_only');
   });
 
-  it('puts a row with a hard flag in review and keeps a soft flag ready', () => {
+  it('publishes a row with each removed hold: ready, ticked, the flag kept as information (decision 085)', () => {
     for (const flag of ['title_long', 'duplicate_name', 'title_taken', 'quantity_text', 'multi_country']) {
-      expect(evaluateItem({ facts: facts(), title: 'T', flags: [flag], price: atCost }).state, flag).toBe('review');
+      expect(evaluateItem({ facts: facts(), flags: [flag], price: atCost }), flag).toEqual({
+        state: 'ready',
+        blockedReason: null,
+        flags: [flag as never],
+        included: true,
+      });
     }
+    // All five at once, too.
+    expect(evaluateItem({ facts: facts(), flags: [...REVIEW_FLAGS], price: atCost }).included).toBe(true);
+  });
+
+  it('keeps every other naming flag ready', () => {
     for (const flag of [
       'title_81_100',
       'title_lacks_brand',
@@ -207,42 +210,40 @@ describe('evaluateItem', () => {
       'country_from_group',
       'carrier_no_country',
     ]) {
-      expect(evaluateItem({ facts: facts(), title: 'T', flags: [flag], price: atCost }).state, flag).toBe('ready');
+      expect(evaluateItem({ facts: facts(), flags: [flag], price: atCost }).state, flag).toBe('ready');
     }
   });
 
   it('sets the price flags from the decision and drops stale ones, and leaves them alone without a decision', () => {
     // The flags of the retired rules go: a row at the cost has no price flag.
     expect(
-      evaluateItem({ facts: facts(), title: 'T', flags: ['no_brand', 'no_rule', 'price_at_floor'], price: atCost })
-        .flags,
+      evaluateItem({ facts: facts(), flags: ['no_brand', 'no_rule', 'price_at_floor'], price: atCost }).flags,
     ).toEqual(['no_brand']);
     const kept = decidePrice(row(), now({ cost: '10', stored: '20' }));
-    expect(evaluateItem({ facts: facts(), title: 'T', flags: ['price_at_floor'], price: kept })).toMatchObject({
+    expect(evaluateItem({ facts: facts(), flags: ['price_at_floor'], price: kept })).toMatchObject({
       state: 'ready',
       flags: ['price_kept'],
     });
     const noCost = decidePrice(row({ cost: m('0') }), now({ cost: '0' }));
-    expect(evaluateItem({ facts: facts(), title: 'T', flags: [], price: noCost })).toMatchObject({
+    expect(evaluateItem({ facts: facts(), flags: [], price: noCost })).toMatchObject({
       blockedReason: 'price_missing',
       flags: ['no_cost'],
     });
-    expect(evaluateItem({ facts: facts(), title: 'T', flags: ['price_kept', 'bogus'] }).flags).toEqual(['price_kept']);
+    expect(evaluateItem({ facts: facts(), flags: ['price_kept', 'bogus'] }).flags).toEqual(['price_kept']);
   });
 
   it('ticks only a ready row: nothing is fixed automatically (decision 083)', () => {
     const missing = { kind: 'refuse', reason: 'price_missing', missing: 'no_cost', detail: null } as const;
-    const ready = { facts: facts(), title: 'T', flags: [] as string[], price: atCost };
+    const ready = { facts: facts(), flags: [] as string[], price: atCost };
     expect(evaluateItem(ready).included).toBe(true);
-    expect(evaluateItem({ ...ready, flags: ['title_long'] }).included).toBe(false);
+    expect(evaluateItem({ ...ready, flags: ['title_long'] }).included).toBe(true);
     expect(evaluateItem({ ...ready, price: missing }).included).toBe(false);
     expect(evaluateItem({ ...ready, facts: facts({ supply: 'no_link' }) }).included).toBe(false);
   });
 
-  it('itemState follows the reason and the hard flags', () => {
-    expect(itemState('slug_taken', [])).toBe('blocked');
-    expect(itemState(null, ['multi_country'])).toBe('review');
-    expect(itemState(null, ['no_brand', 'price_kept'])).toBe('ready');
+  it('itemState follows the blocking reason alone: no new row is in review (decision 085)', () => {
+    expect(itemState('slug_taken')).toBe('blocked');
+    expect(itemState(null)).toBe('ready');
   });
 });
 
@@ -267,9 +268,21 @@ describe('the closed lists', () => {
     }
   });
 
-  it('REVIEW_FLAGS are the naming hard flags, in the order of PUBLISH_FLAGS', () => {
-    const hard: readonly string[] = PUBLISH_FLAGS.filter((flag) => HARD_NAMING_FLAGS.has(flag as never));
-    expect([...REVIEW_FLAGS] as string[]).toEqual([...hard]);
+  it('REVIEW_FLAGS are the five holds decision 085 removed, the first naming flags, in the order of PUBLISH_FLAGS', () => {
+    expect([...REVIEW_FLAGS] as string[]).toEqual([
+      'title_long',
+      'duplicate_name',
+      'title_taken',
+      'quantity_text',
+      'multi_country',
+    ]);
+    expect([...REVIEW_FLAGS] as string[]).toEqual(NAMING_FLAGS.slice(0, 5) as string[]);
+    expect(PUBLISH_FLAGS.slice(0, 5) as string[]).toEqual([...REVIEW_FLAGS]);
+  });
+
+  it('REMOVED_HOLD_REASONS are the five holds and the two title blocks, each a result reason (old rows keep them)', () => {
+    expect([...REMOVED_HOLD_REASONS] as string[]).toEqual([...REVIEW_FLAGS, 'title_missing', 'title_too_long']);
+    for (const reason of REMOVED_HOLD_REASONS) expect(PUBLISH_RESULT_REASONS as readonly string[]).toContain(reason);
   });
 });
 
@@ -281,7 +294,7 @@ describe('leftOutReason (decision 083: every row that is not published ends with
     expect(leftOutReason({ blockedReason: 'b2b_only', flags: [] })).toBe('b2b_only');
   });
 
-  it('else the first flag that needs a person, in the order of PUBLISH_FLAGS', () => {
+  it('else, on a row of a run prepared before decision 085, the first flag that held it, in the order of PUBLISH_FLAGS', () => {
     expect(leftOutReason({ blockedReason: null, flags: ['no_brand', 'multi_country', 'duplicate_name'] })).toBe(
       'duplicate_name',
     );

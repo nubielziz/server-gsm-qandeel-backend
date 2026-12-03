@@ -24,6 +24,17 @@ describe('slugFor', () => {
     expect(isSlug(slug)).toBe(true);
   });
 
+  it('keeps a 300 character title safe: a valid slug within 120 characters, also for one word without a hyphen (decision 085)', () => {
+    const title = `iCloud Bypass ${'iPhone 15 Pro Max '.repeat(17)}Done`;
+    expect(title.length).toBeGreaterThanOrEqual(300);
+    const slug = slugFor(title);
+    expect(slug.length).toBeLessThanOrEqual(SLUG_MAX_LENGTH);
+    expect(isSlug(slug)).toBe(true);
+    const word = slugFor('X'.repeat(300));
+    expect(word).toBe('x'.repeat(SLUG_MAX_LENGTH));
+    expect(nextFreeSlug(word, (candidate) => candidate === word)).toBe(`${'x'.repeat(SLUG_MAX_LENGTH - 2)}-2`);
+  });
+
   it('gives an empty base to a title without a Latin letter or digit', () => {
     expect(slugFor('')).toBe('');
     expect(slugFor('!!! ???')).toBe('');

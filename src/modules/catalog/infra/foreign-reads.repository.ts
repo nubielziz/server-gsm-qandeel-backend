@@ -1,7 +1,8 @@
 // Read-only lookups into tables other modules own, kept in this one file: the supplier chain of a service, whether anything
-// refers to a service, the title a service is published under, the merchants the price routes name, and the supplier, shop page and
-// publish facts of the Catalog page (decision 060). The catalog screens show who supplies a service, deleting a
-// service archives it when orders, supplier links, listings or other records refer to it (RESOLUTIONS catalog-3), a client
+// refers to a service, the title a service is published under, the merchants the price routes name, the supplier, shop page and
+// publish facts of the Catalog page (decision 060), and the server services decision 042 made of IMEI supplier services with a main box
+// of their own (decision 085, with a copy of the suppliers module's check of that box). The catalog screens show who supplies a
+// service, deleting a service archives it when orders, supplier links, listings or other records refer to it (RESOLUTIONS catalog-3), a client
 // price or a merchant's catalog needs the merchant's name and group, and the catalog list filters and flags services by their
 // supplier, their shop page and their last publish attempt.
 //
@@ -13,7 +14,7 @@
 // decision 060 over `service_supplier_links`, `service_listings` and `listing_publish_items` are built here and composed in
 // service-attention.sql.ts.
 // Replace the bodies with calls to their services; nothing outside this file knows.
-import { type SQL, eq, inArray, sql } from 'drizzle-orm';
+import { type SQL, and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { type DbExecutor, schema as s } from '../../../infra/db';
 import { type RankKind, rankKindOf } from '../../identity/ports/rank-kind';
 
@@ -297,7 +298,8 @@ const AUTOMATIC_RUN = sql`exists (select 1 from ${s.listingPublishRuns} r where 
  * The service's latest automatic publish attempt with a result did not publish it, whatever its result (`refused` or `skipped`).
  *
  * Why: decisions 060 and 083: one part of the reason `publish_failed` ("publish what you can and let the owner fix the error"): a row an
- * automatic run left out (with its blocking reason or the first flag that needs a person) is as much a failure as one it refused. A
+ * automatic run left out (with its blocking reason, or before decision 085 the first naming flag that held it) is as much a failure as one
+ * it refused. A
  * later `published` row clears it; rows never tried have no result, and rows of runs staff made by hand are not attempts, so neither
  * counts. The caller adds "the service has no listing".
  */
@@ -386,5 +388,111 @@ export async function latestPublishAttemptsOf(
         at: row.at instanceof Date ? row.at : new Date(row.at),
       },
     ]),
+  );
+}
+
+/**
+ * Names that only say IMEI, after lower-casing and dropping everything but letters and digits: a supplier's box named so takes a real IMEI.
+ * A copy of the suppliers module's `IMEI_NAMES` ({@link hasSupplierMainBox}).
+ */
+const IMEI_ONLY_NAMES: ReadonlySet<string> = new Set(['imei', 'imeino', 'imeinumber']);
+
+/** The longest label a service field takes: the suppliers module cuts a box's name to it before it judges the name. */
+const MAX_BOX_LABEL = 120;
+
+/** A member of a plain object, else `undefined`. */
+function ownMember(value: unknown, key: string): unknown {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.hasOwn(value, key)
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+/**
+ * Tells whether a supplier service's own entry describes a main box that is not an IMEI (Dhru's `CUSTOM`, a serial number, an ECID).
+ *
+ * Why: decision 085 (review): the one-time move takes back only the services decision 042's rule converted, and that rule converted an
+ * IMEI supplier service only when the suppliers module's `supplierMainInput(raw)` found such a box. The catalog cannot import the
+ * suppliers module (the suppliers module imports the catalog), so this is a copy of the part of that check that decides `null` or not:
+ * `CUSTOM` a plain object, `allow` on (`1`, `true` or the text `1`), `customname` text that is not empty once its spaces are
+ * collapsed and it is cut to 120 characters, and not a name that only says IMEI. The lengths it also reads never make the box `null`, so
+ * they are left out. A unit test holds the two together.
+ *
+ * @param raw the supplier's own entry of the service (`supplier_services.raw`)
+ * @returns true when `supplierMainInput(raw)` of the suppliers module is not `null`
+ */
+export function hasSupplierMainBox(raw: unknown): boolean {
+  const custom = ownMember(raw, 'CUSTOM');
+  if (typeof custom !== 'object' || custom === null || Array.isArray(custom)) return false;
+  const allow = ownMember(custom, 'allow');
+  const allowed = allow === 1 || allow === true || (typeof allow === 'string' && allow.trim() === '1');
+  if (!allowed) return false;
+  const name = ownMember(custom, 'customname');
+  if (typeof name !== 'string') return false;
+  const label = name.replace(/\s+/g, ' ').trim().slice(0, MAX_BOX_LABEL).trim();
+  return label !== '' && !IMEI_ONLY_NAMES.has(label.toLowerCase().replace(/[^a-z0-9]/g, ''));
+}
+
+/** A live `server` service that its suppliers sell as an IMEI service, and its group ({@link serverServicesOfImeiSuppliers}). */
+export interface KindRestoreCandidate {
+  readonly serviceId: number;
+  readonly categoryId: number;
+}
+
+/**
+ * Finds the live `server` services that decision 042's rule made of IMEI supplier services with a main box of their own.
+ *
+ * Why: decision 085 (the owner's order: "move the same type from the supplier"): decision 042's import and sync made an IMEI supplier service
+ * whose main box is not an IMEI a `server` service whose first field is that box; the one-time move takes those, and only those, back to
+ * `imei`. A service is taken when all of these hold: it has at least one supplier link (active or not); every link points at a supplier
+ * service whose type, trimmed and in any letter case, is `IMEI` (`importableType`'s reading); at least one of those supplier services
+ * describes a main box that is not an IMEI ({@link hasSupplierMainBox}, the check decision 042's rule converted on); and the service has a
+ * field flagged as the main input (the box the rule wrote). A service with no link, a link to a supplier service of another type, IMEI
+ * suppliers without such a box, or no main-input field is a staff choice or a mixed chain and stays as it is.
+ *
+ * Side effects: none (reads only, no lock). The supplier services' own entries of the candidates are read and judged in code.
+ *
+ * @param db the database or a transaction
+ * @param serviceIds when given, only these services (the re-read under the row locks)
+ * @returns the services and their groups, in id order
+ */
+export async function serverServicesOfImeiSuppliers(
+  db: DbExecutor,
+  serviceIds?: readonly number[],
+): Promise<KindRestoreCandidate[]> {
+  if (serviceIds !== undefined && serviceIds.length === 0) return [];
+  const rows = await db
+    .select({ serviceId: s.services.id, categoryId: s.services.categoryId })
+    .from(s.services)
+    .where(
+      and(
+        eq(s.services.type, 'server'),
+        isNull(s.services.archivedAt),
+        ...(serviceIds === undefined ? [] : [inArray(s.services.id, [...serviceIds])]),
+        sql`exists (select 1 from ${s.serviceFields} f where f.service_id = ${s.services.id} and f.is_main_input)`,
+        sql`exists (select 1 from ${s.serviceSupplierLinks} l where l.service_id = ${s.services.id})`,
+        sql`not exists (
+          select 1 from ${s.serviceSupplierLinks} l
+          join ${s.supplierServices} ss on ss.id = l.supplier_service_id
+          where l.service_id = ${s.services.id} and lower(btrim(ss.type, E' \\t\\r\\n')) <> 'imei')`,
+      ),
+    )
+    .orderBy(asc(s.services.id));
+  if (rows.length === 0) return [];
+  const entries = await db
+    .select({ serviceId: s.serviceSupplierLinks.serviceId, raw: s.supplierServices.raw })
+    .from(s.serviceSupplierLinks)
+    .innerJoin(s.supplierServices, eq(s.supplierServices.id, s.serviceSupplierLinks.supplierServiceId))
+    .where(
+      inArray(
+        s.serviceSupplierLinks.serviceId,
+        rows.map((row) => row.serviceId),
+      ),
+    );
+  const boxed = new Set(entries.filter((entry) => hasSupplierMainBox(entry.raw)).map((entry) => entry.serviceId));
+  // A live service always has a group (`services_category_check`); the guard only narrows the type.
+  return rows.flatMap((row) =>
+    row.categoryId === null || !boxed.has(row.serviceId)
+      ? []
+      : [{ serviceId: row.serviceId, categoryId: row.categoryId }],
   );
 }

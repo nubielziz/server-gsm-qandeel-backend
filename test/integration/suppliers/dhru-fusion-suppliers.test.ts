@@ -1,6 +1,7 @@
 // Feature 33 (decision 042), real Dhru Fusion suppliers: the parameters in the supplier's own form (the classic XML string, or base64 of
 // JSON), the wrong form refused with the order stopped for review and never sent twice, the supplier's own main box (`CUSTOM`) imported
-// as the first field of a server service and sent as `IMEI`, and the sync's adoption of the IMEI services made before. Since decision 065
+// as the first field, the main input, of an IMEI service (decision 085 keeps the supplier's kind) and sent as `IMEI`, and the sync's
+// adoption of the box on IMEI services whose main input is still an IMEI (decision 085: their type and group stay). Since decision 065
 // the main box is the field flagged `isMainInput` and every other field travels under its Name. Since decision 071 a plain IMEI service
 // is imported with the main-input field `IMEI` first (the supplier never lists the IMEI), and the adoption turns a main-input field the
 // service already has into the box. Real Postgres and Redis, the fake Dhru supplier; every service entry here is a made-up sample.
@@ -19,7 +20,6 @@ import { closeTestDb, resetDb, testDb } from '../../support/db';
 import { fundWallet } from '../../support/money';
 import { credentialsFor, dhruClient } from '../../support/machine-orders';
 import { IMEIS, type OrdersWorld, json, orderRow, ordersWorld, portalFor, walletOf } from '../../support/orders';
-import { catalogVersionOf } from '../../support/pricing';
 import {
   FakeDhruSupplier,
   type FakeService,
@@ -237,7 +237,7 @@ describe('the parameters in the form the supplier reads (decision 042)', () => {
 });
 
 describe("the supplier's main box (CUSTOM)", () => {
-  it('imports a CUSTOM service as a server service whose first field is the box, regex from the lengths, sent as IMEI', async () => {
+  it('imports a CUSTOM service as an imei service whose first field, its main input, is the box, regex from the lengths, sent as IMEI', async () => {
     fake.services = [ECID_SERVICE];
     const supplierId = await insertFakeSupplier(world.db, t.app.get(EncryptionService), fake);
     await sync.run(supplierId, { audit: false });
@@ -248,13 +248,13 @@ describe("the supplier's main box (CUSTOM)", () => {
     const preview = await staff.post(`/admin/suppliers/${supplierId}/import/preview`, {
       supplierServiceIds: synced.map((row) => row.id),
     });
-    // The preview tags the item with the type the import makes of it.
-    expect(preview.body.items[0]).toMatchObject({ name: 'Sample ECID report', type: 'SERVER', state: 'new' });
+    // The preview tags the item with the supplier's own type: the import keeps the supplier's kind (decision 085).
+    expect(preview.body.items[0]).toMatchObject({ name: 'Sample ECID report', type: 'IMEI', state: 'new' });
 
     const serviceId = (await importRemote(supplierId, ['9101'])).get('9101')!;
     const service = await serviceOf(serviceId);
-    expect(service.type).toBe('server');
-    expect(await categoryOf(service.categoryId!)).toMatchObject({ name: 'Sample device reports', type: 'server' });
+    expect(service.type).toBe('imei');
+    expect(await categoryOf(service.categoryId!)).toMatchObject({ name: 'Sample device reports', type: 'imei' });
     expect(
       (await fieldsOf(serviceId)).map((field) => [
         field.key,
@@ -298,7 +298,7 @@ describe("the supplier's main box (CUSTOM)", () => {
     );
   });
 
-  it('quick adds a CUSTOM service as a server service with the box first', async () => {
+  it('quick adds a CUSTOM service as an imei service with the box as its main input (decision 085)', async () => {
     fake.services = [SERIAL_SERVICE];
     const supplierId = await insertFakeSupplier(world.db, t.app.get(EncryptionService), fake);
     expect((await sync.run(supplierId, { audit: false })).ok).toBe(true);
@@ -314,8 +314,8 @@ describe("the supplier's main box (CUSTOM)", () => {
       .innerJoin(s.supplierServices, eq(s.supplierServices.id, s.serviceSupplierLinks.supplierServiceId))
       .where(eq(s.supplierServices.supplierId, supplierId));
     const service = await serviceOf(link!.serviceId);
-    expect(service.type).toBe('server');
-    expect(await categoryOf(service.categoryId!)).toMatchObject({ name: 'Sample serial tools', type: 'server' });
+    expect(service.type).toBe('imei');
+    expect(await categoryOf(service.categoryId!)).toMatchObject({ name: 'Sample serial tools', type: 'imei' });
     expect(
       (await fieldsOf(service.id)).map((field) => [field.key, field.supplierKey, field.isMainInput, field.regex]),
     ).toEqual([['serial_number', 'Serial Number', true, '^.{10,12}$']]);
@@ -530,7 +530,7 @@ describe('a field named IMEI on a service that stays an IMEI service (decision 0
 });
 
 describe("the sync adopts the supplier's main box on IMEI services made before", () => {
-  it('makes the service a server service with the box first, writes one audit row and counts it; a second sync adopts none', async () => {
+  it('puts the box first and keeps the type and the group (decision 085), writes one audit row and counts it; a second sync adopts none', async () => {
     const { db } = world;
     fake.services = [ECID_SERVICE, SERIAL_SERVICE];
     const supplierId = await insertFakeSupplier(db, t.app.get(EncryptionService), fake);
@@ -572,16 +572,20 @@ describe("the sync adopts the supplier's main box on IMEI services made before",
       .insert(s.serviceSupplierLinks)
       .values({ serviceId: otherType, supplierServiceId: ecidRemote, priority: 1 });
 
-    const versionBefore = await catalogVersionOf(t);
     const before = await serviceOf(adoptable);
     const outcome = await sync.run(supplierId, { audit: true });
     expect(outcome).toMatchObject({ ok: true, result: { adopted: 2 } });
 
+    // Decision 085: the service keeps its supplier's kind and its group; no server group is made.
     const after = await serviceOf(adoptable);
-    expect(after.type).toBe('server');
-    const category = await categoryOf(after.categoryId!);
-    expect(category).toMatchObject({ name: 'Legacy Reports', type: 'server', isActive: true, allowedGroupIds: [] });
-    expect(after.categoryId).not.toBe(oldCategory);
+    expect(after.type).toBe('imei');
+    expect(after.categoryId).toBe(oldCategory);
+    expect(
+      await db
+        .select()
+        .from(s.serviceCategories)
+        .where(and(eq(s.serviceCategories.type, 'server'), eq(s.serviceCategories.name, 'Legacy Reports'))),
+    ).toHaveLength(0);
     // Nothing else of the service changed.
     const kept = (row: typeof before) => ({
       name: row.name,
@@ -611,8 +615,8 @@ describe("the sync adopts the supplier's main box on IMEI services made before",
       ['model', 'Model', 'Model', false, 1, ''],
       ['ecid', 'Old ECID', 'Other', false, 2, ''],
     ]);
-    // The second service went into the same new server category.
-    expect(await serviceOf(second)).toMatchObject({ type: 'server', categoryId: after.categoryId });
+    // The second service stays in its group too.
+    expect(await serviceOf(second)).toMatchObject({ type: 'imei', categoryId: oldCategory });
     expect((await fieldsOf(second)).map((field) => field.key)).toEqual(['serial_number']);
 
     for (const id of [twoLinks, archived, otherType]) {
@@ -632,26 +636,26 @@ describe("the sync adopts the supplier's main box on IMEI services made before",
       actorType: 'system',
       entityId: adoptable,
       entityLabel: 'Old ECID report',
-      before: { type: 'imei', categoryId: oldCategory },
-      after: {
-        type: 'server',
-        categoryId: after.categoryId,
-        field: { key: 'ecid_2', name: 'ECID', label: 'ECID' },
-      },
+      before: { field: null },
+      after: { field: { key: 'ecid_2', name: 'ECID', label: 'ECID' } },
     });
+    expect(audits[0]!.after).not.toHaveProperty('type');
     const [synced] = await db
       .select()
       .from(s.auditLogs)
       .where(and(eq(s.auditLogs.entityType, 'supplier'), eq(s.auditLogs.entityId, supplierId)));
     expect(synced!.after).toMatchObject({ adopted: 2 });
 
+    // Fields only, like a staff save of the fields: no search event of the adoption (reason `service`).
     const searchEvents = await db
       .select()
       .from(s.outboxEvents)
       .where(eq(s.outboxEvents.type, 'catalog.services_changed'));
-    const changed = searchEvents.flatMap((event) => (event.payload as { serviceIds: number[] }).serviceIds);
-    expect(changed).toEqual(expect.arrayContaining([adoptable, second]));
-    expect(await catalogVersionOf(t)).not.toBe(versionBefore);
+    const changed = searchEvents
+      .filter((event) => (event.payload as { reason: string }).reason === 'service')
+      .flatMap((event) => (event.payload as { serviceIds: number[] }).serviceIds);
+    expect(changed).not.toContain(adoptable);
+    expect(changed).not.toContain(second);
 
     // An order of the adopted service sends the box as IMEI.
     await db.update(s.services).set({ status: 'active' }).where(eq(s.services.id, adoptable));
@@ -664,9 +668,16 @@ describe("the sync adopts the supplier's main box on IMEI services made before",
       CUSTOMFIELD: { Model: 'Sample Y' },
     });
 
+    // The type stays imei, so the field tells: a second sync finds the box there and adopts nothing.
     const again = await sync.run(supplierId, { audit: false });
     expect(again).toMatchObject({ ok: true, result: { adopted: 0 } });
     expect((await fieldsOf(adoptable)).map((field) => field.key)).toEqual(['ecid_2', 'model', 'ecid']);
+    expect(
+      await db
+        .select()
+        .from(s.auditLogs)
+        .where(and(eq(s.auditLogs.entityType, 'service'), eq(s.auditLogs.action, "adopted the supplier's input"))),
+    ).toHaveLength(2);
   });
 
   it('adopts nothing for a service whose supplier service has no main box', async () => {
@@ -852,35 +863,26 @@ describe('the adoption: categories, links and the guards of the shared rule', ()
   }
   const groupId = async () => (await world.db.select({ id: s.clientGroups.id }).from(s.clientGroups).limit(1))[0]!.id;
 
-  it("copies the old category's switch and groups into a category it creates for the move", async () => {
+  it('keeps the service in its own group, switch and groups untouched, and makes no server group (decision 085)', async () => {
     const group = await groupId();
-    const { supplierId, serviceId } = await oldService('Copied Reports', { isActive: false, allowedGroupIds: [group] });
+    const { supplierId, serviceId, categoryId } = await oldService('Kept Reports', {
+      isActive: false,
+      allowedGroupIds: [group],
+    });
+    const existing = await insertCategory(world.db, { name: 'kept reports', type: 'server' });
     expect(await sync.run(supplierId, { audit: false })).toMatchObject({ ok: true, result: { adopted: 1 } });
-    const moved = await serviceOf(serviceId);
-    expect(await categoryOf(moved.categoryId!)).toMatchObject({
-      name: 'Copied Reports',
-      type: 'server',
+    expect(await serviceOf(serviceId)).toMatchObject({ type: 'imei', categoryId });
+    expect(await categoryOf(categoryId)).toMatchObject({
+      name: 'Kept Reports',
+      type: 'imei',
       isActive: false,
       allowedGroupIds: [group],
     });
-  });
-
-  it('reuses a server category of the same name (any case) as it is, with its own switch and groups', async () => {
-    const group = await groupId();
-    const existing = await insertCategory(world.db, {
-      name: 'reused reports',
-      type: 'server',
-      isActive: false,
-      allowedGroupIds: [group],
-    });
-    const { supplierId, serviceId } = await oldService('Reused Reports');
-    expect(await sync.run(supplierId, { audit: false })).toMatchObject({ ok: true, result: { adopted: 1 } });
-    expect((await serviceOf(serviceId)).categoryId).toBe(existing);
-    expect(await categoryOf(existing)).toMatchObject({
-      name: 'reused reports',
-      isActive: false,
-      allowedGroupIds: [group],
-    });
+    // A server group of the same name stays empty.
+    expect(await world.db.select().from(s.services).where(eq(s.services.categoryId, existing))).toHaveLength(0);
+    expect((await fieldsOf(serviceId)).map((field) => [field.supplierKey, field.isMainInput])).toEqual([
+      ['ECID', true],
+    ]);
   });
 
   it('adopts a service with one active and one inactive link, and not one with two active links', async () => {
@@ -889,16 +891,19 @@ describe('the adoption: categories, links and the guards of the shared rule', ()
     const one = await oldService('Inactive Second Link');
     await linkService(db, one.serviceId, other, { remoteId: '7101', priority: 2, isActive: false });
     expect(await sync.run(one.supplierId, { audit: false })).toMatchObject({ ok: true, result: { adopted: 1 } });
-    expect((await serviceOf(one.serviceId)).type).toBe('server');
+    expect((await serviceOf(one.serviceId)).type).toBe('imei');
+    expect((await fieldsOf(one.serviceId)).map((field) => field.supplierKey)).toEqual(['ECID']);
 
     const two = await oldService('Active Second Link');
     await linkService(db, two.serviceId, other, { remoteId: '7102', priority: 2, isActive: true });
     expect(await sync.run(two.supplierId, { audit: false })).toMatchObject({ ok: true, result: { adopted: 0 } });
     expect((await serviceOf(two.serviceId)).type).toBe('imei');
+    expect(await fieldsOf(two.serviceId)).toHaveLength(0);
   });
 
   it('turns a main-input field the service already has into the box (decision 071): same id and key, the box first, one audit row', async () => {
     const { db } = world;
+    // Decision 085: the field still takes an IMEI (of type imei, or Named IMEI); a flagged field of another type is left to staff (below).
     for (const [category, key, supplierKey] of [
       ['Flagged Imei', 'imei', 'IMEI'],
       ['Flagged Other', 'device', 'Device'],
@@ -912,6 +917,7 @@ describe('the adoption: categories, links and the guards of the shared rule', ()
           key,
           label: supplierKey,
           supplierKey,
+          fieldType: 'imei',
           required: false,
           isMainInput: true,
           sort: 0,
@@ -921,7 +927,10 @@ describe('the adoption: categories, links and the guards of the shared rule', ()
       const before = await fieldsOf(flagged.serviceId);
       const boxId = before.find((field) => field.isMainInput)!.id;
       expect(await sync.run(flagged.supplierId, { audit: false })).toMatchObject({ ok: true, result: { adopted: 1 } });
-      expect((await serviceOf(flagged.serviceId)).type, category).toBe('server');
+      expect(await serviceOf(flagged.serviceId), category).toMatchObject({
+        type: 'imei',
+        categoryId: flagged.categoryId,
+      });
       const after = await fieldsOf(flagged.serviceId);
       expect(
         after.map((field) => [
@@ -952,13 +961,32 @@ describe('the adoption: categories, links and the guards of the shared rule', ()
         );
       expect(audit).toMatchObject({
         actorType: 'system',
-        before: { type: 'imei', categoryId: flagged.categoryId, field: { key, name: supplierKey, label: supplierKey } },
-        after: { type: 'server', field: { key, name: 'ECID', label: 'ECID' } },
+        before: { field: { key, name: supplierKey, label: supplierKey } },
+        after: { field: { key, name: 'ECID', label: 'ECID' } },
       });
       // A second sync adopts nothing and changes no field.
       expect(await sync.run(flagged.supplierId, { audit: false })).toMatchObject({ ok: true, result: { adopted: 0 } });
       expect(await fieldsOf(flagged.serviceId)).toEqual(after);
     }
+  });
+
+  it('leaves a main input staff made of another type (not an IMEI) as it is: no adoption, every sync (decision 085)', async () => {
+    const { db } = world;
+    const flagged = await oldService('Flagged By Staff');
+    await db.insert(s.serviceFields).values({
+      serviceId: flagged.serviceId,
+      key: 'serial',
+      label: 'Serial',
+      supplierKey: 'Serial',
+      fieldType: 'text',
+      required: true,
+      isMainInput: true,
+    });
+    const before = await fieldsOf(flagged.serviceId);
+    for (let round = 0; round < 2; round += 1) {
+      expect(await sync.run(flagged.supplierId, { audit: false })).toMatchObject({ ok: true, result: { adopted: 0 } });
+    }
+    expect(await fieldsOf(flagged.serviceId)).toEqual(before);
   });
 
   it('keeps the answer of an order placed before the adoption under the reused key: shown under the box label, dispatched as its IMEI', async () => {
@@ -990,9 +1018,9 @@ describe('the adoption: categories, links and the guards of the shared rule', ()
     expect(await dispatch.run(orderId, { lastAttempt: false })).toMatchObject({ status: 'sent' });
     expect(fake.callsOf('placeimeiorder')[0]!.parameters).toEqual({ ID: '9101', IMEI: IMEIS[2], QNT: 1 });
 
-    // An order placed after the adoption types the box into the same key and sends it as IMEI.
+    // An order placed after the adoption types the box into the same key and sends it as IMEI; the service is still imei (decision 085).
     const later = await placed({ serviceId: flagged.serviceId, inputs: { imei: 'ABCDEF0123456' } });
-    expect(await orderRow(world.db, later)).toMatchObject({ type: 'server', imei: 'ABCDEF0123456' });
+    expect(await orderRow(world.db, later)).toMatchObject({ type: 'imei', imei: 'ABCDEF0123456' });
     expect(await dispatch.run(later, { lastAttempt: false })).toMatchObject({ status: 'sent' });
     expect(fake.callsOf('placeimeiorder')[1]!.parameters).toEqual({ ID: '9101', IMEI: 'ABCDEF0123456', QNT: 1 });
   });
@@ -1028,7 +1056,7 @@ describe('the adoption: categories, links and the guards of the shared rule', ()
         regex: '^.{13,16}$',
       });
       const orderId = await placed({ serviceId: flagged.serviceId, inputs: { imei: 'ABCDEF0123456' } });
-      expect(await orderRow(world.db, orderId), category).toMatchObject({ type: 'server', imei: 'ABCDEF0123456' });
+      expect(await orderRow(world.db, orderId), category).toMatchObject({ type: 'imei', imei: 'ABCDEF0123456' });
     }
   });
 
@@ -1055,7 +1083,7 @@ describe('the adoption: categories, links and the guards of the shared rule', ()
       .insert(s.serviceFields)
       .values({ serviceId: named.serviceId, key: 'imei', label: 'Device', supplierKey: 'IMEI' });
     expect(await sync.run(named.supplierId, { audit: false })).toMatchObject({ ok: true, result: { adopted: 1 } });
-    expect((await serviceOf(named.serviceId)).type).toBe('server');
+    expect((await serviceOf(named.serviceId)).type).toBe('imei');
     expect(
       (await fieldsOf(named.serviceId)).map((field) => [field.key, field.supplierKey, field.isMainInput, field.sort]),
     ).toEqual([
@@ -1072,7 +1100,8 @@ describe('the adoption: categories, links and the guards of the shared rule', ()
       .set({ fieldMap: { device: 'Imei' } })
       .where(eq(s.serviceSupplierLinks.id, mapped.linkId));
     expect(await sync.run(mapped.supplierId, { audit: false })).toMatchObject({ ok: true, result: { adopted: 1 } });
-    expect((await serviceOf(mapped.serviceId)).type).toBe('server');
+    expect((await serviceOf(mapped.serviceId)).type).toBe('imei');
+    expect((await fieldsOf(mapped.serviceId)).find((field) => field.isMainInput)?.supplierKey).toBe('ECID');
   });
 
   it("gives the box another Name when its own is taken by another field in any letter case, and keeps the supplier's field named as before", async () => {
@@ -1113,7 +1142,8 @@ describe('the adoption: categories, links and the guards of the shared rule', ()
     expect((await serviceOf(serviceId)).type).toBe('imei');
 
     await db.update(s.serviceFields).set({ isMainInput: false }).where(eq(s.serviceFields.serviceId, serviceId));
-    expect(await adopt(box)).toMatchObject({ before: { type: 'imei' }, after: { type: 'server' } });
+    expect(await adopt(box)).toEqual({ serviceId, name: (await serviceOf(serviceId)).name, replaced: null });
+    expect((await serviceOf(serviceId)).type).toBe('imei');
     expect(
       (await fieldsOf(serviceId)).map((field) => [field.key, field.supplierKey, field.isMainInput, field.sort]),
     ).toEqual([
@@ -1276,7 +1306,7 @@ describe('the fields a supplier requires ("required": "on")', () => {
     await db.insert(s.serviceFields).values({ serviceId, key: 'model', label: 'Model', supplierKey: 'Model' });
     await linkService(db, serviceId, supplierId, { remoteId: '9101', credit: '3.0000' });
     expect(await sync.run(supplierId, { audit: false })).toMatchObject({ ok: true, result: { adopted: 1 } });
-    expect((await serviceOf(serviceId)).type).toBe('server');
+    expect((await serviceOf(serviceId)).type).toBe('imei');
     expect(await requiredOf(serviceId)).toEqual([
       ['ecid', true],
       ['model', true],

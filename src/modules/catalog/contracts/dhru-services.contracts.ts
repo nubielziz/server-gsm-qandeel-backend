@@ -1,5 +1,5 @@
 // Route contract of the Dhru action `imeiservicelist` (map domain B, stage 7, decision 026): the keys are the standard's (`LIST`,
-// `GROUPNAME`, `SERVICES`, `SERVICEID`, `Requires.*`).
+// `GROUPNAME`, `SERVICES`, `SERVICEID`, `Requires.*`, Dhru Fusion's `CUSTOM`).
 import { z } from 'zod';
 import { zMoney } from '../../../common/contract';
 import { defineDhruAction } from '../../../common/dhru';
@@ -17,6 +17,23 @@ const DhruCustomField = z.object({
   fieldoptions: z.string().describe('The choices of a dropdown, comma separated; `""` otherwise.'),
   required: z.union([z.literal(1), z.literal(0)]),
 });
+
+/** The main box of an IMEI service that asks for something other than an IMEI, as Dhru Fusion writes it. */
+const DhruMainBox = z
+  .object({
+    allow: z.literal('1').describe('`1`: the buyer types the box named `customname` instead of an IMEI.'),
+    bulk: z.literal('0').describe('`0`: one value per order.'),
+    customname: z.string().describe("The box's label (a serial number, an ECID)."),
+    custominfo: z.string().describe('Always `""`.'),
+    customlen: z.string().describe('The fewest characters, as digits, or `""` when the service gives no limit.'),
+    maxlength: z.string().describe('The most characters, as digits, or `""` when the service gives no limit.'),
+    isalpha: z.literal('0').describe('Always `0`.'),
+    regex: z.literal('').describe('Always `""`: the order checks the value itself.'),
+  })
+  .describe(
+    'The main box of an IMEI service whose main input is not an IMEI (decision 085). Its value is sent as `IMEI` in `placeimeiorder` ' +
+      'and stored as that input. Missing when the service takes an IMEI.',
+  );
 
 /** One service of the Dhru list. */
 const DhruService = z.object({
@@ -43,6 +60,7 @@ const DhruService = z.object({
   'Requires.SecRO': z.string(),
   'Requires.Reference': z.string(),
   'Requires.Custom': z.array(DhruCustomField),
+  CUSTOM: DhruMainBox.optional(),
 });
 
 const DHRU_EXAMPLE_SERVICE = {

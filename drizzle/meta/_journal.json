@@ -554,6 +554,13 @@
       "when": 1796217608961,
       "tag": "0078_retire_follow_notice",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1796238220723,
+      "tag": "0079_supplier_kind_and_publish_retry",
+      "breakpoints": true
     }
   ]
 }

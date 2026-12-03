@@ -358,10 +358,10 @@ export const syncSupplier = defineRoute({
     'SUPPLIER_TIMEOUT`. A paused supplier may sync; a disabled one is `409 SUPPLIER_DISABLED`. A supplier whose `accountinfo` reports ' +
     'another currency than its own is `409 SUPPLIER_UNAVAILABLE` and nothing is saved. The sync updates `supplier_services` ' +
     '(a changed credit sets `price_changed_at`; a service no longer listed becomes unavailable), recomputes the effective cost of every ' +
-    "linked service and moves the catalog price version. It also adopts the supplier's main box (decision 042): an IMEI service whose " +
-    'only active link points at a service of this supplier whose main box asks for something other than an IMEI (an ECID, a serial ' +
-    'number) becomes a server service with that box as its first field; a main-input field the service already has (its IMEI field, ' +
-    'decision 071) becomes the box, keeping its key. On every service whose only active link points at this ' +
+    "linked service and moves the catalog price version. It also adopts the supplier's main box (decisions 042 and 085): an IMEI " +
+    'service whose only active link points at a service of this supplier whose main box asks for something other than an IMEI (an ' +
+    'ECID, a serial number), and whose main input is still an IMEI, gets that box as its first, main-input field and keeps its type and ' +
+    'group; a main-input field the service already has (its IMEI field, decision 071) becomes the box, keeping its key. On every service whose only active link points at this ' +
     'supplier it also makes required the fields the supplier requires (a Dhru Fusion site writes `"required": "on"`) that were imported ' +
     'as optional; it never makes a field optional. `adopted` counts the services brought in line, each once. A service whose price cannot be ' +
     'read or is outside 0 to 1000000000 is left out (unavailable until the supplier lists it with a usable price); a balance outside ' +
@@ -384,7 +384,7 @@ export const syncSupplier = defineRoute({
         .int()
         .describe(
           'Services this sync brought in line with what their supplier asks for, each counted once: the main box adopted (an IMEI ' +
-            "service made a server service with the supplier's box first, decision 042), fields the supplier requires made " +
+            "service given the supplier's box as its main input, decision 085), fields the supplier requires made " +
             'required, or both; 0 when none.',
         ),
       balance: zSignedMoney,
@@ -532,8 +532,8 @@ export const previewImport = defineRoute({
           type: z
             .string()
             .describe(
-              "The supplier's type name as stored, or `SERVER` when the import makes the IMEI service a server service because its " +
-                'main box asks for something other than an IMEI (decision 042).',
+              "The supplier's type name as stored: the import keeps the supplier's kind (decision 085), so an IMEI service whose " +
+                'main box asks for something other than an IMEI stays an IMEI service.',
             ),
           state: z.enum(['new', 'matching', 'changed']),
           serviceId: zId.nullable(),
@@ -622,7 +622,8 @@ export const importServices = defineRoute({
     "when empty), automatic fulfilment, code `IMP-<id>` (`-2`, `-3` on a collision), the SLA read from the supplier's time text (the " +
     "setting `catalog.importDefaultSlaMinutes`, default 1440, when it cannot be read), the suggested price, the supplier's custom " +
     'fields (an IMEI service with no field named IMEI also gets the required text field `IMEI` first, flagged as its main input, so ' +
-    "the order forms take its IMEI: decision 071) and a link of priority 1. A changed item updates the linked service's cost and " +
+    'the order forms take its IMEI: decision 071; an IMEI service whose main box asks for something else, a serial number or an ECID, ' +
+    "stays an IMEI service and gets that box first as its main input instead: decision 085) and a link of priority 1. A changed item updates the linked service's cost and " +
     'recomputes its effective cost (price ' +
     'untouched). A supplier service whose only linked services are archived (deleted alone or with their group) is new again: a new ' +
     'service and link are made and the archived one keeps its link (decision 084). Ids of another supplier are ignored. `createdServiceIds` names the ' +

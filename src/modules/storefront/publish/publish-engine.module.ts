@@ -40,6 +40,14 @@ import { PublishOutboxRoutes } from './jobs/publish-outbox-routes';
     PublishPreparer,
     PublishRunner,
   ],
-  exports: [ListingPublisher, PublishDraftFacts, PublishFromQuickAdd, PublishOutbox, PublishPreparer, PublishRunner],
+  exports: [
+    AutomaticPublish,
+    ListingPublisher,
+    PublishDraftFacts,
+    PublishFromQuickAdd,
+    PublishOutbox,
+    PublishPreparer,
+    PublishRunner,
+  ],
 })
 export class PublishEngineModule {}

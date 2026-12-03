@@ -62,7 +62,7 @@ export const suggestedPrice = (cost: Money): Money => cost.add(suggestedProfit(c
  *
  * Why: orders-suppliers-10 and B213: a new item becomes a service with the `POST /admin/services` defaults, the category of its type and
  * group, the suggested price, the supplier's custom fields and the supplier's quantity rule, written at creation only. The type and the
- * fields are `importShape`'s: an IMEI service whose main box is not an IMEI is a `server` service with that box first (decision 042). The picker's
+ * fields are `importShape`'s: the supplier's kind (decision 085); an IMEI service whose main box is not an IMEI has that box first. The picker's
  * import and the quick add (both `active` or `disabled`) come here; the import may also name the category (decision 063).
  *
  * Side effects: inserts `service_categories` (when the group has none yet; never when a category name is given), `services`, `service_fields` and `service_supplier_links`
@@ -80,7 +80,7 @@ export async function createImportedService(
   args: ImportedServiceArgs,
 ): Promise<ImportedServiceResult> {
   const { row, cost, defaultSla, status, categoryName, importRunId = null } = args;
-  // An IMEI service whose main box is not an IMEI becomes a server service with that box first (decision 042).
+  // Decision 085: the supplier's kind is kept; an IMEI service whose main box is not an IMEI has that box as its first, main-input field.
   const { type, fields } = importShape(row);
   if (type === undefined)
     throw new Error(`The supplier service ${row.id} has a type that cannot be imported: ${row.type}.`);

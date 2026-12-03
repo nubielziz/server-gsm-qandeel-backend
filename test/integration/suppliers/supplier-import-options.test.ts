@@ -302,26 +302,26 @@ describe('POST /admin/suppliers/:id/import with categoryId', () => {
     expect((await serviceOf(pack)).service).toMatchObject({ categoryId: tools, status: 'disabled', type: 'server' });
   });
 
-  it('counts an IMEI service whose main box is not an IMEI as a server service (decision 042)', async () => {
+  it("counts an IMEI service whose main box is not an IMEI as an imei service: the supplier's kind (decision 085)", async () => {
     const supplierId = await newSupplier();
     const imeiCategory = await insertCategory(db, { name: 'Carriers', type: 'imei' });
     const serverCategory = await insertCategory(db, { name: 'Server tools', type: 'server' });
     const ecid = await remote(supplierId, { name: 'ECID check', raw: ECID_ENTRY });
     const before = await counts(supplierId);
-    const refused = await staff.post(importUrl(supplierId), { supplierServiceIds: [ecid], categoryId: imeiCategory });
+    const refused = await staff.post(importUrl(supplierId), { supplierServiceIds: [ecid], categoryId: serverCategory });
     expect(refused.status).toBe(422);
     expect(refused.body.errors[0]).toMatchObject({
       field: 'categoryId',
       code: 'kind_mismatch',
-      message: expect.stringContaining('"ECID check" (server)'),
+      message: expect.stringContaining('"ECID check" (imei)'),
     });
     expect(await counts(supplierId)).toEqual(before);
     const accepted = await staff.post(importUrl(supplierId), {
       supplierServiceIds: [ecid],
-      categoryId: serverCategory,
+      categoryId: imeiCategory,
     });
     expect(accepted.status).toBe(200);
-    expect((await serviceOf(ecid)).service).toMatchObject({ categoryId: serverCategory, type: 'server' });
+    expect((await serviceOf(ecid)).service).toMatchObject({ categoryId: imeiCategory, type: 'imei' });
   });
 
   it('refuses a category of another type with the names of the supplier services that do not fit, and imports nothing', async () => {
@@ -341,7 +341,8 @@ describe('POST /admin/suppliers/:id/import with categoryId', () => {
     const message: string = res.body.errors[0].message;
     expect(message).toContain('"Carriers" holds imei services only');
     expect(message).toContain('"Server pack" (server)');
-    expect(message).toContain('"ECID check" (server)');
+    // Decision 085: an IMEI service with its own main box stays imei, so it fits the imei category.
+    expect(message).not.toContain('ECID check');
     expect(message).not.toContain('Telstra Australia');
     // One transaction: no service, no category (not even the groups'), no link, no audit row.
     expect(await counts(supplierId)).toEqual(before);

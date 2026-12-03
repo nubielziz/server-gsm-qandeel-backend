@@ -4,6 +4,22 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**Services keep their supplier's kind; the shop publishes without the naming holds (2026-12-03, decision 085).** The owner's order. The import (preview, import, Quick add) keeps the supplier's type: an IMEI service with
+a `CUSTOM` box stays `imei` with the box as its main input (text, never a 15-digit IMEI check); the sync's adoption only puts the box first
+(type, group, search and price version untouched; it adopts while the main input is still an IMEI: `awaitsSupplierBox`). Migration
+`0079_supplier_kind_and_publish_retry` writes two outbox events, worker only: `service_kinds_restore` (catalog: live `server` services whose
+links all point at IMEI supplier services go back to `imei`, into the `imei` group of the same name, made with the old switch and ranks; an
+emptied `server` group is deleted; no merchant price changes: the old group's category rules go along, moved or copied, or the group is
+left as it is with an audit row, `categoryRuleMove`; audited, idempotent, `job_runs`) and `publish_holds_retry` (storefront: one
+automatic run of the live, active, unlisted services whose latest automatic attempt ended with a removed reason). Publish: the five naming
+holds are information, `title_too_long` and `title_missing` gone (a title is published whole; an empty one falls back to the service's
+name, then the supplier service's name; the address to the supplier name's slug, else `service-<id>`). **Checks:** two Opus reviews (the second found the rule merge of the first fix round changed prices;
+fixed on 2026-12-03); typecheck, lint, format, English, db:check and the contract/routes/OpenAPI/coverage checks locally; before the last
+fix the unit suite (4030), catalog (469), suppliers (294), orders (298) and storefront integration and the bulk-publish e2e passed; the
+tests of the last fix run on GitHub (the owner's order). Production on 2026-12-03: 8 services in 3 groups, no pricing rule at all.
+**Release:** backend only; the jobs run in the worker after
+the deploy.
+
 **A deleted service can be added again from its supplier (2026-12-02, decision 084).** The owner's report: after deleting a group, the Suppliers
 page's +Add Group showed nothing to add for it (amrr-unlocker, 1,644 archived services). Only a live linked service now counts as imported
 (service-groups counts, Quick add candidates, the import preview and import, the supplier services list); re-adding makes a new service and

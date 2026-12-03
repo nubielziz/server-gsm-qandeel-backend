@@ -175,8 +175,8 @@ export const startQuickAdd = defineRoute({
     'answers `409 SUPPLIER_DISABLED` (a paused one is accepted). A scope with no candidate answers `422` on `scope` with code ' +
     '`nothing_to_add` and creates no run. A run whose services start `active` puts what it creates on the shop when it ends (decision ' +
     '083): the services are handed to one automatic publish run, which publishes the ones that are ready, switched on, at their cost ' +
-    "until staff type a price; every other one gets the reason it waits for a person (the service's `publishFailure` and the attention " +
-    'reason `publish_failed`). A `publish` key is accepted and ignored, and needs no `storefront:publish`; the run no longer answers a ' +
+    "until staff type a price; every other one gets its blocking reason (the service's `publishFailure` and the attention " +
+    'reason `publish_failed`; decision 085: no naming rule holds a service back). A `publish` key is accepted and ignored, and needs no `storefront:publish`; the run no longer answers a ' +
     '`publish` key (the console stopped reading it). Writes the audit row `started quick add from`; the worker writes `quick added ' +
     'services from` when the run ends (with `publish: listed` when it handed active services to the shop).',
   tags: ['suppliers'],

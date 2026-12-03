@@ -41,3 +41,10 @@ export { SEARCH_SCHEDULERS, SearchWorkerModule } from './search/search-worker.mo
 // hand-overs) and the worker's processors. No route: staff no longer run the bulk publish by hand.
 export { PublishEngineModule } from './publish/publish-engine.module';
 export { PublishWorkerModule } from './publish/publish-worker.module';
+export {
+  PUBLISH_HOLDS_RETRY_EVENT,
+  PUBLISH_HOLDS_RETRY_JOB,
+  PublishHoldsRetry,
+} from './publish/application/publish-holds-retry';
+export type { PublishHoldsRetryResult } from './publish/application/publish-holds-retry';
+export { PublishHoldsRetryModule } from './publish/jobs/publish-holds-retry.module';

@@ -1,6 +1,6 @@
 // End-to-end walk of the owner's story for feature 31 (plan 31 section 8.3), as decision 083 tells it: a supplier with real service names (the
 // fixture of `test/fixtures/publish`), Quick add with no shop price rule and no publish click, the shop list and the search rule holding what
-// was published at its cost, the ones that need a person left out with their reason, a sync that raises a cost and the shop price that moves
+// was published at its cost, nothing held back by a naming rule (decision 085), a sync that raises a cost and the shop price that moves
 // with it (nothing is written), and the one Active switch that takes a service off the shop and puts it back. The steps share one story, so
 // the tests of this file run in order and keep their state in the variables below.
 import { readFileSync } from 'node:fs';
@@ -29,6 +29,7 @@ import { insertUsd } from '../support/fixtures';
 import { freshClientIp } from '../support/pipeline-routes';
 import { insertDemoGroups } from '../support/pricing';
 import { deleteBullKeys, testBullPrefix } from '../support/queues';
+import { insertService } from '../support/catalog';
 import { FakeDhruSupplier, SupplierTestModule, insertFakeSupplier } from '../support/suppliers';
 
 interface FixtureRow {
@@ -181,7 +182,7 @@ describe('the owner story of the automatic publish: from a supplier list to the 
     });
   });
 
-  it('step 4: the ready services are on the shop at their cost; the ones that need a person are left out with their reason', async () => {
+  it('step 4: the ready services are on the shop at their cost; only a blocking reason leaves one out (decision 085)', async () => {
     expect(await t.app.get(PublishRunner, { strict: false }).run(publishRunId)).toBe('succeeded');
 
     const [run] = await db.select().from(s.listingPublishRuns).where(eq(s.listingPublishRuns.id, publishRunId));
@@ -195,14 +196,16 @@ describe('the owner story of the automatic publish: from a supplier list to the 
     expect(listings.every((listing) => listing.isListed)).toBe(true);
     published = listings.map((listing) => ({ serviceId: listing.serviceId, slug: listing.slug }));
 
-    // The rows left out say why (decision 083: the blocking reason, else the first flag that needs a person), and none is on the shop.
+    // The rows left out say why (decision 083: the blocking reason), and none is on the shop. Decision 085: no naming flag holds a row,
+    // so no row waits in review.
     const items = await db.select().from(s.listingPublishItems).where(eq(s.listingPublishItems.runId, publishRunId));
+    expect(items.some((item) => item.state === 'review')).toBe(false);
     const leftOut = items.filter((item) => item.result === 'skipped');
     expect(leftOut.length).toBe(run!.skippedCount);
-    expect(leftOut.every((item) => item.state === 'review' || item.state === 'blocked')).toBe(true);
+    expect(leftOut.every((item) => item.state === 'blocked')).toBe(true);
     for (const item of leftOut) {
-      if (item.state === 'blocked') expect(item.resultReason).toBe(item.blockedReason);
-      else expect(REVIEW_FLAGS as readonly (string | null)[]).toContain(item.resultReason);
+      expect(item.resultReason).toBe(item.blockedReason);
+      expect(REVIEW_FLAGS as readonly (string | null)[]).not.toContain(item.resultReason);
     }
     expect(leftOut.some((item) => published.some((row) => row.serviceId === item.serviceId))).toBe(false);
 
@@ -283,14 +286,17 @@ describe('the owner story of the automatic publish: from a supplier list to the 
     expect(await db.select().from(s.serviceGroupPrices)).toHaveLength(0);
   });
 
-  it('step 8: a service left out goes into an automatic run of its own when it is switched on again', async () => {
-    const [left] = await db
-      .select({ serviceId: s.listingPublishItems.serviceId })
-      .from(s.listingPublishItems)
-      .where(and(eq(s.listingPublishItems.runId, publishRunId), eq(s.listingPublishItems.result, 'skipped')));
-    expect(left).toBeDefined();
-    expect((await staff.patch(`/admin/services/${left!.serviceId}`, { status: 'disabled' })).status).toBe(200);
-    expect((await staff.patch(`/admin/services/${left!.serviceId}`, { status: 'active' })).status).toBe(200);
+  it('step 8: a service with no shop page goes into an automatic run of its own when it is switched on again', async () => {
+    // Decision 085: no row of the story is left out any more, so the service without a page is one staff made by hand in a story group.
+    const [story] = await db
+      .select({ categoryId: s.services.categoryId, type: s.services.type })
+      .from(s.services)
+      .where(eq(s.services.id, published[0]!.serviceId));
+    const left = {
+      serviceId: await insertService(db, story!.categoryId!, { name: 'Made by hand', type: story!.type }),
+    };
+    expect((await staff.patch(`/admin/services/${left.serviceId}`, { status: 'disabled' })).status).toBe(200);
+    expect((await staff.patch(`/admin/services/${left.serviceId}`, { status: 'active' })).status).toBe(200);
 
     const runs = await db.select().from(s.listingPublishRuns).orderBy(asc(s.listingPublishRuns.id));
     expect(runs).toHaveLength(2);
@@ -299,7 +305,7 @@ describe('the owner story of the automatic publish: from a supplier list to the 
       source: 'console',
       auto: true,
       listed: true,
-      scope: { kind: 'services', serviceIds: [left!.serviceId] },
+      scope: { kind: 'services', serviceIds: [left.serviceId] },
       requestedBy: staff.staffId,
     });
   });

@@ -231,7 +231,8 @@ No migration, no queue or cache key change.
   service is split between two categories), **then by the cleaned name** (`cleanGroupName` in `domain/category-name.ts`: entities
   decoded; control and invisible characters, direction marks, emoji, decoration and Arabic script runs removed; spaces collapsed;
   separators at either end dropped; nothing left gives `Imported`), and only then creates the category, under the cleaned name. The
-  picker's import goes through the same lookup, and the adoption below keeps its exact-name lookup. `categoriesForGroups(db, [{ type, group }])`
+  picker's import goes through the same lookup (`findCategoryOfName` and `categoryOfName` of `application/category-of-name.ts`, which the move
+  of decision 085 shares). `categoriesForGroups(db, [{ type, group }])`
   makes the same two lookups without writing (one read, Postgres's own `lower()`): the preview of a supplier import names with it the
   category each new service goes into, or the cleaned name the import makes one under (`id` `null`; decision 063). The categories that already exist
   get their clean names from `CategoryNameCleanup` (see "Jobs and schedules"), which leaves a name another category of the type holds.
@@ -242,18 +243,19 @@ No migration, no queue or cache key change.
   in the service ignoring letter case by the suppliers module), the hidden key the suppliers module made from that Name, and
   `isMainInput` (set on the box, or on the IMEI field of a plain IMEI service: decision 071); `create` stores them as given.
   `ServiceImporter.adoptMainInput(tx, { serviceId, field, replaces })` is the supplier
-  sync's adoption of an IMEI service made before the decision whose supplier's main box is not an IMEI: under the service's row lock it
-  re-checks the service (live, `imei`, its main-input field the one `replaces` names, or none when `replaces` is omitted, the box's key and
-  Name held by no other field ignoring letter case, so the unique indexes are never hit; else it answers `null` and writes nothing), moves it
-  to type `server` and the `server` category of the same name (an existing one, found ignoring case, is reused as it is with its own
-  switch and groups; only a category created for the move copies the old one's switch and groups; locked `FOR SHARE` as a staff edit locks it), puts the field first, flagged as the main input (the others keep their keys and their order behind it; decision 071: with `replaces` the main-input field the service has becomes the box in full, keeping only its id and key: Name, label, type `text`, no options, pattern and `required` are the box's, `makeFirstFieldRow`) and,
-  like `PATCH /admin/services/:id`, writes `catalog.services_changed` (reason `service`). Price, cost, status, quantities, SLA, links
-  and listing stay. The caller moves the catalog price version after the commit and writes the audit row (`adopted the supplier's
+  sync's adoption of the main box on an IMEI service whose supplier's main box is not an IMEI and whose main input is still an IMEI: under
+  the service's row lock it re-checks the service (live, `imei`, its main-input field the one `replaces` names, or none when `replaces` is
+  omitted, the box's key and Name held by no other field ignoring letter case, so the unique indexes are never hit; else it answers `null`
+  and writes nothing) and puts the field first, flagged as the main input (the others keep their keys and their order behind it; decision
+  071: with `replaces` the main-input field the service has becomes the box in full, keeping only its id and key: Name, label, type
+  `text`, no options, pattern and `required` are the box's, `makeFirstFieldRow`). Decision 085: the type, the group, price, cost, status,
+  quantities, SLA, links and listing stay; like a staff save of the fields it writes nothing for the search index and moves no price
+  version. The caller writes the audit row (`adopted the supplier's
   input`). `ServiceImporter.requireFields(tx, { serviceId, keys })` (feature 33, second review round) is the sync's repair of the
   fields a supplier requires that the import made optional: under the service's row lock it sets only `required` on those of the keys
   that are optional (nothing else of a field changes, a field is never made optional) and answers the keys it changed; like a staff save
   of the fields (`PUT /admin/services/:id/fields`) it writes nothing for the shop or the search index; the caller writes the audit row.
-  `ServiceImporter` now injects `CatalogSignals` (the supplier engine module provides both for the worker).
+  `ServiceImporter` injects nothing since decision 085 (the supplier engine module provides it for the worker).
 - **Price protection** (user rule 9, MISMATCHES B117): `ListedPrices.record(db, clientId, entries, at)` remembers the last price
   listed to a merchant (table `listed_prices`, written only when the price changes); the three portal routes call it, and so do
   7a's list (`imeiservicelist`; API key calls, no browser check). The portal's list and show reads carry
@@ -378,6 +380,17 @@ Feature 41 (decision 051) adds the one-time review of the stored field patterns:
 `FIELD_PATTERNS_REVIEW_EVENT`, `FIELD_PATTERNS_REVIEW_JOB` and `FIELD_PATTERN_CLEARED_AUDIT_ACTION`. The pattern checker itself is shared
 code (`src/common/field-pattern.ts`), not a catalog export.
 
+Decision 085 adds the one-time move of services back to their supplier's kind: `ServiceKindRestore` (`run()` answers a
+`ServiceKindRestoreResult`, `{ moved, groupsMade, groupsDeleted, groupsHeld }`) with `ServiceKindRestoreModule` and its processor (worker only),
+`SERVICE_KINDS_RESTORE_EVENT`, `SERVICE_KINDS_RESTORE_JOB`, `KIND_RESTORED_AUDIT_ACTION` and `KIND_RESTORE_HELD_AUDIT_ACTION`, and `supplierServiceNamesOf` for the publish
+runs. `AdoptedService` answers `{ serviceId, name, replaced }` (the adoption no longer moves a service). The move takes only what decision
+042's rule converted (`serverServicesOfImeiSuppliers` in the foreign reads, with `hasSupplierMainBox`, a copy of the suppliers module's
+check of a supplier's `CUSTOM` box: the catalog cannot import the suppliers module); it keeps the merchants who see a moved service
+(the `imei` group's switch and ranks, `domain/kind-restore.ts`'s `sameVisibility`) and their prices (`categoryRuleMove`: the old group's
+category rules go along, moved or copied, when the `imei` group has no live service and no rule that can apply; a group whose move
+would change a merchant price is left as it is, with an audit row). The Dhru list (`imeiservicelist`) describes an `imei` service's main box that is not an
+IMEI as Dhru Fusion's `CUSTOM` block (`MerchantApiCatalog`).
+
 ### The shop hand-over as a seam (decision 083)
 
 `ShopHandOver` (`ports/shop-hand-over.ts`, provided once by the global `CatalogModule`) is the slot through which the catalog and the
@@ -387,7 +400,8 @@ storefront's `AutomaticPublish` registers itself at boot (`register`, once); a c
 writer's transaction, after its service row locks, so the listing row is locked after the service row, as every listing writer does.
 
 The catalog's reads for the publish runs (`application/publish-sources.ts`): `supplyStates` and `serviceIdsOfImportRun` with
-`SCOPE_PAGE_SIZE`. Decision 083 removed the reads that served only the staff scopes (`liveServiceIds`, `serviceIdsOfCategory` and
+`SCOPE_PAGE_SIZE`, and `supplierServiceNamesOf` (decision 085: the name of a service's first supplier service, the title a publish row
+falls back to). Decision 083 removed the reads that served only the staff scopes (`liveServiceIds`, `serviceIdsOfCategory` and
 `serviceIdsOfSupplier` of that file, `categoryExists`, `supplierExists`, `importRunExists`).
 
 ### Ranks as a seam (decision 064)
@@ -511,8 +525,9 @@ Feature 29 (storefront search, decision 038): `CatalogSignals` (`application/cat
 (`{ serviceIds, reason }`, 1-50 ids per event, aggregate `services`; reason `service`, `price` or `stock`) and
 `catalog.category_changed` (`{ categoryId }`, aggregate `service_categories`) in the writer's own transaction: service create, edit,
 archive and delete, every group price set, an inventory import and void, the stock claim of an order placement,
-a category edit and delete, (one per category) a merchant group delete that removed the group from categories, and the supplier
-sync's adoption of a main box (feature 33: a type and category change, like a staff edit). Supplier imports (Quick add) write none:
+a category edit and delete, (one per category) a merchant group delete that removed the group from categories, and the one-time move
+of decision 085 (`service_kinds_restore`: a type and group change, like a staff edit; the supplier sync's adoption of a main box writes
+none since decision 085, it changes fields only). Supplier imports (Quick add) write none:
 imported services have no listing. The routes (queue `search-index`, job `search_sync`) are
 registered by the storefront's search module. `StorefrontServices` gained `pricedPage`, `pricedAmong`, `serviceIdsOfCategory` and
 `optionLabels` for the index.
@@ -539,6 +554,15 @@ regex = $2`, so a pattern a staff save changed meanwhile is left as saved), in o
 entity `service`, `before: { field, regex }`, `after: { field, regex: '' }`) and one warning line after the commit. No catalog price version move and no search signal (a staff
 save of the fields does neither). Idempotent: a cleared pattern is not read again. Not recorded in `job_runs`.
 
+`service_kinds_restore` (queue `maintenance`, processor `jobs/service-kind-restore.processor.ts`, module `ServiceKindRestoreModule` in the worker;
+decision 085): runs once, asked for by migration `0079_supplier_kind_and_publish_retry` through the outbox event `catalog.service_kinds_restore` (only the worker registers
+its route). `ServiceKindRestore` finds every live `server` service whose supplier links all point at supplier services of type IMEI (`serverServicesOfImeiSuppliers` in
+`infra/foreign-reads.repository.ts`) and moves them back to `imei`, one transaction per old group (the group `FOR UPDATE`, its services in id order, the `imei` group of the
+same name `FOR SHARE`, made when missing with the old group's switch and allowed ranks; type and group in one statement, `moveServicesToCategory`), with the
+`catalog.services_changed` event and an audit row by `system` per service (`moved back to its supplier's kind`). A `server` group the move left with no service row at all
+is deleted with its category pricing rules (`catalog.category_changed`, a `deleted category` audit row). The catalog price version moves once at the end. Idempotent: a
+moved service is `imei`. Recorded in `job_runs` (trigger `event`).
+
 `retail_price_follow` (feature 31) is gone with the shop price rules (decision 083); the worker retires its scheduler `retail_price_follow_hourly` at boot
 (`docs/queues.md`).
 
@@ -563,6 +587,9 @@ name order the merchant lists had; nothing is backfilled.
 retail group's price row of every service that had a `retail_price_follows` row (those services then sell at their cost), every row of `retail_price_follows` and
 `retail_price_changes`, and soft-deletes every `retail_price_rules` row (`deleted_at`, `is_active = false`). Typed shop prices are kept. Take a backup first: it
 deletes data the owner asked to delete.
+
+`drizzle/0079_supplier_kind_and_publish_retry.sql` (decision 085) writes two outbox events and nothing else: `catalog.service_kinds_restore`
+(the move above, `service_kinds_restore`) and the storefront's `storefront.publish_holds_retry`. The work runs in the worker after the deploy.
 
 ## Cache keys
 

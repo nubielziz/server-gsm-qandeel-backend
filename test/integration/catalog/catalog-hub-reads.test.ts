@@ -658,7 +658,6 @@ describe('shopBlocked against the publish rule', () => {
             retailGroupId: service.retailGroupId,
             supply: 'ok',
           },
-          title: 'A title',
           flags: [],
         });
         return [id, blockedReason];

@@ -1,6 +1,6 @@
 // The main input of an order (RESOLUTIONS orders-suppliers-2): the one value stored in `orders.imei` for every service type,
 // written by one helper that every placement path (portal, Dhru, store, admin) calls, the carry of a shop IMEI onto the
-// supplier's main box field after the service's type changed (decision 042), and the bridge that puts the `imei` an older caller sends
+// supplier's main box field after the service's type changed (decision 042, until decision 085), and the bridge that puts the `imei` an older caller sends
 // for an IMEI service onto its main-input field (decisions 070 and 073). Pure; no database.
 
 /** The part of a service field the helper needs. */
@@ -88,8 +88,9 @@ export interface CarryField {
 /**
  * Puts an IMEI typed for a service that is no longer an IMEI service under the field sent as the supplier's main box.
  *
- * Why: decision 042 (feature 33): the supplier sync can make an `imei` service a `server` service whose first field is the supplier's
- * main box (an ECID, a serial number). A shop checkout opened before that and paid after it carries the buyer's value as its IMEI; it
+ * Why: decision 042 (feature 33): until decision 085 the supplier sync made an `imei` service a `server` service whose first field is the
+ * supplier's main box (an ECID, a serial number); since decision 085 a service keeps its supplier's kind, and a staff edit can still
+ * change a type. A shop checkout opened before such a change and paid after it carries the buyer's value as its IMEI; it
  * must reach the order exactly as before the change: in that field (so `orders.imei` holds it through {@link mainInputOf}, staff see
  * it and the dispatch sends it as `IMEI`). Decision 065: the field is the first by form order that is flagged as the main input (the
  * flag the dispatcher reads too); a value the buyer gave that field wins.

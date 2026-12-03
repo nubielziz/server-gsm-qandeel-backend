@@ -318,6 +318,59 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "CUSTOM": {
+                                      "type": "object",
+                                      "properties": {
+                                        "allow": {
+                                          "type": "string",
+                                          "const": "1",
+                                          "description": "`1`: the buyer types the box named `customname` instead of an IMEI."
+                                        },
+                                        "bulk": {
+                                          "type": "string",
+                                          "const": "0",
+                                          "description": "`0`: one value per order."
+                                        },
+                                        "customname": {
+                                          "type": "string",
+                                          "description": "The box's label (a serial number, an ECID)."
+                                        },
+                                        "custominfo": {
+                                          "type": "string",
+                                          "description": "Always `\"\"`."
+                                        },
+                                        "customlen": {
+                                          "type": "string",
+                                          "description": "The fewest characters, as digits, or `\"\"` when the service gives no limit."
+                                        },
+                                        "maxlength": {
+                                          "type": "string",
+                                          "description": "The most characters, as digits, or `\"\"` when the service gives no limit."
+                                        },
+                                        "isalpha": {
+                                          "type": "string",
+                                          "const": "0",
+                                          "description": "Always `0`."
+                                        },
+                                        "regex": {
+                                          "type": "string",
+                                          "const": "",
+                                          "description": "Always `\"\"`: the order checks the value itself."
+                                        }
+                                      },
+                                      "required": [
+                                        "allow",
+                                        "bulk",
+                                        "customname",
+                                        "custominfo",
+                                        "customlen",
+                                        "maxlength",
+                                        "isalpha",
+                                        "regex"
+                                      ],
+                                      "additionalProperties": false,
+                                      "description": "The main box of an IMEI service whose main input is not an IMEI (decision 085). Its value is sent as `IMEI` in `placeimeiorder` and stored as that input. Missing when the service takes an IMEI."
                                     }
                                   },
                                   "required": [

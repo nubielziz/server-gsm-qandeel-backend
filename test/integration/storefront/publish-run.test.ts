@@ -192,15 +192,14 @@ const deadlock = () => Object.assign(new Error('deadlock detected'), { code: '40
 describe('PublishRunner: a run to its end', () => {
   it('publishes 250 rows in 5 chunks; the rows left out are skipped with their reason; the close counts the rows, audits once and bumps once', async () => {
     const w = await world();
-    const ids = await services(w, 253);
+    const ids = await services(w, 252);
     const bump = spyOn(t.app.get(CatalogPriceVersion, { strict: false }), 'bump');
     const run = await seedRun(
       t,
       [
         ...ids.slice(0, 250),
-        { serviceId: ids[250]!, row: { state: 'review', included: false, flags: ['title_long'] } },
-        { serviceId: ids[251]!, row: { state: 'ready', included: false } },
-        { serviceId: ids[252]!, row: { state: 'blocked', blockedReason: 'price_missing', included: false } },
+        { serviceId: ids[250]!, row: { state: 'ready', included: false } },
+        { serviceId: ids[251]!, row: { state: 'blocked', blockedReason: 'price_missing', included: false } },
       ],
       { requestedBy: admin.staffId },
     );
@@ -229,10 +228,9 @@ describe('PublishRunner: a run to its end', () => {
       expect(row.listingId).not.toBeNull();
       expect(row.finishedAt).toEqual(expect.any(Date));
     }
-    // Decision 083: a row in review ends with the first flag that needs a person, a blocked row with its reason; an unticked ready row
-    // (only an older run of the console screens holds one) with left_out.
+    // Decision 083: a blocked row ends with its reason; an unticked ready row (only an older run of the console screens holds one) with
+    // left_out. (A row only a hold decision 085 removed kept back is published: publish-holds-retry.test.ts.)
     expect(rows.slice(250).map((row) => [row.result, row.resultReason, row.listingId])).toEqual([
-      ['skipped', 'title_long', null],
       ['skipped', 'left_out', null],
       ['skipped', 'price_missing', null],
     ]);
@@ -243,7 +241,7 @@ describe('PublishRunner: a run to its end', () => {
       attempt: 1,
       error: null,
       publishedCount: 250,
-      skippedCount: 3,
+      skippedCount: 2,
       refusedCount: 0,
     });
     expect(closed.startedAt).toEqual(new Date(START));
@@ -259,9 +257,9 @@ describe('PublishRunner: a run to its end', () => {
       entityLabel: `Publish run #${run.id}`,
       after: {
         status: 'succeeded',
-        total: 253,
+        total: 252,
         published: 250,
-        skipped: 3,
+        skipped: 2,
         refused: 0,
         listed: true,
         requestedBy: admin.staffId,

@@ -1,5 +1,6 @@
 // Integration test of the field names in the Dhru service list (decision 065): `fieldname` is the field's Name and `description` its
-// label, and an IMEI service leaves its flagged main-input field out.
+// label, and an IMEI service leaves its flagged main-input field out; when that field is not an IMEI, the service says so in Dhru Fusion's
+// `CUSTOM` block (decision 085).
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { schema as s } from '@src/infra/db';
@@ -86,6 +87,56 @@ describe('imeiservicelist field names', () => {
     });
     const custom = await customOf(world.auto.serviceId, 'Carrier unlock');
     expect(custom.map((field) => field.fieldname)).toEqual(['IMEI 2']);
+  });
+
+  it("describes an IMEI service's main box that is not an IMEI as Dhru Fusion's CUSTOM, never with our pattern (decision 085)", async () => {
+    const { db } = await testDb();
+    await db.insert(s.serviceFields).values({
+      serviceId: world.auto.serviceId,
+      key: 'serial_number',
+      label: 'Serial  Number ',
+      supplierKey: 'Serial Number',
+      fieldType: 'serial',
+      isMainInput: true,
+      required: true,
+      // The pattern the supplier import builds from the box's lengths.
+      regex: '^.{12,12}$',
+      sort: 0,
+    });
+    const serviceOf = async (id: number, group: 'Carrier unlock' | 'Server credits') =>
+      (await dhru.call('imeiservicelist')).SUCCESS[0].LIST[group].SERVICES[String(id)];
+    const listed = await serviceOf(world.auto.serviceId, 'Carrier unlock');
+    expect(listed.CUSTOM).toEqual({
+      allow: '1',
+      bulk: '0',
+      customname: 'Serial Number',
+      custominfo: '',
+      customlen: '12',
+      maxlength: '12',
+      isalpha: '0',
+      regex: '',
+    });
+    // The box travels as IMEI, so it is still left out of Requires.Custom.
+    expect(listed['Requires.Custom']).toEqual([]);
+
+    const fieldOf = eq(s.serviceFields.serviceId, world.auto.serviceId);
+    // A pattern staff typed gives no lengths and is never sent.
+    await db.update(s.serviceFields).set({ regex: '^[A-Z0-9]{12}$', fieldType: 'text' }).where(fieldOf);
+    expect((await serviceOf(world.auto.serviceId, 'Carrier unlock')).CUSTOM).toMatchObject({
+      customname: 'Serial Number',
+      customlen: '',
+      maxlength: '',
+      regex: '',
+    });
+    // An IMEI box says nothing: a field of type imei or imei_bulk (a list of IMEIs), or one labelled only IMEI.
+    await db.update(s.serviceFields).set({ fieldType: 'imei' }).where(fieldOf);
+    expect((await serviceOf(world.auto.serviceId, 'Carrier unlock')).CUSTOM).toBeUndefined();
+    await db.update(s.serviceFields).set({ fieldType: 'imei_bulk' }).where(fieldOf);
+    expect((await serviceOf(world.auto.serviceId, 'Carrier unlock')).CUSTOM).toBeUndefined();
+    await db.update(s.serviceFields).set({ fieldType: 'text', label: 'IMEI No.' }).where(fieldOf);
+    expect((await serviceOf(world.auto.serviceId, 'Carrier unlock')).CUSTOM).toBeUndefined();
+    // A server service has no IMEI box to replace.
+    expect((await serviceOf(world.server.serviceId, 'Server credits')).CUSTOM).toBeUndefined();
   });
 
   it('keeps the main-input field of a server service, which has no IMEI box', async () => {

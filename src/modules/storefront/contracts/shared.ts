@@ -4,12 +4,24 @@
 import { z } from 'zod';
 
 /**
- * A title, trimmed, 1 to 200 characters.
+ * A title, trimmed, 1 to `max` characters (200 unless said otherwise).
  *
  * @param empty the message for an empty title
+ * @param max the most characters accepted
  * @returns the field schema
  */
-export const titleField = (empty: string) => z.string().trim().min(1, empty).max(200, 'Use at most 200 characters.');
+export const titleField = (empty: string, max = 200) =>
+  z.string().trim().min(1, empty).max(max, `Use at most ${max} characters.`);
+
+/**
+ * The longest title customers see on a listing.
+ *
+ * Why: decision 085: the automatic publish puts the whole title on the shop, whatever its length (the 200-character block is gone), so staff
+ * must be able to save a listing whose published title is longer. A title is a shop page's heading, not a text: 500 characters is far over
+ * the titles the naming makes (a service name staff type has at most 120 characters; the naming adds device and carrier words) and still a
+ * sane bound.
+ */
+export const LISTING_TITLE_MAX = 500;
 
 /** A slug as typed: trimmed; its form is checked by the use case (`chooseSlug`) so the answer can name the field. */
 export const SlugField = z.string().trim().max(120, 'Use at most 120 characters.');

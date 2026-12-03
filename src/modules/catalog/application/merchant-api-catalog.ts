@@ -64,6 +64,49 @@ const DHRU_TYPES: Readonly<Partial<Record<ServiceType, 'IMEI' | 'SERVER' | 'REMO
   remote: 'REMOTE',
 };
 
+/** Labels that only say IMEI, after lower-casing and dropping everything but letters and digits (the suppliers' reading of a box's name). */
+const IMEI_ONLY_LABELS: ReadonlySet<string> = new Set(['imei', 'imeino', 'imeinumber']);
+
+/** The pattern the supplier import builds from a supplier box's lengths (`^.{min,max}$`, decision 042): the lengths are read back from it. */
+const LENGTH_PATTERN = /^\^\.\{(\d{1,9}),(\d{1,9})\}\$$/;
+
+/** The Dhru Fusion `CUSTOM` block of a service: the main box a buyer types into instead of an IMEI. */
+type DhruMainBox = NonNullable<DhruList[string]['SERVICES'][string]['CUSTOM']>;
+
+/**
+ * Builds the Dhru Fusion `CUSTOM` block of an IMEI service whose main input is not an IMEI.
+ *
+ * Why: decision 085 (review): an `imei` service keeps its supplier's kind, and its main input may be a serial number or an ECID. The list
+ * leaves the main-input field out of `Requires.Custom` (it travels as `IMEI`), so without this block a Dhru Fusion client would draw an
+ * IMEI box and check an IMEI. The block is written the way a Dhru Fusion supplier writes it and the suppliers module reads it
+ * (`supplierMainInput`): `allow` on, `customname` the field's label, `customlen`/`maxlength` the lengths of the pattern the import
+ * built (`^.{min,max}$`), else `''`. Our own pattern is never sent (`regex` is `''`): the order path judges the value by the field.
+ * No block for a service of another type, without a main-input field, with one of type `imei` or `imei_bulk` (a list of IMEIs is still
+ * an IMEI box), or labelled only IMEI.
+ *
+ * @param service the service
+ * @param fields its custom fields
+ * @returns the block, or `undefined` when the service's main box is an IMEI
+ */
+function mainBoxOf(service: Service, fields: readonly ServiceField[]): DhruMainBox | undefined {
+  if (service.type !== 'imei') return undefined;
+  const box = fields.find((field) => field.isMainInput);
+  if (box === undefined || box.fieldType === 'imei' || box.fieldType === 'imei_bulk') return undefined;
+  const label = box.label.replace(/\s+/g, ' ').trim();
+  if (label === '' || IMEI_ONLY_LABELS.has(label.toLowerCase().replace(/[^a-z0-9]/g, ''))) return undefined;
+  const lengths = LENGTH_PATTERN.exec(box.regex.trim());
+  return {
+    allow: '1',
+    bulk: '0',
+    customname: label,
+    custominfo: '',
+    customlen: lengths?.[1] ?? '',
+    maxlength: lengths?.[2] ?? '',
+    isalpha: '0',
+    regex: '',
+  };
+}
+
 /**
  * Builds the `Requires.*` entries of one service for the Dhru list.
  *
@@ -143,6 +186,8 @@ export class MerchantApiCatalog implements OnModuleInit {
     const keyOfCategory = new Map<number, string>();
     for (const entry of entries) {
       const { service, category } = entry;
+      const serviceFields = fields.get(service.id) ?? [];
+      const box = mainBoxOf(service, serviceFields);
       let key = keyOfCategory.get(category.id);
       if (key === undefined) {
         // Two categories may share a name (one per service type): the group key stays unique.
@@ -161,7 +206,8 @@ export class MerchantApiCatalog implements OnModuleInit {
         QNTOPTIONS: service.qtyOptions.join(','),
         MINQNT: String(service.minQty),
         MAXQNT: String(service.maxQty),
-        ...requiresOf(service, fields.get(service.id) ?? []),
+        ...requiresOf(service, serviceFields),
+        ...(box === undefined ? {} : { CUSTOM: box }),
         // The `Requires.*` keys are built from a list of names; the gateway checks the whole entry against the contract's schema.
       } as DhruList[string]['SERVICES'][string];
     }

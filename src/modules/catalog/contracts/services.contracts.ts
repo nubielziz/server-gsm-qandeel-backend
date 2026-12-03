@@ -215,8 +215,9 @@ const ServiceDetailRow = ServiceRow.extend({
         .string()
         .describe(
           'Why the attempt did not publish the service (decision 083): a blocking reason such as `supplier_unavailable`, ' +
-            '`b2b_only` or `price_missing`, the first flag that needs a person such as `title_long` or `duplicate_name`, ' +
-            'or `service_gone` or `failed`.',
+            '`b2b_only` or `price_missing`, or `service_gone` or `failed`. An attempt before decision 085 may also name a ' +
+            'naming hold that decision removed (`title_long`, `duplicate_name`, `title_taken`, `quantity_text`, `multi_country`, ' +
+            '`title_missing`, `title_too_long`); the one-time retry of decision 085 tried those services again.',
         ),
       detail: z.string().nullable().describe('The words staff read about it; `null` when none.'),
       at: zIsoDateTime.describe('When the attempt finished.'),

@@ -120,14 +120,25 @@ describe('adoptable', () => {
     fields: [],
     ...over,
   });
-  const imeiField = { key: 'imei', supplierKey: 'IMEI', required: true, isMainInput: true };
+  const imeiField = { key: 'imei', supplierKey: 'IMEI', fieldType: 'imei', required: true, isMainInput: true };
 
   it('adopts an imei service whose supplier service has a main box, with or without a main-input field (decision 071)', () => {
     expect(adoptable(candidate({}))).toBe(true);
     expect(
-      adoptable(candidate({ fields: [{ key: 'model', supplierKey: 'Model', required: false, isMainInput: false }] })),
+      adoptable(
+        candidate({
+          fields: [{ key: 'model', supplierKey: 'Model', fieldType: 'text', required: false, isMainInput: false }],
+        }),
+      ),
     ).toBe(true);
     expect(adoptable(candidate({ fields: [imeiField] }))).toBe(true);
+  });
+
+  it('adopts nothing once the box is the main input: the type stays imei, so the field tells (decision 085)', () => {
+    const box = { key: 'imei', supplierKey: 'ECID', fieldType: 'text', required: true, isMainInput: true };
+    expect(adoptable(candidate({ fields: [box] }))).toBe(false);
+    // A box staff edited later (another Name or type) stays as they saved it.
+    expect(adoptable(candidate({ fields: [{ ...box, supplierKey: 'Hex ECID', fieldType: 'textarea' }] }))).toBe(false);
   });
 
   it('never adopts a service of another type, nor one whose supplier service has no main box or one named only IMEI', () => {

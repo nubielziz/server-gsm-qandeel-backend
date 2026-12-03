@@ -26,6 +26,7 @@ import {
   lockPendingItem,
   pendingItems,
   skipLeftOutItems,
+  tickRowsHeldByRemovedReasons,
   writeItemResult,
 } from '../infra/publish.repository';
 
@@ -168,7 +169,9 @@ export class PublishRunner {
   }
 
   /**
-   * Gives the rows nobody ticked their result: `skipped`, with their blocking reason or the first flag that needs a person (decision 083).
+   * Gives the rows nobody ticked their result: `skipped`, with their blocking reason, or on a row of a run prepared before decision 085 the
+   * first flag that held it (decision 083). Before that, the rows of such a run that only a reason decision 085 removed held are ticked, so
+   * they are published like the others (`tickRowsHeldByRemovedReasons`).
    *
    * The run row is held `FOR SHARE` while the rows are written: the guard of plan 31 section 6.2 step 2 as a lock.
    *
@@ -177,6 +180,7 @@ export class PublishRunner {
   private skipLeftOut(worker: RunWorker): Promise<boolean> {
     return this.db.runInTransaction(async ({ tx }) => {
       if ((await holdApply(tx, worker)) === undefined) return false;
+      await tickRowsHeldByRemovedReasons(tx, worker.runId);
       await skipLeftOutItems(tx, worker.runId, this.clock.now());
       return true;
     });

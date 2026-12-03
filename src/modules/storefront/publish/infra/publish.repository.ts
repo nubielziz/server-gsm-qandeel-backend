@@ -2,7 +2,8 @@
 // of an automatic run and of its rows, the claim and the guarded writes of the preparing worker, the claim of an apply and every write its
 // worker makes (each requires the number its claim returned), and the reads of the lost-work reconcile. Lock order, everywhere: the
 // service row, the run row, the item row, the listing rows. Decision 083 removed the staff routes, so nothing here edits, cancels,
-// resumes, copies or switches a run; the reconcile takes up or gives up automatic runs only.
+// resumes, copies or switches a run; the reconcile takes up or gives up automatic runs only. Decision 085 adds the read of the services its
+// one-time retry hands to a new automatic run.
 import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../../../infra/db';
 import {
@@ -14,9 +15,10 @@ import {
   type PublishRunStatus,
   listingPublishItems as items,
   listingPublishRuns as runs,
+  serviceListings,
 } from '../../db/schema';
 import type { DraftRow } from '../domain/publish-draft';
-import { REVIEW_FLAGS, RUN_STOPPED_DETAIL } from '../domain/publish-item';
+import { REMOVED_HOLD_REASONS, REVIEW_FLAGS, RUN_STOPPED_DETAIL } from '../domain/publish-item';
 
 /** A worker of a run: the run, and the number its claim returned. Every write of the worker requires both. */
 export interface RunWorker {
@@ -213,7 +215,93 @@ export async function closeApply(
 }
 
 /**
- * Gives every row that is left out its result: `skipped`, with its blocking reason, else the first flag that needs a person.
+ * Finds the services whose latest automatic publish attempt with a result ended with one of some reasons, that have no listing and that no
+ * automatic run is working on.
+ *
+ * Why: decision 085: the one-time retry of the reasons it removed. The latest attempt is read as the catalog's `publishFailure` reads it
+ * (rows of automatic runs only, with a result, newest `finished_at` first, then `updated_at`, then the row id), so the retry takes exactly
+ * the services whose failure names a removed reason; `left_out` rows of old staff runs (`auto` false) are not attempts. A service is never
+ * put in two live automatic runs at once, so one that a live automatic run holds is left out, and that run settles it under the new rules:
+ * a `preparing` run (the service in its scope, or a row without a result) is prepared by the new code; a `queued` or `running` run that
+ * the old code prepared is applied by the new code, whose apply ticks the rows only a removed reason held
+ * ({@link tickRowsHeldByRemovedReasons}), so it publishes them (or ends them with a reason that stays). A second delivery of the retry
+ * finds its own run among them and makes no second one. (Automatic runs are never `draft`: that status was the old console screens'.)
+ *
+ * Side effects: none (reads only, no lock).
+ *
+ * @param db the database or a transaction
+ * @param reasons the result reasons to look for
+ * @returns the service ids, in ascending order (the caller keeps the live, active ones)
+ */
+export async function servicesLastLeftOutFor(db: DbExecutor, reasons: readonly string[]): Promise<number[]> {
+  if (reasons.length === 0) return [];
+  // The reasons are a closed list of letters and underscores, so the array literal needs no escaping (as `skipLeftOutItems`).
+  const wanted = `{${reasons.join(',')}}`;
+  const result = await db.execute<{ service_id: string }>(sql`
+    select latest.service_id from (
+      select distinct on (i.service_id) i.service_id, i.result_reason
+      from ${items} i
+      join ${runs} r on r.id = i.run_id and r.auto
+      where i.result is not null
+      order by i.service_id, coalesce(i.finished_at, i.updated_at) desc, i.id desc
+    ) latest
+    where latest.result_reason = any(${wanted}::text[])
+      and not exists (select 1 from ${serviceListings} l where l.service_id = latest.service_id)
+      and not exists (
+        select 1 from ${items} p join ${runs} pr on pr.id = p.run_id
+        where p.service_id = latest.service_id and p.result is null and pr.auto
+          and pr.status in ('preparing', 'queued', 'running'))
+      and not exists (
+        select 1 from ${runs} pr
+        where pr.auto and pr.status = 'preparing' and pr.scope -> 'serviceIds' @> to_jsonb(latest.service_id))
+    order by latest.service_id`);
+  return result.rows.map((row) => Number(row.service_id));
+}
+
+/**
+ * Ticks the rows of an automatic run that only a reason decision 085 removed keeps off the shop, so the apply publishes them.
+ *
+ * Why: decision 085 (review): an automatic run the old code prepared may still be `queued` or `running` when the new code applies it. Its
+ * rows that a naming hold (`review`, one of `REVIEW_FLAGS`) or the title blocks `title_missing` and `title_too_long` left unticked would
+ * end `skipped` with a removed reason after the one-time retry has run, and nothing would try them again. They are ticked instead and go
+ * through the publisher like any row, which judges the service again under its lock (the facts, the price, the address; an empty title falls
+ * back to the service's name). A row is taken when the reason it would end with ({@link skipLeftOutItems}'s `leftOutReason`) is one of
+ * `REMOVED_HOLD_REASONS`; rows of runs staff made by hand (`auto` false) and rows staff unticked (`left_out`) stay as they are. The row
+ * becomes what the new preparation would have written: `ready`, no blocking reason, ticked (a `blocked` row cannot be ticked,
+ * `listing_publish_items_included_check`); its flags stay as information. New rows never match (the new preparation ticks every row no
+ * kept reason blocks), so a second claim repeats this harmlessly.
+ *
+ * Side effects: updates `listing_publish_items` (`state`, `blocked_reason`, `included`).
+ *
+ * @param tx the transaction, holding the run row ({@link holdApply})
+ * @param runId the run
+ * @returns how many rows it ticked
+ */
+export async function tickRowsHeldByRemovedReasons(tx: DbExecutor, runId: number): Promise<number> {
+  // Closed lists of letters, digits and underscores, so the array literals need no escaping (as `skipLeftOutItems`).
+  const reviewFlags = `{${REVIEW_FLAGS.join(',')}}`;
+  const removed = `{${REMOVED_HOLD_REASONS.join(',')}}`;
+  const firstReviewFlag = sql`(select h.flag from unnest(${reviewFlags}::text[]) with ordinality as h(flag, at)
+    where h.flag = any(${items.flags}) order by h.at limit 1)`;
+  const rows = await tx
+    .update(items)
+    .set({ state: 'ready', blockedReason: null, included: true })
+    .where(
+      and(
+        eq(items.runId, runId),
+        isNull(items.result),
+        eq(items.included, false),
+        sql`exists (select 1 from ${runs} r where r.id = ${runId} and r.auto)`,
+        sql`coalesce(${items.blockedReason}, ${firstReviewFlag}, 'left_out') = any(${removed}::text[])`,
+      ),
+    )
+    .returning({ id: items.id });
+  return rows.length;
+}
+
+/**
+ * Gives every row that is left out its result: `skipped`, with its blocking reason, else (a row of a run prepared before decision 085)
+ * the first flag that held it.
  *
  * Why: plan 31 section 6.2 step 2 and decision 083 ("publish what you can and let the owner fix the error"): a row that is not ticked is
  * not tried, and it ends with a result and a reason, which the service's `publishFailure` shows. The reason is `leftOutReason` of the

@@ -133,7 +133,7 @@ export class ListingPublisher {
    *
    * Why: the order of the steps is the lock order (the service, then the listing rows) and the blocking list of section 3.2: the
    * service is gone (`service_gone`); it has a listing (`skipped: already_listed`); the facts of now (`evaluateItem`: disabled, category
-   * off, B2B only, `file`, no usable supplier, the title); the price (`decidePrice`: only `price_missing`, a service with no typed shop
+   * off, B2B only, `file`, no usable supplier; decision 085: the title blocks nothing); the price (`decidePrice`: only `price_missing`, a service with no typed shop
    * price and no cost, decision 083); the address (a typed slug that is taken is `slug_taken`, a proposed one gets the next free
    * suffix). Only then the insert (in a savepoint, retried on a slug race), the switch, the signal and the audit row.
    *
@@ -170,7 +170,6 @@ export class ListingPublisher {
         retailGroupId: facts.retailGroupId,
         supply,
       },
-      title: input.title,
       flags: [],
     });
     if (judged.blockedReason === 'already_listed') return ALREADY_LISTED;
@@ -181,6 +180,11 @@ export class ListingPublisher {
     if (quote === undefined) return refused('service_gone');
     const decision = decidePrice(input.price, { cost: quote.cost, floor: quote.floor, typed: quote.retailPrice });
     if (decision.kind === 'refuse') return refused(decision.reason, PRICE_MISSING_DETAIL[decision.missing]);
+
+    // Decision 085: the title blocks nothing. A row of a run prepared before it may hold an empty title: it falls back to the service's
+    // name (the preparation gives new rows that fallback, and the supplier service's name after it, already).
+    const title = input.title.trim() !== '' ? input.title : service.name.replace(/\s+/g, ' ').trim();
+    if (title === '') return refused('title_missing', 'The service has no name to publish under. Give it a name.');
 
     // Step 8: the address.
     const tried = new Set<string>();
@@ -202,10 +206,11 @@ export class ListingPublisher {
     } else {
       // The proposed slug was taken since the preview: the next free one of the title's base (of the slug itself when the title
       // gives none).
-      base = slugFor(input.title);
+      base = slugFor(title);
       if (!isSlug(base)) base = input.slug;
-      if (!isSlug(base))
-        return refused('title_missing', 'No address can be made from the title. Type a title or an address.');
+      // Decision 085: no title blocks a row, so an address is always made: the last fallback of the preparation (`withNameFallback`), for
+      // a row of a run prepared before it whose title and address were empty.
+      if (!isSlug(base)) base = `service-${serviceId}`;
       slug = await freeSlug(base);
     }
 
@@ -215,7 +220,7 @@ export class ListingPublisher {
       const created = await createListingRow(tx, {
         serviceId,
         slug,
-        publicTitle: input.title,
+        publicTitle: title,
         brand: input.brand,
         carrier: input.carrier,
         country: input.country,
@@ -232,7 +237,7 @@ export class ListingPublisher {
         return refused('slug_taken', `No free address was found after ${MAX_SLUG_TRIES} tries. Try again.`);
       }
       tried.add(slug);
-      if (base === '') base = isSlug(slugFor(input.title)) ? slugFor(input.title) : slug;
+      if (base === '') base = isSlug(slugFor(title)) ? slugFor(title) : slug;
       slug = await freeSlug(base);
     }
 
@@ -260,7 +265,7 @@ export class ListingPublisher {
         runId: input.runId,
         requestedBy: input.requestedBy,
         slug,
-        publicTitle: input.title,
+        publicTitle: title,
         brand: input.brand,
         carrier: input.carrier,
         country: input.country,

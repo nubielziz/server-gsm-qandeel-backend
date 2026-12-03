@@ -27,6 +27,7 @@ import {
   walletOf,
   type OrdersWorld,
 } from '../../support/orders';
+import { clearApiKeyCaches, credentialsFor, dhruClient } from '../../support/machine-orders';
 import { FakeDhruSupplier, SupplierTestModule, insertFakeSupplier, linkService, logsOf } from '../../support/suppliers';
 
 const fake = new FakeDhruSupplier();
@@ -392,6 +393,51 @@ describe('what is sent', () => {
     });
     expect(call.parameters.IMEI).toBeUndefined();
     expect(await orderRow(db, orderId)).toMatchObject({ unitCost: '6.0000', totalCost: '12.0000' });
+  });
+});
+
+describe('an IMEI service whose main box is a serial number (decision 085)', () => {
+  it('takes the serial number a Dhru client sends as IMEI, stores it as the box, and sends it to the supplier as IMEI', async () => {
+    await freshRoute();
+    const { db } = world;
+    await db.insert(s.serviceFields).values({
+      serviceId,
+      key: 'serial_number',
+      label: 'Serial Number',
+      supplierKey: 'Serial Number',
+      fieldType: 'serial',
+      isMainInput: true,
+      required: true,
+      regex: '^.{12,12}$',
+      sort: 0,
+    });
+    await clearApiKeyCaches(t);
+    const dhru = dhruClient(t, await credentialsFor(t, db, world.merchant.id));
+    const [category] = await db
+      .select({ name: s.serviceCategories.name })
+      .from(s.serviceCategories)
+      .where(eq(s.serviceCategories.id, world.auto.categoryId));
+    const listed = (await dhru.call('imeiservicelist')).SUCCESS[0].LIST[category!.name].SERVICES[String(serviceId)];
+    expect(listed).toMatchObject({ SERVICETYPE: 'IMEI', CUSTOM: { allow: '1', customname: 'Serial Number' } });
+
+    // The value is judged by the box (a serial number of 12 characters), never as a 15-digit IMEI.
+    const refused = await dhru.call('placeimeiorder', { ID: serviceId, IMEI: 'AB-12' });
+    expect(refused.ERROR?.[0]?.MESSAGE).toBeString();
+    expect(refused.SUCCESS).toBeUndefined();
+
+    const serial = 'F2LXK0ABCD12';
+    const placed = await dhru.call('placeimeiorder', { ID: serviceId, IMEI: serial });
+    expect(placed.SUCCESS?.[0]).toMatchObject({ MESSAGE: 'Order received' });
+    const orderId = Number(placed.SUCCESS[0].REFERENCEID);
+    // The box's value is the order's main input, judged by the field (decision 073); the stored inputs keep only what the request sent,
+    // so the order never shows it twice.
+    expect(await orderRow(db, orderId)).toMatchObject({ source: 'dhru', type: 'imei', imei: serial, inputs: {} });
+
+    expect((await run(orderId)).status).toBe('sent');
+    const call = fake.callsOf('placeimeiorder')[0]!;
+    expect(call.parameters).toMatchObject({ ID: '4411', IMEI: serial });
+    // The box travels once, as IMEI, never again in CUSTOMFIELD.
+    expect(JSON.stringify(call.parameters.CUSTOMFIELD ?? {})).not.toContain(serial);
   });
 });
 

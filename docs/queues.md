@@ -308,8 +308,8 @@ Runs bulk imports (service lists, inventory codes) started by staff.
   which calls `QuickAddRunner.run(runId)`. Other bulk imports (service lists from files, inventory codes) are built by their features.
   `publish_prepare` and `publish_apply` (storefront module, feature 31, decisions 040 and 083): the automatic publish. `publish_prepare`
   prepares a new automatic run: it takes the services of the run's scope, names and evaluates every one and closes the run `queued`, with
-  the apply event; it writes only the run and its rows. `publish_apply` gives the rows nobody ticked (`review`, `blocked`) their result and
-  reason, then publishes the ticked rows of a queued run, one service per transaction, in chunks of 50. Event-driven: the outbox events
+  the apply event; it writes only the run and its rows. `publish_apply` gives the rows nobody ticked (`blocked`; `review` only on rows of runs prepared before
+  decision 085, which removed the naming holds) their result and reason, then publishes the ticked rows of a queued run, one service per transaction, in chunks of 50. Event-driven: the outbox events
   `storefront.publish_prepare` and `storefront.publish_apply`, written in the transaction that inserts or moves the run (job id
   `outbox-<event id>`): an import that created active services and a service switched on insert the run and its prepare event in their own
   transaction (the catalog's `ShopHandOver`, filled by the storefront's `AutomaticPublish`). The processors are `PublishPrepareProcessor` and
@@ -391,7 +391,7 @@ Draws the PDF tax receipt of a paid storefront order and stores it (`GET /store/
 Scheduled housekeeping: data retention, integrity checks, FX refresh.
 
 - **Concurrency:** 2 per worker process.
-- **Jobs:** `ip_rule_hits_flush`, every minute, `session_purge`, daily at 03:15 UTC, and `sign_up_purge`, every 15 minutes (identity module, below), `payment_auto_credit`, every minute, and `fx_refresh`, hourly, and `refund.process`, event-driven (money module, below), `notification_campaign_sweep`, every minute, `notification_reconcile`, every 5 minutes, and `notification_retention`, daily at 04:20 UTC (platform module, feature 23, below), `service_price_scan`, event-driven (catalog module, below), `category_names_clean`, once, asked for by a migration (catalog module, feature 31, below), `field_patterns_review`, once, asked for by a migration (catalog module, feature 41, below), `checkout_tokens_seal`, `tracking_tokens_seal` and `ticket_tokens_seal`, once, asked for by a migration (customers, orders and support modules, feature 44, below), and the four health jobs `service_checks` (every minute), `service_checks_purge` (03:30 UTC), `job_runs_reaper` (every 5 minutes) and `db_size_sample` (03:45 UTC) (health module, below), `support_reply_mail_sweep`, every minute, and `ticket_attachment_retention`, nightly at 03:30 UTC (support module, feature 28, below), `dispatch_sweep`, every minute (suppliers module, decision 044, below), `lost_work_reconcile`, every 5 minutes, and `outbox_purge`, daily at 04:50 UTC (platform module, decision 055, below), and the storefront search jobs `search_reconcile` (every `SEARCH_RECONCILE_MINUTES`, default 15, and once at worker boot), `search_rebuild` (nightly at 03:40 UTC, and on demand), `search_terms_build` (hourly at :20), `search_terms_flush` (every 15 minutes) and `search_terms_purge` (daily 04:10 UTC) (storefront module, feature 29, below), and the two clean-ups of decision 053: `upload_janitor` (daily 04:30 UTC) (platform module) and `supplier_log_retention` (daily 04:50 UTC) (suppliers module), below. The others are built by their features, each
+- **Jobs:** `ip_rule_hits_flush`, every minute, `session_purge`, daily at 03:15 UTC, and `sign_up_purge`, every 15 minutes (identity module, below), `payment_auto_credit`, every minute, and `fx_refresh`, hourly, and `refund.process`, event-driven (money module, below), `notification_campaign_sweep`, every minute, `notification_reconcile`, every 5 minutes, and `notification_retention`, daily at 04:20 UTC (platform module, feature 23, below), `service_price_scan`, event-driven (catalog module, below), `category_names_clean`, once, asked for by a migration (catalog module, feature 31, below), `field_patterns_review`, once, asked for by a migration (catalog module, feature 41, below), `service_kinds_restore` and `publish_holds_retry`, once, asked for by migration 0079 (catalog and storefront modules, decision 085, below), `checkout_tokens_seal`, `tracking_tokens_seal` and `ticket_tokens_seal`, once, asked for by a migration (customers, orders and support modules, feature 44, below), and the four health jobs `service_checks` (every minute), `service_checks_purge` (03:30 UTC), `job_runs_reaper` (every 5 minutes) and `db_size_sample` (03:45 UTC) (health module, below), `support_reply_mail_sweep`, every minute, and `ticket_attachment_retention`, nightly at 03:30 UTC (support module, feature 28, below), `dispatch_sweep`, every minute (suppliers module, decision 044, below), `lost_work_reconcile`, every 5 minutes, and `outbox_purge`, daily at 04:50 UTC (platform module, decision 055, below), and the storefront search jobs `search_reconcile` (every `SEARCH_RECONCILE_MINUTES`, default 15, and once at worker boot), `search_rebuild` (nightly at 03:40 UTC, and on demand), `search_terms_build` (hourly at :20), `search_terms_flush` (every 15 minutes) and `search_terms_purge` (daily 04:10 UTC) (storefront module, feature 29, below), and the two clean-ups of decision 053: `upload_janitor` (daily 04:30 UTC) (platform module) and `supplier_log_retention` (daily 04:50 UTC) (suppliers module), below. The others are built by their features, each
   registered with `@QueueProcessor('maintenance', '<job name>')` and wrapped with `JobRunsService.run`:
   `ledger_integrity` (12b, nightly 02:30 UTC, below), `accruals` (daily 01:00 UTC), `reminders` (every 10 minutes). `idempotency_purge` (daily 04:10 UTC,
 orders module, below) is built. `storefront_popularity` (every 30 minutes, storefront module, below) is built. The names are the
@@ -735,6 +735,49 @@ does not run.
 - **Idempotency:** a cleared pattern is not matched again, so a retry or a second delivery changes nothing.
 - **Not recorded in `job_runs`:** it is not a schedule. 3 attempts with the queue's backoff.
 
+### `service_kinds_restore` (catalog module, decision 085)
+
+Moves the services decision 042 made `server` back to their supplier's kind: since decision 085 a supplier service keeps its type.
+
+- **Trigger:** once. Migration `0079_supplier_kind_and_publish_retry` writes the outbox event `catalog.service_kinds_restore`, and the relay
+  turns it into this job (id `outbox-<event id>`). The route is registered by `ServiceKindRestoreModule`, in the worker only.
+- **Payload:** none. The processor is `ServiceKindRestoreProcessor` (`src/modules/catalog/jobs/`, worker only).
+- **What it does:** finds every live `server` service that decision 042's rule converted: at least one supplier link, every link to a
+  supplier service of type IMEI, one of them describing a main box that is not an IMEI (`CUSTOM`, the catalog's copy of the suppliers
+  module's check), and a main-input field. It moves them group by group, one transaction per old group: the old group `FOR UPDATE`, its
+  services `FOR UPDATE` in id order (read again under the locks), then the `imei` group of the same name (ignoring case; made when missing
+  with the old group's switch and allowed ranks) `FOR UPDATE`. An existing `imei` group that holds no live service takes the old group's
+  switch and ranks (`edited category` audit row, `catalog.category_changed` event); one that holds live services keeps its own (the
+  services' audit rows record both). Type and group change in one statement (the composite key). Each moved service gets a
+  `catalog.services_changed` event (reason `service`) and an audit row by `system` (`moved back to its supplier's kind`, type, group and the
+  groups' switch and ranks before and after). A `server` group left with no service row at all (live or archived) is deleted, with a
+  `catalog.category_changed` event and a `deleted category` audit row. No merchant price changes (`categoryRuleMove`, decision 085): the
+  old group's category pricing rules go along (moved from a deleted group, copied from one that keeps a service) when the `imei` group has
+  no live service and no rule that can apply; when a price would change, the group and its services are left as they are with one audit
+  row (`left as a server group (pricing rules differ)`) and a warning in the log. The catalog price version moves after the commit of
+  every group that moved a service.
+- **Idempotency:** a moved service is `imei` and is never taken again, so a retry or a second delivery moves only what is left.
+- **Recorded in `job_runs`** (trigger `event`): `processed` = services moved, `result` = `{ moved, groupsMade, groupsDeleted, groupsHeld }`. 3 attempts
+  with the queue's backoff (a deadlock with a staff edit fails the attempt; the next one finds what is left).
+
+### `publish_holds_retry` (storefront module, decision 085)
+
+Tries once more the services the removed publish holds kept off the shop.
+
+- **Trigger:** once. Migration `0079_supplier_kind_and_publish_retry` writes the outbox event `storefront.publish_holds_retry`, and the relay
+  turns it into this job (id `outbox-<event id>`). The route is registered by `PublishHoldsRetryModule`, in the worker only.
+- **Payload:** none. The processor is `PublishHoldsRetryProcessor` (`src/modules/storefront/publish/jobs/`, worker only).
+- **What it does:** in one transaction, under a transaction advisory lock, reads the services whose latest automatic publish attempt with a
+  result (the order of the catalog's `publishFailure`) ended with a reason decision 085 removed (`title_long`, `duplicate_name`,
+  `title_taken`, `quantity_text`, `multi_country`, `title_missing`, `title_too_long`), that have no listing and that no unfinished
+  automatic run holds, keeps the live and active ones and hands them to one automatic run (`AutomaticPublish.startRun`: `preparing`,
+  `auto`, `listed`, by the system, with its `storefront.publish_prepare` event; queue `imports` does the rest). Nothing else is retried:
+  `left_out` rows of old staff runs stay as they are.
+- **Idempotency:** a second delivery finds the services in the run the first one made (still `preparing`, or with their new latest
+  attempt) and makes nothing.
+- **Recorded in `job_runs`** (trigger `event`): `processed` = services handed over, `result` = `{ services, runId }`. 3 attempts with the
+  queue's backoff.
+
 ### `checkout_tokens_seal`, `tracking_tokens_seal`, `ticket_tokens_seal` (customers, orders and support modules, feature 44)
 
 Convert the link tokens stored as issued before decision 054 to their keyed hash and encrypted copy, and empty the plain column.
@@ -851,6 +894,8 @@ none); the job id is `outbox-<event id>`.
 | `search.rebuild_requested` | `maintenance` | `search_rebuild` | `staffId`, optional `runId` (aggregate: `search_index`, 1) | storefront (`SearchOutboxRoutes`), written by `POST /admin/search/index/rebuild` (feature 29, slice B2) |
 | `catalog.category_names_clean` | `maintenance` | `category_names_clean` | none (aggregate: `service_categories`, 1) | catalog (`CategoryNameCleanupModule`, worker only), written once by migration `0046_clean_category_names` |
 | `catalog.field_patterns_review` | `maintenance` | `field_patterns_review` | none (aggregate: `service_fields`, 1) | catalog (`FieldPatternReviewModule`, worker only), written once by migration `0048_supplier_safety` |
+| `catalog.service_kinds_restore` | `maintenance` | `service_kinds_restore` | none (aggregate: `services`, 1) | catalog (`ServiceKindRestoreModule`, worker only), written once by migration `0079_supplier_kind_and_publish_retry` (decision 085) |
+| `storefront.publish_holds_retry` | `maintenance` | `publish_holds_retry` | none (aggregate: `listing_publish_runs`, 1) | storefront (`PublishHoldsRetryModule`, worker only), written once by migration `0079_supplier_kind_and_publish_retry` (decision 085) |
 | `customers.checkout_tokens_seal` | `maintenance` | `checkout_tokens_seal` | none (aggregate: `checkout_sessions`, 1) | customers (`CheckoutTokenSealModule`, worker only), written once by migration `capability_tokens_seal` |
 | `orders.tracking_tokens_seal` | `maintenance` | `tracking_tokens_seal` | none (aggregate: `orders`, 1) | orders (`TrackingTokenSealModule`, worker only), written once by migration `capability_tokens_seal` |
 | `support.ticket_tokens_seal` | `maintenance` | `ticket_tokens_seal` | none (aggregate: `support_tickets`, 1) | support (`TicketTokenSealModule`, worker only), written once by migration `capability_tokens_seal` |

@@ -505,7 +505,8 @@ export type PublishItemState = (typeof PUBLISH_ITEM_STATES)[number];
  * Why a publish row cannot be published now, in the order they are judged (the first that applies is the row's).
  *
  * Why: plan 31 section 3.2, the table of blocking reasons; `out_of_stock` (decision 069): an automatic service delivered from code
- * stock that has no usable supplier and no available code.
+ * stock that has no usable supplier and no available code. Decision 085: `title_missing` and `title_too_long` are set no more by the
+ * evaluation (they stay for the rows of older runs; the publisher keeps `title_missing` for a row that has no address at all).
  */
 export const PUBLISH_BLOCK_REASONS = [
   'already_listed',
