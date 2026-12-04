@@ -1,35 +1,30 @@
-// The worked-out figures of a service: the suggested profit of an import, the price floor, the margin and "below floor".
+// The worked-out figures of a service: the first price of an import, the price floor, the margin and "below floor".
 // Pure functions of exact decimals (decision 011); `infra/service-figures.sql.ts` writes the same rules in SQL for the list.
 import { Decimal } from 'decimal.js';
 import { Money } from '../../../common/money';
 
-/** The share of the cost the suggested profit of an imported service is: 6 %. */
-const SUGGESTED_PROFIT_PERCENT = 6n;
-/** The least suggested profit, in cents. */
-const SUGGESTED_PROFIT_LEAST_CENTS = 2n;
 /** The least amount a `Money` can hold above zero: the floor of a service that costs nothing, or that is on clearance (decision 083). */
 export const LEAST_PRICE = Money.of('0.0001');
-/** A `Money` has 4 fraction digits; 10^4 turns the integer behind it into whole units. */
-const MONEY_UNIT = 10_000n;
+/** The first price of an imported item that costs nothing: two cents, because `services_prices_check` refuses a `base_price` of 0. */
+const FREE_IMPORT_PRICE = Money.of('0.0200');
 
 /**
- * The profit the suggested price of an imported service starts with: `max(round(6 % of the cost, 2), 0.02)`.
+ * The first price (`base_price`) of a service that a supplier import or the quick add creates: the item's cost, as it is.
  *
- * Why: catalog-9: an imported service needs a first price above its cost. It is a suggestion only: staff may set any price from
- * the cost up (decision 081). The percent is taken exactly and rounded half-up to cents once; rounding to four digits first would
- * round some costs the other way (cost 0.4159 gives 0.024954, which is 0.02, not 0.03).
+ * Why: decision 091 (the owner's order of 2026-12-04): an imported service starts at the supplier's price and staff add their own
+ * profit; no percent, no rounding to cents, and no setting for it. It replaces the suggested profit of catalog-9 (6 % of the cost, at
+ * least 0.02) and point 5 of decision 081. The price is a first price only: staff may set any price from the cost up (decision 081), and
+ * a later rise of the cost puts it below the floor like any other price. An item that costs nothing starts at 0.0200, because the
+ * database refuses a price of 0 (`services_prices_check`: `base_price > 0`).
  *
- * @param cost the cost of the item
- * @returns the suggested profit, at least 0.02
+ * @param cost the cost of the item (`credit x credit_rate`)
+ * @returns the cost itself when it is above zero (four digits kept), else 0.0200
  * @throws {RangeError} when the cost is negative
+ * @see POST /admin/suppliers/:id/import/preview (`suggestedPrice`)
  */
-export function suggestedProfit(cost: Money): Money {
+export function importPrice(cost: Money): Money {
   if (cost.isNegative()) throw new RangeError('A cost cannot be negative.');
-  const units = BigInt(cost.toWire().replace('.', ''));
-  // cost (in 1/10^4) x 6 % is in 1/10^6; 10^4 of those make a cent; add half a cent before the integer division.
-  const cents = (units * SUGGESTED_PROFIT_PERCENT + MONEY_UNIT / 2n) / MONEY_UNIT;
-  const chosen = cents > SUGGESTED_PROFIT_LEAST_CENTS ? cents : SUGGESTED_PROFIT_LEAST_CENTS;
-  return Money.of(`${chosen / 100n}.${(chosen % 100n).toString().padStart(2, '0')}`);
+  return cost.isPositive() ? cost : FREE_IMPORT_PRICE;
 }
 
 /**

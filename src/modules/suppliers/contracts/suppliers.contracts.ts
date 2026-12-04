@@ -506,7 +506,7 @@ export const previewImport = defineRoute({
   description:
     'For each picked service of this supplier: `new` (no live service links it; an archived one does not count, decision 084), `matching` (linked, and the service cost equals ' +
     "`credit x credit_rate`) or `changed` (linked, the cost differs: `previousCost` is the service's current cost). `suggestedPrice` " +
-    "(new and changed) is the cost plus the suggested profit (6 % of the cost, at least 0.02; a suggestion only, staff may price anything from the cost up). `minQty`, `maxQty` and `qtyOptions` are the supplier's quantity " +
+    "(new and changed) is the price a new service starts at: the item's cost, with no profit added (decision 091), `0.0200` for a free item (the database refuses a price of 0); staff may price anything from the cost up. `minQty`, `maxQty` and `qtyOptions` are the supplier's quantity " +
     "rule as the import reads it (a Dhru supplier's QNT, MINQNT, MAXQNT and QNTOPTIONS; unreadable values mean one per order): for a " +
     '`new` item, what the service will get. `quantityDiffers` is true when the item is linked to a live service whose own rule is ' +
     'another one; the service keeps its own rule, and staff edit it to follow the supplier. Changes nothing, so it writes no ' +
@@ -601,7 +601,7 @@ export const previewImport = defineRoute({
           serviceName: 'SRV Chimera Tool 1M',
           cost: '19.8000',
           previousCost: '17.0000',
-          suggestedPrice: '20.9900',
+          suggestedPrice: '19.8000',
           minQty: 1,
           maxQty: 1,
           qtyOptions: [],
@@ -620,7 +620,7 @@ export const importServices = defineRoute({
     "A new item becomes a service: type from the supplier's type (`imei`, `server`, `remote` or `file`, else `422` on " +
     "`supplierServiceIds` naming it and nothing is imported), the category found or created from the supplier's group (`Imported` " +
     "when empty), automatic fulfilment, code `IMP-<id>` (`-2`, `-3` on a collision), the SLA read from the supplier's time text (the " +
-    "setting `catalog.importDefaultSlaMinutes`, default 1440, when it cannot be read), the suggested price, the supplier's custom " +
+    "setting `catalog.importDefaultSlaMinutes`, default 1440, when it cannot be read), the item's cost as its first price (`0.0200` for a free item; decision 091), the supplier's custom " +
     'fields (an IMEI service with no field named IMEI also gets the required text field `IMEI` first, flagged as its main input, so ' +
     'the order forms take its IMEI: decision 071; an IMEI service whose main box asks for something else, a serial number or an ECID, ' +
     "stays an IMEI service and gets that box first as its main input instead: decision 085) and a link of priority 1. A changed item updates the linked service's cost and " +

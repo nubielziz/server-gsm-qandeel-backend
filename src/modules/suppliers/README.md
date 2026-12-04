@@ -102,7 +102,7 @@ Only this module reads and writes these 5 tables (`scripts/module-map.mjs`; `sup
 | `POST /admin/suppliers/:id/test` | staff-permission · `suppliers:update` | Test the connection through `accountinfo`. | 6 |
 | `POST /admin/suppliers/:id/sync` | staff-permission · `suppliers:update` | Sync services and balance now (through the worker). | 6 |
 | `GET /admin/suppliers/:id/services` | staff-permission · `suppliers:read` | The supplier's services after syncing; filters `imported`, `remoteGroup`, `type`, `isAvailable` (the last three: feature 26, B215). | 6 |
-| `POST /admin/suppliers/:id/import/preview` | staff-permission · `catalog:create` | Preview the import: new, matching and changed services with the suggested price. With `status` or `categoryId` (decision 063) every item also says the `status` and `category` a new service would get. | 6 |
+| `POST /admin/suppliers/:id/import/preview` | staff-permission · `catalog:create` | Preview the import: new, matching and changed services, with the price a new service starts at (`suggestedPrice`: the item's cost, no profit added, `0.0200` for a free item; decision 091). With `status` or `categoryId` (decision 063) every item also says the `status` and `category` a new service would get. | 6 |
 | `POST /admin/suppliers/:id/import` | staff-permission · `catalog:create` | Import the selected items as services, fields and links; `createdServiceIds` names the services the call created, in creation order, `[]` when it created none; it is always sent (decision 060). The services a call created active go on the shop by themselves: one automatic publish run of them per call, made in the import's transaction through the catalog's `ShopHandOver` (decision 083). Optional `status` (`active` or `disabled`) and `categoryId` (a category of the type of every new service, else `422` on `categoryId` naming the supplier services that do not fit) say what the new services become (decision 063). | 6 |
 | `GET /admin/suppliers/:id/service-groups` | staff-permission · `suppliers:read` | The supplier's service groups with counts, and its latest quick add (beyond the map, B214). | 26 |
 | `POST /admin/suppliers/:id/quick-add` | staff-permission · `catalog:create` | Quick add: add the supplier's services by group, or all of them, in the background (`202`; beyond the map, B214). | 26 |
@@ -259,7 +259,7 @@ order; the supplier's newest run rides along as `latestRun`), `POST .../quick-ad
 
 - **What it takes.** The candidates of the scope: not imported (no link row, an archived service counts as imported), available and
   of an importable type (imei, server, remote, file; `lower(btrim(type))`). Everything else is counted and left out, never refused.
-  It only creates: the category by type and group (`Imported` for an empty group), the code `IMP-<id>`, the suggested price, the
+  It only creates: the category by type and group (`Imported` for an empty group), the code `IMP-<id>`, the cost as the first price (decision 091), the
   fields and the supplier's quantity rule, exactly as the import does (`application/imported-service.ts` is shared by both). A
   service already in the console is never touched. The services start `active`, or `disabled` when the request says so.
 - **The start** (`QuickAddService.start`, one transaction): the supplier row is locked first (as the import and the sync); a
@@ -332,7 +332,7 @@ before (the preview items carry no new field, the audit row has no new key).
 
 The pre-Phase-3 audit of the console endpoints (`docs/contract/RESOLUTIONS.md`, machine-readable `docs/contract/resolutions.json`) settled the points below for this module's routes. Where they differ from older text in this README or the endpoint docs, the resolution wins; the endpoint docs, `RULES.md`, `ANSWERS.md` and `MISMATCHES.md` were updated to match.
 
-- `catalog-1`, `catalog-2`, `catalog-9`: the effective cost, and the suggested price of an import
+- `catalog-1`, `catalog-2`, `catalog-9`: the effective cost, and the first price of an import (decision 091: the item's cost, replacing the suggested profit of catalog-9)
 - `orders-suppliers-3` · GET /admin/supplier-api-logs, GET /admin/supplier-api-logs/:id
 - `orders-suppliers-4` · GET /admin/suppliers, GET /admin/suppliers/:id
 - `orders-suppliers-5` · GET /admin/suppliers, GET /admin/suppliers/:id

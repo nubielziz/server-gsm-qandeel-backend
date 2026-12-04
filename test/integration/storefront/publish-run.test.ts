@@ -104,7 +104,7 @@ async function world(): Promise<World> {
 let sequence = 0;
 
 /**
- * Quick add services at cost 10.0000 (base price cost + 6 %, storefront floor 10.00, the cost), fulfilled automatically
+ * Quick add services at cost 10.0000 (base price the cost, decision 091; storefront floor 10.00, the cost), fulfilled automatically
  * through active links to one active supplier.
  */
 async function services(w: World, count: number, categoryId = w.categoryId): Promise<number[]> {
@@ -116,7 +116,7 @@ async function services(w: World, count: number, categoryId = w.categoryId): Pro
       name: `Unlock ${sequence}`,
       code: `PUB-${sequence}-${crypto.randomUUID().slice(0, 6)}`,
       fulfillment: 'auto' as const,
-      basePrice: '10.6000',
+      basePrice: '10.0000',
       cost: '10.0000',
       effectiveCost: '10.0000',
       minProfit: null,

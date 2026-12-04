@@ -4,6 +4,17 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**An imported service starts at the supplier's price (2026-12-04, decision 091).** The owner asked why an imported price already carried a profit and
+ordered: no profit added by the import, and no setting for it. Until now the import (`POST /admin/suppliers/:id/import`) and Quick add stored the cost
+plus a suggested profit (6 % of the cost, at least 0.02) as `services.base_price`. Now they store the cost itself (`importPrice`,
+`src/modules/catalog/domain/service-figures.ts`; `suggestedProfit` and its constants are removed): four digits kept, no rounding; a free item still starts
+at 0.0200 because the database refuses a price of 0. The wire is unchanged: the preview keeps `suggestedPrice`, whose value is now the cost, so the
+console needs no change. **Not changed:** the services already imported (on production nearly all carry the cost plus 6 %; lowering them is a change of
+stored prices the owner has not ordered), the floor (decision 081), the shop price (decision 083), a `changed` item (cost only). **What follows:** every
+rise of a supplier's price now puts the service under its floor (sold at the new cost, attention reason `below_floor`) until staff raise the price; with
+the 6 % only a rise above 6 % did. **Who did what:** the lead (Fable) scoped it, wrote the decision and reviewed every line; a Sonnet implementer made the
+edits and corrected the tests. **Checks:** typecheck, lint, format, the English check, the route, contract, OpenAPI and coverage checks (the OpenAPI file is regenerated: three descriptions and one example), the whole unit suite (388 files, 4169 tests) and, against a private test database, every test file that imports or quick-adds services: the suppliers folder, the publish and listing tests of the storefront, the category name cleanup, the bulk publish scenario and the search sync (29 files, 451 tests, 0 failed). **Not run locally:** `db:check` (no schema change) and the rest of the integration suite: GitHub runs them at the push. No integration test imports a free item; the unit test covers its 0.0200.
+
 **Home sections: the rows below the hero of the shop's home page (2026-12-04, decision 089).** The owner's order: staff build the part of the home page
 below the hero and the brand tiles from sections they manage in the console. A section has a title and a kind fixed at creation: `services` (a row of
 service cards whose source is `manual` (the staff's picks, up to 24, in staff's order), `featured`, `popular`, `newest` or `category` (one group), shown up to

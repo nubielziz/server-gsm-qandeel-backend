@@ -2,7 +2,7 @@
 // copy the same fields, price, SLA, quantity rule and first link.
 import { Money } from '../../../common/money';
 import type { DbExecutor } from '../../../infra/db';
-import { type ServiceImporter, suggestedProfit } from '../../catalog';
+import { type ServiceImporter, importPrice } from '../../catalog';
 import type { SupplierImportServiceStatus, SupplierService } from '../db/schema';
 import { importShape } from '../domain/import-plan';
 import { slaMinutesOf } from '../domain/sla-time';
@@ -48,20 +48,10 @@ export interface ImportedServiceResult {
 }
 
 /**
- * The suggested price of an item: its cost plus the suggested profit.
- *
- * Why: catalog-9: at least 0.02 above cost; the import preview shows it and the import stores it as the service's price.
- *
- * @param cost the item's cost in USD
- * @returns the cost plus the suggested profit
- */
-export const suggestedPrice = (cost: Money): Money => cost.add(suggestedProfit(cost));
-
-/**
  * Creates the catalog service of a supplier service and links it at priority 1.
  *
  * Why: orders-suppliers-10 and B213: a new item becomes a service with the `POST /admin/services` defaults, the category of its type and
- * group, the suggested price, the supplier's custom fields and the supplier's quantity rule, written at creation only. The type and the
+ * group, the item's cost as its first price (`importPrice`, decision 091), the supplier's custom fields and the supplier's quantity rule, written at creation only. The type and the
  * fields are `importShape`'s: the supplier's kind (decision 085); an IMEI service whose main box is not an IMEI has that box first. The picker's
  * import and the quick add (both `active` or `disabled`) come here; the import may also name the category (decision 063).
  *
@@ -93,7 +83,7 @@ export async function createImportedService(
     group: categoryName ?? row.remoteGroup,
     time: row.time,
     cost: cost.toWire(),
-    basePrice: suggestedPrice(cost).toWire(),
+    basePrice: importPrice(cost).toWire(),
     slaMinutes: slaMinutesOf(row.time, defaultSla),
     quantity,
     fields,

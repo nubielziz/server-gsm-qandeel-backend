@@ -82,7 +82,7 @@ async function service(categoryId: number, name: string, remoteName = 'Remote se
       name,
       code: `RETRY-${sequence}-${crypto.randomUUID().slice(0, 6)}`,
       fulfillment: 'auto',
-      basePrice: '10.6000',
+      basePrice: '10.0000',
       cost: '10.0000',
       effectiveCost: '10.0000',
       slaMinutes: 60,

@@ -177,7 +177,7 @@ describe('POST /admin/suppliers/:id/import without the options', () => {
     expect(res.status).toBe(200);
     expect(res.body.items).toHaveLength(1);
     expect(Object.keys(res.body.items[0]).sort()).toEqual(OLD_ITEM_KEYS);
-    expect(res.body.items[0]).toMatchObject({ state: 'new', cost: '10.0000', suggestedPrice: '10.6000' });
+    expect(res.body.items[0]).toMatchObject({ state: 'new', cost: '10.0000', suggestedPrice: '10.0000' });
   });
 });
 

@@ -175,7 +175,7 @@ describe('CategoryNameCleanup.run', () => {
         group: 'AT&amp;T USA',
         time: '1-2 hours',
         cost: '10.0000',
-        basePrice: '10.6000',
+        basePrice: '10.0000',
         slaMinutes: 60,
         quantity: { minQty: 1, maxQty: 1, qtyOptions: [] },
         fields: [],

@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Money } from '@src/common/money';
 import { type DbExecutor, DbService, type Transaction, schema as s } from '@src/infra/db';
-import { RetailPrices, ServiceImporter, recomputeEffectiveCost, supplyStates } from '@src/modules/catalog';
+import { RetailPrices, ServiceImporter, importPrice, recomputeEffectiveCost, supplyStates } from '@src/modules/catalog';
 import type { PublishInput, PublishOutcome } from '@src/modules/storefront/application/listing-publisher';
 import { LISTING_CHANGED_EVENT, SearchSignals } from '@src/modules/storefront/search/application/search-signals';
 import { mainInputField } from '@src/modules/suppliers/domain/import-plan';
@@ -81,7 +81,7 @@ async function world(): Promise<World> {
 }
 
 /**
- * A Quick add service: cost 10.0000 (or `cost`), base price cost + 6 % (the suggested price of an import), the storefront floor the cost,
+ * A Quick add service: cost 10.0000 (or `cost`), base price the cost (`importPrice`, decision 091), the storefront floor the cost,
  * fulfilled automatically through an active link to an active supplier. `importedCost` is `services.cost` (the effective cost
  * never falls under it).
  */
@@ -94,7 +94,7 @@ async function service(
     name: `Unlock ${crypto.randomUUID().slice(0, 6)}`,
     cost: options.importedCost ?? cost,
     effectiveCost: cost,
-    basePrice: Money.of(cost).mul('1.06').toWire(),
+    basePrice: importPrice(Money.of(cost)).toWire(),
     minProfit: null,
     ...options.values,
   });
@@ -1069,7 +1069,7 @@ describe('ListingPublisher: concurrency', () => {
         name: `Unlock ${index}`,
         cost: '10.0000',
         effectiveCost: '10.0000',
-        basePrice: '10.6000',
+        basePrice: '10.0000',
         minProfit: null,
       });
       const [remote] = await (

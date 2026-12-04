@@ -76,10 +76,10 @@ export {
   deliveryTimeText,
   dollars,
   floorPrice,
+  importPrice,
   isBelowFloor,
   marginPercent,
   shopPrice,
-  suggestedProfit,
 } from './domain/service-figures';
 export { IMPORTED_CATEGORY_NAME } from './domain/category-name';
 export { INVENTORY_CODE_AAD, inventoryCodeHashInput, lastFour } from './domain/inventory-codes';

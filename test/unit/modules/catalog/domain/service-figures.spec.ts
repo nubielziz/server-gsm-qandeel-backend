@@ -1,4 +1,4 @@
-// Unit tests of the service figures: the suggested profit of an import, the floor (the effective cost, decision 081; the least amount
+// Unit tests of the service figures: the first price of an import (decision 091), the floor (the effective cost, decision 081; the least amount
 // on clearance, decision 083), the shop price (decision 083), margin, below-floor and the delivery time text.
 import { describe, expect, it } from 'bun:test';
 import { Money } from '@src/common/money';
@@ -6,31 +6,31 @@ import {
   deliveryTimeText,
   dollars,
   floorPrice,
+  importPrice,
   isBelowFloor,
   marginPercent,
   shopPrice,
-  suggestedProfit,
 } from '@src/modules/catalog/domain/service-figures';
 
-describe('suggestedProfit', () => {
-  it('is 6 % of the cost rounded half-up to cents, never below 0.02', () => {
-    expect(suggestedProfit(Money.of('0')).toWire()).toBe('0.0200');
-    expect(suggestedProfit(Money.of('0.08')).toWire()).toBe('0.0200');
-    expect(suggestedProfit(Money.of('13.5')).toWire()).toBe('0.8100');
-    expect(suggestedProfit(Money.of('9.8')).toWire()).toBe('0.5900');
-    expect(suggestedProfit(Money.of('19.8')).toWire()).toBe('1.1900');
-    expect(suggestedProfit(Money.of('100')).toWire()).toBe('6.0000');
+describe('importPrice (decision 091)', () => {
+  it('is the cost itself: no profit is added', () => {
+    expect(importPrice(Money.of('0.0001')).toWire()).toBe('0.0001');
+    expect(importPrice(Money.of('0.08')).toWire()).toBe('0.0800');
+    expect(importPrice(Money.of('13.5')).toWire()).toBe('13.5000');
+    expect(importPrice(Money.of('100')).toWire()).toBe('100.0000');
   });
 
-  it('rounds once, from the exact product (0.4159 x 6 % = 0.024954 is 0.02)', () => {
-    expect(suggestedProfit(Money.of('0.4159')).toWire()).toBe('0.0200');
-    // The exact half goes up: 0.4167 x 6 % = 0.025002 is 0.03, and 8.25 x 6 % = 0.495 is 0.50.
-    expect(suggestedProfit(Money.of('0.4167')).toWire()).toBe('0.0300');
-    expect(suggestedProfit(Money.of('8.25')).toWire()).toBe('0.5000');
+  it('keeps all four digits: the cost is not rounded to cents', () => {
+    expect(importPrice(Money.of('0.4159')).toWire()).toBe('0.4159');
+  });
+
+  it('is 0.0200 for an item that costs nothing, because the database refuses a price of 0', () => {
+    expect(importPrice(Money.of('0')).toWire()).toBe('0.0200');
+    expect(importPrice(Money.zero()).toWire()).toBe('0.0200');
   });
 
   it('refuses a negative cost', () => {
-    expect(() => suggestedProfit(Money.of('-1'))).toThrow(RangeError);
+    expect(() => importPrice(Money.of('-1'))).toThrow(RangeError);
   });
 });
 
@@ -45,11 +45,14 @@ describe('floor, margin and below-floor', () => {
     expect(floorPrice(Money.zero(), false).toWire()).toBe('0.0001');
   });
 
-  it('is not the suggested profit: the suggestion is for imports only', () => {
-    // 6 % of 13.50 is 0.81, but staff may sell at 13.50 or at 13.51.
-    expect(suggestedProfit(Money.of('13.5')).toWire()).toBe('0.8100');
-    expect(isBelowFloor(Money.of('13.5'), floorPrice(Money.of('13.5'), false))).toBe(false);
-    expect(isBelowFloor(Money.of('13.51'), floorPrice(Money.of('13.5'), false))).toBe(false);
+  it('is where the first price of an import sits: a price equal to the cost is not below the floor, until the cost rises', () => {
+    // Decision 091: an import starts at its cost, so the first price sits exactly on the floor; any price above it is fine too.
+    const cost = Money.of('13.5');
+    expect(importPrice(cost).toWire()).toBe(floorPrice(cost, false).toWire());
+    expect(isBelowFloor(importPrice(cost), floorPrice(cost, false))).toBe(false);
+    expect(isBelowFloor(Money.of('13.51'), floorPrice(cost, false))).toBe(false);
+    // A later rise of the cost puts the first price below the floor, like any other price.
+    expect(isBelowFloor(importPrice(cost), floorPrice(Money.of('13.51'), false))).toBe(true);
   });
 
   it('is the least amount, 0.0001, whatever the cost, while the service is on clearance (decision 083)', () => {

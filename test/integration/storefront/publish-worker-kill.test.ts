@@ -95,7 +95,7 @@ describe('a worker killed while it publishes a run', () => {
     for (let i = 1; i <= SERVICES; i += 1) {
       const id = await insertService(db, categoryId, {
         name: `Apple iPhone ${i} Activation Lock Remove`,
-        basePrice: '10.6000',
+        basePrice: '10.0000',
         cost: '10.0000',
         effectiveCost: '10.0000',
       });

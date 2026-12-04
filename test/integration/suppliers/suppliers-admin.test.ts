@@ -749,7 +749,7 @@ describe("the supplier's services and the import", () => {
     expect(range.status).toBe(422);
   });
 
-  it('previews: new, matching and changed with the previous cost and the suggested price', async () => {
+  it('previews: new, matching and changed with the previous cost and the price a new service starts at (its cost)', async () => {
     const [linked] = await world.db.select().from(s.services).where(eq(s.services.name, 'Linked to a1'));
     const matching = await staff.post(`/admin/suppliers/${supplierId}/import/preview`, {
       supplierServiceIds: [remoteByRemoteId.get('a1')!],
@@ -780,14 +780,14 @@ describe("the supplier's services and the import", () => {
       state: 'changed',
       cost: '10.0000',
       previousCost: '9.0000',
-      suggestedPrice: '10.6000',
+      suggestedPrice: '10.0000',
     });
     expect(preview.body.items[1]).toMatchObject({
       state: 'new',
       serviceId: null,
       cost: '8.0000',
       previousCost: null,
-      suggestedPrice: '8.4800',
+      suggestedPrice: '8.0000',
     });
     expect((await staff.post(`/admin/suppliers/${supplierId}/import/preview`, { supplierServiceIds: [] })).status).toBe(
       422,
@@ -795,7 +795,7 @@ describe("the supplier's services and the import", () => {
     await world.db.update(s.services).set({ cost: '10.0000' }).where(eq(s.services.id, linked!.id));
   });
 
-  it('imports a new item as a service with the defaults, a category, the suggested price, the SLA, a link and its custom fields', async () => {
+  it('imports a new item as a service with the defaults, a category, its cost as the price, the SLA, a link and its custom fields', async () => {
     const res = await staff.post(`/admin/suppliers/${supplierId}/import`, {
       supplierServiceIds: [remoteByRemoteId.get('a2')!, remoteByRemoteId.get('a4')!],
     });
@@ -815,7 +815,7 @@ describe("the supplier's services and the import", () => {
       duplicateRule: 'block_open',
       cost: '6.0000',
       effectiveCost: '6.0000',
-      basePrice: '6.3600',
+      basePrice: '6.0000',
       slaMinutes: 5,
       deliveryTime: 'Instant',
     });
@@ -834,7 +834,7 @@ describe("the supplier's services and the import", () => {
       .where(eq(s.serviceCategories.id, imei!.categoryId!));
     expect(imeiCategory).toMatchObject({ name: 'Carrier unlock', type: 'imei' });
     // 'soon' cannot be read: the setting's default of 1440 minutes.
-    expect(imei).toMatchObject({ slaMinutes: 1440, basePrice: '8.4800' });
+    expect(imei).toMatchObject({ slaMinutes: 1440, basePrice: '8.0000' });
     // Decision 060: the two services this call created, in creation order (ids grow with each insert).
     expect(res.body.createdServiceIds).toEqual([server!.id, imei!.id].sort((a, b) => a - b));
     const [link] = await world.db

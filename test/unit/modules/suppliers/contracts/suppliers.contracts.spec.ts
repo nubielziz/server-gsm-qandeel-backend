@@ -54,7 +54,7 @@ describe('the answer of the preview', () => {
     serviceName: null,
     cost: '19.8000',
     previousCost: null,
-    suggestedPrice: '20.9900',
+    suggestedPrice: '19.8000',
     minQty: 1,
     maxQty: 1,
     qtyOptions: [],

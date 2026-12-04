@@ -357,7 +357,7 @@ Exports `CatalogModule` (global) and `CatalogAdminModule` (the routes; a databas
 `ClientGroupDirectory` (`find(db, id, { lock: 'share' }?)` (the target rank row `FOR SHARE` while a rank change reads it), `findDefault`, `findRetail` (the storefront's `b2c_retail` group, feature 14a), `refsOf`; a `ClientGroupRef` has id,
 name, kind, discountPercent, isDefault, overdraftAllowed, depositLimit (use `rankKindOf(ref.kind)` for the rank kind); identity uses it for the group a new
 account joins and the group inside an account row), `recomputeEffectiveCost(tx, serviceIds)` (feature 6
-calls it from sync, import and link changes), the figure rules (`suggestedProfit`, `floorPrice(cost, allowBelowCost)`, `shopPrice`,
+calls it from sync, import and link changes), the figure rules (`importPrice`: the first price of an imported service, its cost with no profit added, decision 091; `floorPrice(cost, allowBelowCost)`, `shopPrice`,
 `marginPercent`, `isBelowFloor`, `deliveryTimeText`), the closed vocabularies `SERVICE_PRICE_MODES`, `SERVICE_DUPLICATE_RULES` and
 `SERVICE_TYPES`, the inventory helpers the seed uses, and the storefront's read-only views (feature 14a): `StorefrontServices`
 (`sellable(db, ids, groupId)`: the merchant catalog's visibility rule for the retail group, no cost or supplier; `priced(db, groupId, filter?)`: the

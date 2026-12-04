@@ -10,6 +10,7 @@ import {
   type GroupCategory,
   ServiceImporter,
   ShopHandOver,
+  importPrice,
   recomputeEffectiveCost,
 } from '../../catalog';
 import { AuditService, SettingsReader } from '../../platform';
@@ -45,7 +46,6 @@ import {
   DEFAULT_IMPORT_SLA_MINUTES,
   IMPORT_DEFAULT_SLA_KEY,
   SLA_BOUNDS,
-  suggestedPrice,
 } from './imported-service';
 
 /** One line of the import preview. */
@@ -58,6 +58,7 @@ export interface ImportPreviewItem {
   readonly serviceName: string | null;
   readonly cost: string;
   readonly previousCost: string | null;
+  /** The price a `new` item's service starts at (`importPrice`, decision 091: the cost, with no profit added); `null` for a `matching` item. */
   readonly suggestedPrice: string | null;
   /** The supplier's quantity rule as `supplierQuantityRule` reads it; for a `new` item, what the service will get. */
   readonly minQty: number;
@@ -158,7 +159,7 @@ const view = (service: SupplierService, imported: boolean, linkedServiceId: numb
 /**
  * Lists, imports and links supplier services.
  *
- * Why: orders-suppliers-10: an imported item becomes a service with the `POST /admin/services` defaults and the suggested price; a
+ * Why: orders-suppliers-10: an imported item becomes a service with the `POST /admin/services` defaults and its cost as its first price (decision 091); a
  * changed item only updates the linked service's cost (and, through the effective cost, its floor), never its price. All catalog
  * writes go through the catalog's `ServiceImporter` and `recomputeEffectiveCost`; every change that can move what merchants pay
  * moves the catalog price version after the commit (user rule 9).
@@ -241,7 +242,7 @@ export class SupplierCatalogueService {
         serviceName: found?.name ?? null,
         cost: cost.toWire(),
         previousCost: previousCost?.toWire() ?? null,
-        suggestedPrice: state === 'matching' ? null : suggestedPrice(cost).toWire(),
+        suggestedPrice: state === 'matching' ? null : importPrice(cost).toWire(),
         ...rule,
         quantityDiffers: quantityDiffers(found, rule),
       };

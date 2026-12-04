@@ -169,7 +169,7 @@ export const startQuickAdd = defineRoute({
     'dropped), and `serviceStatus` (`active` by default, or `disabled` to add them switched off). The client never sends ids: the ' +
     'server takes only the candidates of the scope, the services that are not in the console yet, are still available and have an ' +
     "importable type, and counts the rest as left out. It only creates (the picker import's rules: category by type and group, " +
-    'suggested price, fields, quantity rule); a service already in the console is never changed. Answers `202` with the run in ' +
+    'the cost as the first price (decision 091), fields, quantity rule); a service already in the console is never changed. Answers `202` with the run in ' +
     "`queued`; the worker adds the services in chunks and the run's `processed` moves. A supplier has one live run: a second start " +
     'answers `409 JOB_ALREADY_RUNNING` (unless the live run stalled: it is closed and a new one starts); a `disabled` supplier ' +
     'answers `409 SUPPLIER_DISABLED` (a paused one is accepted). A scope with no candidate answers `422` on `scope` with code ' +

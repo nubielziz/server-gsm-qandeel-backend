@@ -33,7 +33,7 @@ export interface ImportedServiceInput {
   readonly time: string;
   /** What the supplier charges for one unit, in USD (4 decimals). */
   readonly cost: string;
-  /** The suggested price: the effective cost plus the suggested profit (catalog-9); a suggestion only, decision 081. */
+  /** The first price of the service: the item's cost, `0.0200` for a free item (`importPrice`, decision 091); staff may set any price from the cost up (decision 081). */
   readonly basePrice: string;
   readonly slaMinutes: number;
   /** The quantity rule the service starts with (feature 25): the supplier's, already normalised by the suppliers module. */
@@ -101,7 +101,7 @@ const MAX_DELIVERY_TEXT = 80;
  * Writes imported services into the catalog.
  *
  * Why: orders-suppliers-10 (with B24 and catalog-9): a new item becomes an active, automatic, fixed-price service with the
- * `POST /admin/services` defaults, a category found or created by (type, name), the suggested price as `base_price` and the
+ * `POST /admin/services` defaults, a category found or created by (type, name), the item's cost as `base_price` (`importPrice`, decision 091: no profit added) and the
  * supplier's custom fields as service fields. It also starts with the quantity rule the supplier states (feature 25, B213), written
  * at creation only: a later import or sync never touches a service's quantities. The service starts `active` unless the caller asks
  * for `disabled` (the supplier quick add, feature 26). The caller recomputes the effective cost and
