@@ -400,7 +400,7 @@ actor is `system`. The row is written on the caller's transaction, so a rolled-b
   is `''`. `actor_type` is `staff | client | customer | system | account` in the table (exported `AUDIT_ACTOR_TYPES`, CHECK `audit_logs_actor_type_check`, widened by `account`), and the NOT VALID check `audit_logs_actor_type_current_check` refuses `client` and `customer` in every new row (writers use `CURRENT_AUDIT_ACTOR_TYPES`: `staff`, `account`, `system`); rows written before keep their words.
 - `entityType` must come from the exported `AUDIT_ENTITY_TYPES` (the console's 19 words plus `role`, `client_group`, `category`,
   `currency`, `payment_gateway`, `invoice`, `api_key`, `notification_template`,
-  `alert_rule`, `alert`, `incident`, `tax_rate`, `help_article`, `content_page`, `ledger_transaction`, `inventory_code`, `pricing_rule`, `home_banner`); `record` throws a
+  `alert_rule`, `alert`, `incident`, `tax_rate`, `help_article`, `content_page`, `ledger_transaction`, `inventory_code`, `pricing_rule`, `home_banner`, `home_section`); `record` throws a
   `RangeError` (a programming error that rolls the transaction back) on any other value. The list is enforced in code with no
   DB CHECK, so the append-only table never needs a migration for it; a feature that needs a new type adds it in its own commit.
   The entity word of every account, merchant or retail, is **`account`** since decision 064 (`AUDIT_ENTITY_TYPES` keeps `merchant` and `customer` for reading old rows only; a tooling test fails on a new write of either). Table to word: `clients` is `account`, `staff_users` `staff`, `checkout_sessions` `checkout`, `legal_documents` `legal`,

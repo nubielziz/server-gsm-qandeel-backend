@@ -4,6 +4,32 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**Home sections: the rows below the hero of the shop's home page (2026-12-04, decision 089).** The owner's order: staff build the part of the home page
+below the hero and the brand tiles from sections they manage in the console. A section has a title and a kind fixed at creation: `services` (a row of
+service cards whose source is `manual` (the staff's picks, up to 24, in staff's order), `featured`, `popular`, `newest` or `category` (one group), shown up to
+`serviceLimit`, 1 to 24, default 8) or `images` (up to 6 pictures, each with a title and an optional link, the banners' picture and link rules). At most 12
+sections, a title of 1 to 80. Three new tables (`home_sections`, `home_section_services`, `home_section_images`, migration `0081_home_sections`), which also
+inserts three active starting sections: "Featured services", "Best sellers" and "New arrivals", 8 services each. Nine console routes (`GET`, `POST`, `PATCH`,
+`DELETE /admin/home-sections`, `POST /admin/home-sections/order` and the four picture routes under `/:id/images`: add, edit, delete, order; permissions
+`storefront:read`, `:create` for the create and `:update` for every other write, delete included) and the public `GET /store/v1/home-sections?currency=` (the
+active sections in order, `Cache-Control: public, max-age=30`). Every card is the card of `GET /store/v1/services` byte for byte (the automatic sources call
+`StorefrontCatalogService.list` with the shop's own query, `manual` calls the new `cardsOf`), so only services the shop can sell now and whose type is on show
+(decision 088) appear; the retail group, the pricing context (which judges `currency`: `422` `not_offered`) and the hidden types are read once per request; an
+empty section is left out; with no retail group the `services` sections are left out. Create, delete and order take one advisory lock (`home-sections`) so the
+limits of 12 and 6, "last" and an order hold under two requests at once; the order is all or none (`422` `stale`). A deleted service takes its pick; an
+archived one (decision 082) is hidden from the console and the shop and dropped at the next save of the picks; a deleted group leaves the section with
+`categoryId: null` and no cards. Every write is audited (entity `home_section`, ten action words; a `PATCH` that changes nothing writes none). The upload
+route is in `MULTIPART_ROUTES` and the file janitor counts `home_section_images`. **Review of the first pass fixed:** the console list showed a pick the
+catalog had archived (now hidden; the next save drops the row). **Checks:** typecheck, lint, format, English check and `db:check` locally; **tests written
+and not run: GitHub runs them (the owner's order)**: unit `test/unit/modules/storefront/domain/home-section.spec.ts`, integration
+`test/integration/storefront/home-sections.test.ts` (every route and refusal, the limits, concurrent creates, orders and uploads, the audit rows, the
+permissions, the public read), the janitor case in `test/integration/platform/upload-janitor.test.ts`, and the new fixture
+`test/contract/fixtures/frontend/GET_admin_home_sections.json` (written by hand from the console's seed). **After the merge (the lead):** the `category` source reads the list with the sort `group` of decision 090 (the staff's order inside the
+group); the upload's allowlist entry has its own record, B289 (B290 is decision 090); the route manifest, the slices, the console contract, the fixtures
+(harvested: `GET` and `POST /admin/home-sections`), the OpenAPI file and the coverage report are regenerated and their checks pass. The lead called every
+route by hand on the isolated demo API (each refusal of the contract, the pictures, the two orders, the audit rows, another currency) and compared the
+cards of every section with the rows of `GET /store/v1/services`: equal.
+
 **The shop's service list in group order, and a menu of up to 2000 groups (2026-12-04, decision 090).** The owner's order: the services page lists all
 the services, grouped, each group's services together under a header with the group's name. `GET /store/v1/services` gains the sort `group`
 (`_order=asc|desc`): the group's position (`service_categories.sort`, then id: the order `GET /store/v1/categories` lists the groups in, one

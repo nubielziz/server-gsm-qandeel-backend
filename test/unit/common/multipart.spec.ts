@@ -118,6 +118,7 @@ describe('the multipart limits', () => {
     expect([...MULTIPART_ROUTES].sort()).toEqual([
       '/admin/home-banners',
       '/admin/home-banners/:id/image',
+      '/admin/home-sections/:id/images',
       '/admin/payment-gateways/:id/logo',
       '/admin/service-listings/:id/image',
       '/admin/support-tickets/:id/files',

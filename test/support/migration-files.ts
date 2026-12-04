@@ -31,6 +31,9 @@ export const IMEI_FIELD_TYPE_SUFFIX = '_imei_field_type.sql';
 /** The end of the file name of the migration of the shop at the API cost, the clearance switch and the automatic publish (decision 083). */
 export const SHOP_COST_PRICES_SUFFIX = '_shop_cost_prices.sql';
 
+/** The end of the file name of the migration that creates the home sections and inserts the three starting ones (decision 089). */
+export const HOME_SECTIONS_SUFFIX = '_home_sections.sql';
+
 /**
  * The file name of the migration that ends with a suffix.
  *

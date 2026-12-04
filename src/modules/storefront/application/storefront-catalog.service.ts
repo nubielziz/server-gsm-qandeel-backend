@@ -38,6 +38,7 @@ import {
   listedServiceIds,
   pageListings,
 } from '../infra/listing.repository';
+import { listedListingsOf } from '../infra/listing.repository';
 import { CurrentLegalDocuments } from './legal-documents';
 import { StorefrontPolicies, StorefrontShopSettings } from './storefront-policies';
 import { type PricedService, type QuoteContext, type QuoteInput, StorefrontQuotes } from './storefront-quotes';
@@ -91,6 +92,8 @@ export interface ListOptions {
   readonly engine?: 'try' | 'skip';
   /** The hidden service types when the caller already read them for this request (decision 088); read here when absent. */
   readonly hiddenTypes?: readonly ServiceType[];
+  /** The pricing context when the caller already built it for this request (decision 089: the home sections); built here when absent. */
+  readonly context?: QuoteContext;
 }
 
 /**
@@ -285,9 +288,9 @@ export class StorefrontCatalogService {
         errors: [{ field: 'maxPrice', code: 'invalid', message: 'The highest price is below the lowest price.' }],
       });
     }
-    const retailGroupId = await this.quotes.retailGroupId(db);
+    const retailGroupId = options.context?.retailGroupId ?? (await this.quotes.retailGroupId(db));
     if (retailGroupId === undefined) return { rows: [], total: 0 };
-    const context = await this.quotes.context(db, retailGroupId, buyerOf(query.extra));
+    const context = options.context ?? (await this.quotes.context(db, retailGroupId, buyerOf(query.extra)));
     // Decision 088: read once per request (the results route passes what it read).
     const hidden = options.hiddenTypes ?? (await this.shop.read()).hiddenServiceTypes;
     // `relevance` names the search engine's order: the database path has no column for it and keeps the staff's order.
@@ -498,6 +501,42 @@ export class StorefrontCatalogService {
         ? []
         : [cardOf(row, found, priceOf(context, found, this.quotes), inStock.has(row.serviceId), imageOf(row, images))];
     });
+  }
+
+  /**
+   * Builds the cards of named services that are on sale and on show, in the order named.
+   *
+   * Why: decision 089: the home sections whose source is `manual` show the services staff picked. A card there must be the card of the list
+   * (`GET /store/v1/services`, byte for byte), so it is built by the same `cards` from the same rules: a switched-on listing, a service
+   * the catalog says the retail group may buy, a shop price (`StorefrontQuotes.priced`), and a type that is not hidden (decision 088). A
+   * pick that is not on sale or not on show is skipped, never an error.
+   *
+   * @param serviceIds the services, in the order to show (repeats are not expected)
+   * @param context the buyer's pricing context, built once by the caller for the whole request
+   * @param hidden the hidden service types, read once by the caller for the whole request (decision 088)
+   * @returns the cards of the services that can be shown, in the order given
+   */
+  async cardsOf(
+    serviceIds: readonly number[],
+    context: QuoteContext,
+    hidden: readonly ServiceType[],
+  ): Promise<CardBody[]> {
+    const db = this.db.db;
+    const listings = new Map((await listedListingsOf(db, serviceIds)).map((row) => [row.serviceId, row]));
+    const ordered = serviceIds.flatMap((id) => {
+      const listing = listings.get(id);
+      return listing === undefined ? [] : [listing];
+    });
+    const priced = await this.quotes.priced(
+      db,
+      context,
+      ordered.map((row) => row.serviceId),
+    );
+    const shown = ordered.filter((row) => {
+      const found = priced.get(row.serviceId);
+      return found !== undefined && !hidden.includes(found.service.type);
+    });
+    return this.cards(context, shown, priced);
   }
 
   /**

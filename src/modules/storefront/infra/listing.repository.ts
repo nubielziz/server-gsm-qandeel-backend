@@ -260,6 +260,23 @@ export async function findListedOfService(db: DbExecutor, serviceId: number): Pr
 }
 
 /**
+ * Reads the switched-on listings of some services.
+ *
+ * Why: decision 089: a home section of picked services builds its cards from the listings of the picks (`StorefrontCatalogService.cardsOf`).
+ *
+ * @param db the database or a transaction
+ * @param serviceIds the services
+ * @returns the listings that are switched on (a service without one, or with one switched off, is absent), in no set order
+ */
+export async function listedListingsOf(db: DbExecutor, serviceIds: readonly number[]): Promise<ServiceListing[]> {
+  if (serviceIds.length === 0) return [];
+  return db
+    .select()
+    .from(serviceListings)
+    .where(and(eq(serviceListings.isListed, true), inArray(serviceListings.serviceId, [...new Set(serviceIds)])));
+}
+
+/**
  * Reads the published FAQs linked to a service.
  *
  * @param db the database or a transaction

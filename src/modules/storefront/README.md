@@ -4,7 +4,7 @@ Map domain H. The content of the public storefront: service listings, content pa
 
 Layout, boundaries and the request pipeline: `docs/ARCHITECTURE.md` §§ 2-3 and decision 016. Every route is a zod contract (decision 008); how to add one: `CONTRIBUTING.md`.
 
-Decisions that shape this module: 022 caching, 034 Turnstile, 038 search on Typesense, 068 the landing pages are retired, 070 order forms draw only the custom fields, 073 IMEI is a field type, 080 the home page banners. Common to all modules: 008 route contracts, 016 layout and boundaries, 027 database conventions.
+Decisions that shape this module: 022 caching, 034 Turnstile, 038 search on Typesense, 068 the landing pages are retired, 070 order forms draw only the custom fields, 073 IMEI is a field type, 080 the home page banners, 089 the home page sections. Common to all modules: 008 route contracts, 016 layout and boundaries, 027 database conventions.
 
 ## Status
 
@@ -24,6 +24,10 @@ has a language, and `legal_documents.locale` stays only as an archive tag (secti
 
 Decision 080 added the home page banners: the pictures that slide in the shop's hero, uploaded from the console's "Home banners" tab
 (`/admin/home-banners`, the public `GET /store/v1/home-banners`; section "Home banners" below).
+
+Decision 089 added the home page sections: the rows below the hero, each a row of service cards (picked by staff, featured, best sellers, newest, or one
+group) or a row of promotion pictures, built in the console's "Home sections" tab (`/admin/home-sections`, the public `GET /store/v1/home-sections`; section
+"Home sections" below).
 
 Feature 29 (decision 038) added the English search: `GET /store/v1/search/suggest`, `GET /store/v1/search`, the engine path of
 `GET /store/v1/services?q=` and the console's `/admin/search/*` tools; everything of it is in `search/` (its own README) and section
@@ -114,6 +118,9 @@ Only this module reads and writes these tables (`scripts/module-map.mjs`); other
 | `help_articles` | The help centre and FAQ; an article can be linked to a service. The map's `locale` column is dropped (feature 30, migration 0037). |
 | `legal_documents` | Terms, privacy, refund and cookie documents, with archived versions. `locale` stays as an archive tag (feature 30, section "Legal documents: the one exception"). |
 | `home_banners` | The pictures of the home page's hero slider: picture, title, link, switch and position (decision 080, migration 0075; section "Home banners"). |
+| `home_sections` | The rows of the home page below the hero: title, kind (`services` or `images`), source, group, limit, switch and position (decision 089, migration 0081; section "Home sections"). |
+| `home_section_services` | The services staff picked for a `manual` section, in order; a service is picked once per section; deleted with the section or the service (decision 089). |
+| `home_section_images` | The pictures of a section of kind `images`: picture, size, title, link and position; at most 6 per section (decision 089). |
 
 ## Routes
 
@@ -272,6 +279,58 @@ The pictures that slide in the hero of the shop's home page. Table `home_banners
 - **Audit** (entity `home_banner`): `created home banner`, `edited home banner`, `turned on home banner`, `turned off home banner`, `replaced image of home banner`,
   `deleted home banner`, `changed the order of`. A `PATCH` that changes nothing writes no row.
 - No cache key, queue, job or outbox event: the shop reads the public route on its own cache.
+
+## Home sections (decision 089)
+
+The rows of the shop's home page below the hero and the brand tiles. Tables `home_sections`, `home_section_services` and `home_section_images` (migration
+0081, which also inserts three starting sections: "Featured services" (`featured`), "Best sellers" (`popular`) and "New arrivals" (`newest`), 8 services each,
+active). Code: `domain/home-section.ts` (the pure rules, `planSection`), `contracts/home-sections.contracts.ts`, `controllers/home-sections.controller.ts`,
+`application/home-section-admin.service.ts`, `infra/home-section.repository.ts`; the public read is `application/public-home-sections.service.ts`, served by
+`PublicContentController` (`homeSectionList`).
+
+| Route | Permission | What it does |
+|---|---|---|
+| `GET /admin/home-sections` | `storefront:read` | Every section with its picks (`services`: name, type, group, `onSale`) or pictures; filter `isActive`; default `sort`, then `id`. |
+| `POST /admin/home-sections` | `storefront:create` | `{ title, kind, source?, categoryId?, serviceLimit?, serviceIds? }`; active and last; `422` on `title` `too_many` with 12 sections. |
+| `PATCH /admin/home-sections/:id` | `storefront:update` | `title`, `source`, `categoryId`, `serviceLimit`, `serviceIds`, `isActive`; at least one key; `kind` is refused. |
+| `DELETE /admin/home-sections/:id` | `storefront:update` | `204`; the picks and picture rows go, the stored files stay. |
+| `POST /admin/home-sections/order` | `storefront:update` | `{ ids }` = all sections in the wanted order, positions 1..n; `422` on `ids` `stale` otherwise; `{ updated }`. |
+| `POST /admin/home-sections/:id/images` | `storefront:update` | Multipart `file`, `title`, optional `linkUrl`; last. `422` on `file`: `wrong_kind` (a `services` section), `too_many` (6 pictures). |
+| `PATCH /admin/home-sections/:id/images/:imageId` | `storefront:update` | `title`, `linkUrl` (`null` or empty removes it); at least one key. |
+| `DELETE /admin/home-sections/:id/images/:imageId` | `storefront:update` | `204`; the stored file stays. |
+| `POST /admin/home-sections/:id/images/order` | `storefront:update` | `{ ids }` = all pictures of the section; `stale` as above; `{ updated }`. |
+| `GET /store/v1/home-sections` | public | `{ sections: [{ id, title, kind, source, category, services, images }] }`, active only, in order; query `currency`; `Cache-Control: public, max-age=30`. |
+
+- **Rules** (`planSection`): a section is `services` (source `manual` by default, limit 8, 1 to 24) or `images` (no source, group, limit or picks); the kind never
+  changes; `categoryId` goes with the source `category` only (moving away clears it; a deleted group leaves the section with no group and no cards); `serviceIds`
+  are allowed only while the source is `manual` (at most 24, no repeats, each an existing service that is not archived); moving away from `manual` keeps the
+  picks. At most 12 sections; at most 6 pictures per section. The database repeats the shape of a section in CHECK constraints.
+- **The shop's cards** are the cards of `GET /store/v1/services`: an automatic source runs `StorefrontCatalogService.list` with the query the shop would send
+  (`featured=true`; `_sort=popular&_order=desc`; `_sort=listedAt&_order=desc`; `categoryId`), `manual` calls `StorefrontCatalogService.cardsOf` (the picks in
+  order, only the ones the shop can sell now, the hidden types dropped; decision 088). The retail group, the pricing context (which judges `currency`) and the
+  hidden types are read once per request. A `services` section with no card and an `images` section with no picture are left out of the answer.
+- **The console's `onSale` mark** comes from the catalog's `StorefrontServices.briefs` (names, types, groups) and `StorefrontQuotes.onSale` (listed, sellable, priced
+  for the retail group) with the hidden types applied; one query per kind of data whatever the number of sections.
+- **Locks**: create, delete and order take `pg_advisory_xact_lock(hashtextextended('home-sections', 0))`; the order then locks all rows `FOR UPDATE` in id order. A
+  picture write locks its section row first; the pictures' order then locks the pictures in id order. So the limits of 12 and 6, "last" and an order hold under
+  two requests at once.
+- **Picture rule**: the banner picture rule (`PublicImages.store`, `minSide` 400, JPEG, PNG, WebP, at most 2 MiB); stored before the transaction; a removed
+  picture or section keeps its file (`unreferenced()` counts `home_section_images`). The upload route is in `MULTIPART_ROUTES`.
+- **Audit** (entity `home_section`): `created home section`, `edited home section`, `turned on home section`, `turned off home section`, `deleted home section`,
+  `changed the order of`, `added picture to home section`, `edited picture of home section`, `removed picture from home section`, `changed the order of the pictures
+  of home section`. A `PATCH` that changes nothing writes no row.
+- **A service that goes away**: a deleted service takes its picks with it (the foreign key cascades). A service the catalog archived instead of deleting
+  (decision 082: a shop page refers to it) keeps its stored pick, but the console no longer lists it and the shop never shows it; the next save of the picks
+  drops the row, and it cannot be picked again. A deleted group leaves the section with `source: 'category'`, `categoryId: null` and no cards in the shop.
+- **The three starting sections** are rows inserted by the migration, not code: staff change, switch off or delete them like any other. With no retail group
+  every `services` section is left out of the public answer (nothing can be priced) and the `images` sections still show; the currency is judged only when a
+  retail group exists.
+- **The `category` source** reads the shop list for the group with the sort `group` (decision 090): the services come in the staff's order inside the group,
+  as on the services page.
+- No cache key, queue, job or outbox event.
+- Tests: `test/unit/modules/storefront/domain/home-section.spec.ts` (the rules) and `test/integration/storefront/home-sections.test.ts` (every route, each
+  refusal, the limits, concurrent creates, orders and uploads, the audit rows, the permissions and the public read). The file janitor's case for a section
+  picture is in `test/integration/platform/upload-janitor.test.ts`.
 
 ## Shop settings: Help Center, hidden service types, contact details (decision 088)
 

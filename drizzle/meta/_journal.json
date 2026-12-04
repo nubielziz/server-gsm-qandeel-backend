@@ -568,6 +568,13 @@
       "when": 1796298014547,
       "tag": "0080_rent_service_type",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1796346067435,
+      "tag": "0081_home_sections",
+      "breakpoints": true
     }
   ]
 }

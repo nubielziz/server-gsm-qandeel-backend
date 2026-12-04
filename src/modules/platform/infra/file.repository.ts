@@ -142,7 +142,7 @@ export async function ownsOrderFile(db: DbExecutor, accountId: number, fileId: n
  * Why: P4a (B166). A Dhru file order stores the upload before it places the order; when the placement is refused the file must not stay.
  * "Nothing points at it" is the one list of references, {@link unreferenced}: the tables that keep file ids in an array, which the database
  * cannot enforce (verification requests of the retired document check, ticket messages, dispute evidence), and every foreign key (an order's input or result file, an invoice
- * PDF, a payment receipt, a data request, a storefront image, a gateway logo, a home banner picture). A reference written at the same moment still makes the
+ * PDF, a payment receipt, a data request, a storefront image, a gateway logo, a home banner picture, a home section picture). A reference written at the same moment still makes the
  * delete fail on its foreign key. DEVIATION like {@link ownsOrderFile}: decision 016 wants those reads through the owning modules; that
  * list is the single place that names their tables.
  *
@@ -199,7 +199,8 @@ export function unreferenced(alias: string): SQL {
     and not exists (select 1 from data_requests where file_id = ${id})
     and not exists (select 1 from service_listings where image_file_id = ${id} or og_file_id = ${id})
     and not exists (select 1 from payment_gateways where logo_file_id = ${id})
-    and not exists (select 1 from home_banners where image_file_id = ${id})`;
+    and not exists (select 1 from home_banners where image_file_id = ${id})
+    and not exists (select 1 from home_section_images where image_file_id = ${id})`;
 }
 
 /**

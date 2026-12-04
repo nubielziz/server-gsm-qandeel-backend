@@ -97,7 +97,7 @@ describe('the upload janitor', () => {
     expect(await run()).toEqual({ deleted: 1, kept: 0 });
   });
 
-  it('keeps a file an order, a ticket message, a verification request stored earlier, a payment, a payment method logo, a home banner picture, an invoice or a dispute uses', async () => {
+  it('keeps a file an order, a ticket message, a verification request stored earlier, a payment, a payment method logo, a home banner picture, a home section picture, an invoice or a dispute uses', async () => {
     await insertCurrency(db, { code: 'USD' });
     const merchant = await insertWalletMerchant(db);
     const customer = await insertCustomer(db);
@@ -110,6 +110,7 @@ describe('the upload janitor', () => {
       payment: await storedFile(),
       logo: await storedFile(),
       banner: await storedFile(),
+      sectionPicture: await storedFile(),
       invoice: await storedFile(),
       dispute: await storedFile(),
     };
@@ -127,6 +128,18 @@ describe('the upload janitor', () => {
     await db
       .insert(s.homeBanners)
       .values({ imageFileId: used.banner.id, imageWidth: 1400, imageHeight: 832, title: 'Banner' });
+    const [section] = await db
+      .insert(s.homeSections)
+      .values({ title: 'Offers', kind: 'images', sort: 1 })
+      .returning({ id: s.homeSections.id });
+    await db.insert(s.homeSectionImages).values({
+      sectionId: section!.id,
+      imageFileId: used.sectionPicture.id,
+      imageWidth: 1400,
+      imageHeight: 832,
+      title: 'Offer',
+      sort: 1,
+    });
     const invoice = await insertInvoiceRow(db, merchant.id, { gatewayId, pdfFileId: used.invoice.id });
     const payment = await insertPendingPayment(db, invoice, gatewayId, { receiptFileId: used.payment.id });
     await db.insert(s.disputes).values({

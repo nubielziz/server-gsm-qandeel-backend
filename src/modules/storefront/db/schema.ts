@@ -28,9 +28,10 @@ import {
   timestampTz,
   updatedAt,
 } from '../../../infra/db/columns';
-import { retailPriceRules, services } from '../../catalog/db/schema';
+import { retailPriceRules, serviceCategories, services } from '../../catalog/db/schema';
 import { staffUsers } from '../../identity/db/schema';
 import { files } from '../../platform/db/schema';
+import { type SectionKind, type SectionSource, SECTION_KINDS, SECTION_SOURCES } from '../domain/home-section';
 
 /**
  * Kinds of content page: static pages and the blog.
@@ -782,3 +783,130 @@ export type HomeBanner = typeof homeBanners.$inferSelect;
 
 /** A row to insert into `home_banners`. */
 export type NewHomeBanner = typeof homeBanners.$inferInsert;
+
+/**
+ * The sections of the shop's home page below the hero and the brand tiles, in the order staff set.
+ *
+ * Why: decision 089: staff build that part of the home page from rows managed in the console. A section has a title and a kind fixed
+ * when it is created: `services` (a row of service cards whose `source` says where they come from, at most `service_limit` of them) or
+ * `images` (a row of promotion pictures, in `home_section_images`). `category_id` names the group of a `category` source; the group's
+ * deletion sets it to null and the section keeps `source` `category` and shows nothing. The checks tie the columns to the kind. At most 12
+ * rows (the write takes a lock to hold that; there is no database rule for a count). Migration 0081 inserts three starting sections.
+ */
+export const homeSections = pgTable(
+  'home_sections',
+  {
+    id: pk(),
+    /** the heading shown above the row, 1 to 80 characters on one line */
+    title: text().notNull(),
+    kind: text().$type<SectionKind>().notNull(),
+    /** where the services of a `services` section come from; null on an `images` section */
+    source: text().$type<SectionSource>(),
+    /** the group of a `category` source (a `service_categories` row); null for every other source and after the group is deleted */
+    categoryId: bigId().references((): AnyPgColumn => serviceCategories.id, { onDelete: 'set null' }),
+    /** how many services the shop shows at most, 1 to 24; null on an `images` section */
+    serviceLimit: integer(),
+    isActive: boolean().notNull().default(true),
+    sort: integer().notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check('home_sections_title_check', sql`char_length(${t.title}) between 1 and 80`),
+    check('home_sections_kind_check', inList(t.kind, SECTION_KINDS)),
+    check('home_sections_source_check', inList(t.source, SECTION_SOURCES)),
+    check('home_sections_service_limit_check', sql`${t.serviceLimit} is null or ${t.serviceLimit} between 1 and 24`),
+    // A picture section has no source, group or limit; a services section has a source and a limit; only a `category` source has a group.
+    check(
+      'home_sections_images_shape_check',
+      sql`${t.kind} <> 'images' or (${t.source} is null and ${t.categoryId} is null and ${t.serviceLimit} is null)`,
+    ),
+    check(
+      'home_sections_services_shape_check',
+      sql`${t.kind} <> 'services' or (${t.source} is not null and ${t.serviceLimit} is not null)`,
+    ),
+    check('home_sections_category_check', sql`${t.categoryId} is null or ${t.source} = 'category'`),
+    index('home_sections_active_sort_idx').on(t.isActive, t.sort),
+    index('home_sections_category_id_idx').on(t.categoryId),
+  ],
+);
+
+/** A row read from `home_sections`. */
+export type HomeSection = typeof homeSections.$inferSelect;
+
+/** A row to insert into `home_sections`. */
+export type NewHomeSection = typeof homeSections.$inferInsert;
+
+/**
+ * The services staff picked for a section whose source is `manual`, in the order staff set.
+ *
+ * Why: decision 089: `serviceIds` replaces the whole list of picks, at most 24. A pick dies with its section and with its service (a
+ * service that orders use is archived, not deleted, so its pick stays and the shop leaves it out while it is not on sale). The picks stay
+ * when staff move the section to another source, so they come back when staff choose `manual` again. Every table of the schema has an
+ * identity `id` (a structure test), so the pair (`section_id`, `service_id`) is a unique constraint rather than the primary key.
+ */
+export const homeSectionServices = pgTable(
+  'home_section_services',
+  {
+    id: pk(),
+    sectionId: fk((): AnyPgColumn => homeSections.id, 'cascade').notNull(),
+    serviceId: fk((): AnyPgColumn => services.id, 'cascade').notNull(),
+    /** the position among the picks of the section: 1, 2, 3... in the order sent */
+    sort: integer().notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    // A service is picked once per section (also the index behind the foreign key to the section).
+    unique('home_section_services_uq').on(t.sectionId, t.serviceId),
+    index('home_section_services_service_id_idx').on(t.serviceId),
+  ],
+);
+
+/** A row read from `home_section_services`. */
+export type HomeSectionService = typeof homeSectionServices.$inferSelect;
+
+/** A row to insert into `home_section_services`. */
+export type NewHomeSectionService = typeof homeSectionServices.$inferInsert;
+
+/**
+ * The promotion pictures of a section of kind `images`, in the order staff set.
+ *
+ * Why: decision 089: a picture is a stored public picture (`files`, content-addressed: a deleted picture keeps its file, so the foreign
+ * key to `files` is restrict as for `home_banners`), a title that is also the alt text, and an optional link (the banners' rule,
+ * `parseBannerLink`). At most 6 per section (the write locks the section row to hold that). A picture dies with its section.
+ */
+export const homeSectionImages = pgTable(
+  'home_section_images',
+  {
+    id: pk(),
+    sectionId: fk((): AnyPgColumn => homeSections.id, 'cascade').notNull(),
+    /** the picture: a `files` row under `media/` stored by `PublicImages` */
+    imageFileId: fk((): AnyPgColumn => files.id).notNull(),
+    /** pixels of the stored picture, read when it was stored */
+    imageWidth: integer().notNull(),
+    imageHeight: integer().notNull(),
+    /** the alt text */
+    title: text().notNull(),
+    /** a site path or an https address (domain/home-banner.ts); null = no link */
+    linkUrl: text(),
+    sort: integer().notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check('home_section_images_title_check', sql`char_length(${t.title}) between 1 and 120`),
+    check(
+      'home_section_images_link_url_check',
+      sql`${t.linkUrl} is null or char_length(${t.linkUrl}) between 1 and 500`,
+    ),
+    index('home_section_images_section_sort_idx').on(t.sectionId, t.sort),
+    index('home_section_images_image_file_id_idx').on(t.imageFileId),
+  ],
+);
+
+/** A row read from `home_section_images`. */
+export type HomeSectionImage = typeof homeSectionImages.$inferSelect;
+
+/** A row to insert into `home_section_images`. */
+export type NewHomeSectionImage = typeof homeSectionImages.$inferInsert;

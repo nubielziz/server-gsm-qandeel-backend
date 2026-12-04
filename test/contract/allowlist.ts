@@ -46,6 +46,16 @@ export const ALLOWLIST: readonly AllowlistEntry[] = [
       'cannot see as a typed body (the same case as the listing picture, B184).',
   },
   {
+    route: 'POST /admin/home-sections/:id/images',
+    part: 'request',
+    path: 'body',
+    rule: 'required',
+    mismatch: 'B289',
+    reason:
+      'Decision 089: a picture of a home section is a multipart body (`file`, `title`, `linkUrl`); the console builds a FormData from a File, which the contract extractor ' +
+      'cannot see as a typed body (the same case as the home banner picture, B288, and the listing picture, B184).',
+  },
+  {
     route: 'POST /admin/payment-gateways/:id/logo',
     part: 'request',
     path: 'body',

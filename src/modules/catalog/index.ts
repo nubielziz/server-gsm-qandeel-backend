@@ -89,6 +89,7 @@ export type {
   SellableField,
   SellableFilter,
   SellableService,
+  ServiceBrief,
   ServiceName,
 } from './application/storefront-services';
 export { coversSmallestOrder, showsInStock, smallestOrder } from './domain/storefront-availability';

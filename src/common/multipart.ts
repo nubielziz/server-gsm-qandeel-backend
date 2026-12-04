@@ -1,5 +1,5 @@
 // Multipart form bodies (decision 026 note, B157): the routes that accept them (a Dhru call, `POST /client/files`, the
-// service picture of feature 22, `POST /admin/service-listings/:id/image`, the payment method logo of feature 32, `POST /admin/payment-gateways/:id/logo`, the home banners of decision 080, and the ticket attachments of feature 28) get their text fields and uploaded files as one plain object before the guards run, so Dhru credentials in a multipart body are read like
+// service picture of feature 22, `POST /admin/service-listings/:id/image`, the payment method logo of feature 32, `POST /admin/payment-gateways/:id/logo`, the home banners of decision 080, the pictures of the home sections of decision 089, and the ticket attachments of feature 28) get their text fields and uploaded files as one plain object before the guards run, so Dhru credentials in a multipart body are read like
 // those of a form body, and the maintenance stage sees the Dhru `action`.
 import type { FastifyInstance } from 'fastify';
 import { cappedBody } from './capped-body';
@@ -45,6 +45,8 @@ export const MULTIPART_ROUTES: ReadonlySet<string> = new Set([
   // Decision 080: the pictures of the home page banners (public pictures, the same checks as the service picture).
   '/admin/home-banners',
   '/admin/home-banners/:id/image',
+  // Decision 089: the pictures of the home sections (public pictures, the same checks as a banner's).
+  '/admin/home-sections/:id/images',
   // Feature 28: the attachments of the support chat, uploaded by the holder of a ticket link and by staff.
   '/store/v1/tickets/:token/files',
   '/admin/support-tickets/:id/files',

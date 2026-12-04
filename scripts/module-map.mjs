@@ -170,6 +170,8 @@ export const modules = [
       'listing_publish_runs', 'listing_publish_items',
       // Decision 080: the pictures of the home page's hero slider.
       'home_banners',
+      // Decision 089: the sections of the home page below the hero, the services picked for them and their pictures.
+      'home_sections', 'home_section_services', 'home_section_images',
     ],
     retiredTables: [],
     rows: [

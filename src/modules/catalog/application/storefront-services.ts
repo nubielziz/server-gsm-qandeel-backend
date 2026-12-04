@@ -19,6 +19,8 @@ import {
   findServiceNames,
   findServiceFields,
 } from '../infra/storefront-services.repository';
+// The two reads of the console's home sections (decision 089), apart from the list above so the two changes merge cleanly.
+import { findCategoryNames, findServiceBriefs } from '../infra/storefront-services.repository';
 
 /** A service as the storefront needs it: no cost, no supplier, no staff-only flag. */
 export interface SellableService {
@@ -57,6 +59,20 @@ export interface ServiceName {
   readonly name: string;
   readonly type: ServiceType;
   readonly deliveryTime: string;
+}
+
+/** A service as the console's home sections name a pick: the catalog's own name, whatever the service's state. */
+export interface ServiceBrief {
+  readonly id: number;
+  /** The service's name in the catalog (not the listing's public title). */
+  readonly name: string;
+  readonly type: ServiceType;
+  /** `null` only on an archived service whose group was deleted. */
+  readonly categoryId: number | null;
+  /** The name of its group, `''` when it has none. */
+  readonly categoryName: string;
+  /** The service was archived (deleted while orders used it): it cannot be picked any more. */
+  readonly archived: boolean;
 }
 
 /** An order field of a service as the storefront shows it. */
@@ -254,6 +270,36 @@ export class StorefrontServices {
         { id: row.id, name: titles.get(row.id) ?? row.name, type: row.type, deliveryTime: row.deliveryTime },
       ]),
     );
+  }
+
+  /**
+   * Reads the catalog name, type, group and archive state of some services, whatever their state.
+   *
+   * Why: decision 089: the console names the services staff picked for a home section (also one that is switched off or archived), and
+   * the write refuses a pick that does not exist or is archived. `sellable` leaves out what the shop cannot sell, which is exactly what
+   * staff still need to see.
+   *
+   * @param db the database or a transaction
+   * @param ids the service ids
+   * @returns the brief by id (an id that does not exist is absent)
+   */
+  async briefs(db: DbExecutor, ids: readonly number[]): Promise<Map<number, ServiceBrief>> {
+    const rows = await findServiceBriefs(db, ids);
+    return new Map(rows.map((row) => [row.id, row]));
+  }
+
+  /**
+   * Reads the names of some categories (the shop's groups), whether they are active or not.
+   *
+   * Why: decision 089: a home section of source `category` shows its group's name in the console, and the write checks the group exists.
+   *
+   * @param db the database or a transaction
+   * @param ids the category ids
+   * @returns the name by id (an id that does not exist is absent)
+   */
+  async categoryNames(db: DbExecutor, ids: readonly number[]): Promise<Map<number, string>> {
+    const rows = await findCategoryNames(db, ids);
+    return new Map(rows.map((row) => [row.id, row.name]));
   }
 
   /**

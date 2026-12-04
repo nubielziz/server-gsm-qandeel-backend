@@ -4,7 +4,9 @@ import { Body, Controller, Param, Query, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { type BodyOf, type ParamsOf, type QueryOf, type ResultOf, Route } from '../../../common/contract';
 import { PublicContentService } from '../application/public-content.service';
+import { PublicHomeSectionsService } from '../application/public-home-sections.service';
 import { listPublicHomeBanners } from '../contracts/home-banners.contracts';
+import { listPublicHomeSections } from '../contracts/home-sections.contracts';
 import {
   getPublicHelp,
   getPublicPage,
@@ -15,6 +17,9 @@ import {
 
 /** What a browser or a CDN may keep the banner list for (the console's change shows within this time). */
 const BANNERS_CACHE_CONTROL = 'public, max-age=30';
+
+/** What a browser or a CDN may keep the home section list for: the banners' time (decision 089). */
+const SECTIONS_CACHE_CONTROL = BANNERS_CACHE_CONTROL;
 
 /**
  * The public content routes.
@@ -27,10 +32,14 @@ const BANNERS_CACHE_CONTROL = 'public, max-age=30';
  * @route GET /store/v1/pages
  * @route POST /store/v1/help/:slug/vote
  * @route GET /store/v1/home-banners
+ * @route GET /store/v1/home-sections
  */
 @Controller()
 export class PublicContentController {
-  constructor(private readonly content: PublicContentService) {}
+  constructor(
+    private readonly content: PublicContentService,
+    private readonly homeSections: PublicHomeSectionsService,
+  ) {}
 
   /**
    * Gets a page.
@@ -109,5 +118,22 @@ export class PublicContentController {
   homeBanners(@Res({ passthrough: true }) reply: FastifyReply): Promise<ResultOf<typeof listPublicHomeBanners>> {
     reply.header('cache-control', BANNERS_CACHE_CONTROL);
     return this.content.homeBanners();
+  }
+
+  /**
+   * Lists the sections of the home page below the hero.
+   *
+   * @param query the optional `currency` to price the cards in
+   * @param reply the reply, for the cache header
+   * @returns the active sections in the staff order, the empty ones left out
+   * @route GET /store/v1/home-sections
+   */
+  @Route(listPublicHomeSections)
+  homeSectionList(
+    @Query() query: QueryOf<typeof listPublicHomeSections>,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<ResultOf<typeof listPublicHomeSections>> {
+    reply.header('cache-control', SECTIONS_CACHE_CONTROL);
+    return this.homeSections.read(query.currency);
   }
 }

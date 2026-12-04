@@ -349,3 +349,69 @@ export async function findServiceFields(db: DbExecutor, serviceId: number): Prom
     .where(eq(serviceFields.serviceId, serviceId))
     .orderBy(asc(serviceFields.sort), asc(serviceFields.id));
 }
+
+/** What the console's home sections need to name a picked service, whatever its state today. */
+export interface ServiceBriefRow {
+  readonly id: number;
+  readonly name: string;
+  readonly type: ServiceType;
+  /** `null` only on an archived service whose group was deleted (decision 082). */
+  readonly categoryId: number | null;
+  /** The group's name, `''` when the service has no group. */
+  readonly categoryName: string;
+  readonly archived: boolean;
+}
+
+/**
+ * Reads the catalog name, type, group and archive state of some services, live or archived, active or not.
+ *
+ * Why: decision 089: staff pick services for a home section and the console must name each pick, also one that is switched off, archived
+ * or in a group the shop hides; `findSellableServices` leaves those out. The group is a left join: an archived service may have lost it.
+ *
+ * @param db the database or a transaction
+ * @param ids the service ids
+ * @returns one row per id that exists
+ */
+export async function findServiceBriefs(db: DbExecutor, ids: readonly number[]): Promise<ServiceBriefRow[]> {
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select({
+      id: services.id,
+      name: services.name,
+      type: services.type,
+      categoryId: services.categoryId,
+      categoryName: serviceCategories.name,
+      archivedAt: services.archivedAt,
+    })
+    .from(services)
+    .leftJoin(serviceCategories, eq(serviceCategories.id, services.categoryId))
+    .where(inArray(services.id, [...new Set(ids)]));
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    type: row.type,
+    categoryId: row.categoryId,
+    categoryName: row.categoryName ?? '',
+    archived: row.archivedAt !== null,
+  }));
+}
+
+/**
+ * Reads the names of some categories (groups), active or not.
+ *
+ * Why: decision 089: a home section of source `category` names its group; the console shows the name and the write checks the group exists.
+ *
+ * @param db the database or a transaction
+ * @param ids the category ids
+ * @returns one row per id that exists
+ */
+export async function findCategoryNames(
+  db: DbExecutor,
+  ids: readonly number[],
+): Promise<Array<{ id: number; name: string }>> {
+  if (ids.length === 0) return [];
+  return db
+    .select({ id: serviceCategories.id, name: serviceCategories.name })
+    .from(serviceCategories)
+    .where(inArray(serviceCategories.id, [...new Set(ids)]));
+}

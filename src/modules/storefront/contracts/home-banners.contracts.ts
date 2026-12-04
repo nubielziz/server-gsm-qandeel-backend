@@ -252,3 +252,6 @@ export const listPublicHomeBanners = defineRoute({
     },
   },
 });
+
+// The title and link fields are shared with the pictures of the home sections (decision 089), which follow the banners' rules.
+export { Title as BannerTitleField, Link as BannerLinkField };

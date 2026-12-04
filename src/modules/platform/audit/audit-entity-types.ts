@@ -79,6 +79,8 @@ export const AUDIT_ENTITY_TYPES = [
   'publish_run',
   // Decision 080: a banner of the home page's hero slider.
   'home_banner',
+  // Decision 089: a section of the home page below the hero (its services or its pictures).
+  'home_section',
 ] as const;
 
 /** One value of {@link AUDIT_ENTITY_TYPES}. */
