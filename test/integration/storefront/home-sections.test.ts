@@ -324,8 +324,9 @@ describe('the three starting sections', () => {
     });
     expect((await admin.patch(`/admin/home-sections/${best!.id}`, { isActive: false })).body.isActive).toBe(false);
     expect((await admin.delete(`/admin/home-sections/${fresh!.id}`)).status).toBe(204);
-    expect((await make({ title: 'After the starting ones', kind: 'services' })).sort).toBe(4);
-    // The positions are 1, 2 and 4 now; reversed they become 1, 2, 3, and the middle one does not move.
+    // A new section goes after the last one that is left (positions 1 and 2), so it takes position 3 again.
+    expect((await make({ title: 'After the starting ones', kind: 'services' })).sort).toBe(3);
+    // Reversed, the first and the last swap and the middle one does not move.
     expect(
       (await admin.post('/admin/home-sections/order', { ids: idsOf(await sectionRows()).reverse() })).body,
     ).toEqual({ updated: 2 });
@@ -664,7 +665,8 @@ describe('POST /admin/home-sections', () => {
   });
 
   it('refuses a key that a section of kind images does not have with 422 not_allowed on that key, storing nothing', async () => {
-    const group = await insertCategory((await testDb()).db, { name: 'Apple' });
+    // The shop world has its own group named Apple, and a group's name is unique.
+    const group = await insertCategory((await testDb()).db, { name: 'Spare group' });
     const shop = await shopWorld();
     const bodies: Array<[string, Record<string, unknown>]> = [
       ['source', { source: 'featured' }],
