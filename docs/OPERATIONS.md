@@ -159,6 +159,55 @@ it is not `<ROOT>/edge`, and then the mount of the folder in the compose file mu
 on it: close with your own address, check that your address reaches the hosts and that another network (a phone off Wi-Fi) gets 503
 on each, open, and check again.
 
+### The console on a private network (decision 092)
+
+The console is reached over a private network of the operator's devices, not over the internet. Caddy has a second listener for it,
+`:8080`, plain HTTP, with the routes of the console host; `deploy/compose.prod.yaml` publishes it on the server's loopback address only
+(`127.0.0.1:8080`). The private network's agent on the server ends TLS with a certificate of its own name and passes each request on.
+This installation uses Tailscale; the steps name its commands.
+
+1. **The private network.** In its admin pages: MagicDNS and HTTPS certificates on, device approval on, two-factor sign-in at the
+   identity provider. Install the client on every device that opens the console.
+2. **The server joins** as a machine with a neutral name (the name is written in public certificate logs) and without the network's
+   DNS settings, routes, SSH server or public sharing:
+
+   ```bash
+   tailscale up --hostname=console --accept-dns=false --accept-routes=false     # prints a link: open it and sign in
+   tailscale set --auto-update
+   ```
+
+   In the admin pages give the machine a tag, which also stops its key from expiring, and write the policy so that only the people
+   who use the console reach it, on TCP 443, and only the operator on TCP 22; no other rule may name the machine.
+3. **The agent serves the listener:**
+
+   ```bash
+   tailscale serve --bg 8080        # prints https://<machine>.<network>.ts.net; it proxies to http://127.0.0.1:8080
+   tailscale serve status
+   ```
+
+4. **The API learns the console's address.** In `.env.production`: `CONSOLE_BASE_URL=https://<machine>.<network>.ts.net`. While the
+   public console host still answers, also `CONSOLE_ORIGINS=https://<ADMIN_HOST>,https://<machine>.<network>.ts.net` (a given list
+   replaces the derived one; remove the line when the public host is gone). Then `gsmc up -d api worker`.
+5. **Check, from a device of the private network:** the console opens at that address with a valid certificate, sign-in and 2FA work,
+   the live updates arrive, a file uploads and downloads. The sessions list shows the device's address in the private network
+   (`100.x.y.z`), not `172.30.1.128` and not `172.30.1.2`. From a device outside the network the address does not answer.
+6. **The second lock.** In the console, Settings, Access: add an allow rule for the private network's ranges (Tailscale:
+   `100.64.0.0/10` and `fd7a:115c:a1e0::/48`), then turn the restriction on. The console refuses to turn it on unless the rule covers
+   the address the API sees for you, so this also proves step 5. From then on the API answers `403 IP_NOT_ALLOWED` on `/admin/*` to
+   any other address, whatever the edge routes.
+
+How the address travels. A connection through the loopback port reaches Caddy from the server's own address on the `edge` network,
+`172.30.1.128` (`docker network inspect gsm_edge` names it as the gateway; no container can have it). The listener answers 404 to
+every other peer, and only for that peer it passes on the `X-Forwarded-For` the agent wrote, which is the device's address; the agent
+drops such a header when a device sent one. `TRUST_PROXY` does not change. In Caddy's access log a console request has the client
+address `172.30.1.128`; the device's address and the person of the private network are in its request headers.
+
+When the private network is down the console cannot be reached; the shop, the merchant API and the webhooks are not touched. The way
+back in is the server's shell (the provider's console when SSH is on the private network too): `tailscale status`, `systemctl restart
+tailscaled`, `tailscale serve status`. A console locked by its own allow-list is opened from the shell:
+`gsmc exec postgres psql -U gsm -d gsm -c "update settings set value = 'false' where key = 'adminAllowlistOnly'"`; the API follows
+within a minute (the rules are cached for that long).
+
 ## 2. First deploy
 
 1. **Make the secrets** (keep them out of git and out of chat; two offline copies, section 5):

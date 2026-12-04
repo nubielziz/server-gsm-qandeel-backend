@@ -47,6 +47,9 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+      # Decision 092: the console's listener for a private network, on the server's loopback address only. Never without the
+      # `127.0.0.1:` in front: Docker would publish it on every address, past the host firewall.
+      - "127.0.0.1:8080:8080"
     environment:
       SHOP_HOST: ${SHOP_HOST:?}
       ADMIN_HOST: ${ADMIN_HOST:?}

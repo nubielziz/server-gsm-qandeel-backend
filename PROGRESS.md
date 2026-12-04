@@ -4,6 +4,21 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**The console moves to a private network (2026-12-05, decision 092; first of two releases).** The owner's order: no connection to the admin console
+except over the private network (Tailscale on this installation), neither by its host name nor by the server's address. This release adds the private
+way beside the public console host: Caddy has a second listener, `:8080`, plain HTTP, with the routes of the console host; `deploy/compose.prod.yaml`
+publishes it on the server's loopback address only (`127.0.0.1:8080:8080`); the private network's agent on the server (`tailscale serve`) ends TLS and
+passes each request on with the device's address in `X-Forwarded-For`. The listener answers 404 to every peer but the server itself (`172.30.1.128`, the
+server's own address on the `edge` network) and passes that header on to the API for that peer only, so sessions, audit rows, limits and the console's
+allow-list see the device's address; `TRUST_PROXY` does not change. No API code changed: the second lock is the existing allow-list of the console (IP
+rules with the restriction on), which the owner switches on once signed in over the private network. **Tried on the production server first** in a
+throwaway network of the same shape (removed afterwards): the peer of a loopback-published port is the network's gateway address, the header reaches the
+upstream as sent, another container gets 404, and the port does not answer on the public address. **Next (second release, after the owner has signed in
+over the private network):** remove the `{$ADMIN_HOST}` block, `ADMIN_HOST` and its DNS name; `edge-cdn.py` then expects two plain `reverse_proxy
+api:3000` lines, and the tests and the runbook lose the public console host. Runbook: `docs/OPERATIONS.md`, "The console on a private network".
+**Checks:** the tooling tests of the deploy files (153 pass), typecheck, lint, format and the English check, run locally; both forms of the Caddyfile
+(the repository's and the CDN copy) pass `caddy validate` in the image the server runs. The whole suite runs on GitHub.
+
 **An imported service starts at the supplier's price (2026-12-04, decision 091).** The owner asked why an imported price already carried a profit and
 ordered: no profit added by the import, and no setting for it. Until now the import (`POST /admin/suppliers/:id/import`) and Quick add stored the cost
 plus a suggested profit (6 % of the cost, at least 0.02) as `services.base_price`. Now they store the cost itself (`importPrice`,

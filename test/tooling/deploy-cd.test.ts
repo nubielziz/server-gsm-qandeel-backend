@@ -170,6 +170,21 @@ describe('deploy/cd/edge-cdn.py', () => {
     expect(after.length - before.length).toBe(5 + 4 * 4 + 1);
   });
 
+  it("carries the console's private listener over as it is: its peer is the server itself, never the CDN (decision 092)", async () => {
+    const listener = (text: string) => {
+      const start = text.indexOf('\nhttp://:8080 {\n');
+      return start < 0 ? '' : text.slice(start + 1, text.indexOf('\n}\n', start + 1));
+    };
+    const before = listener(read('deploy/Caddyfile'));
+    expect(before).not.toBe('');
+    const out = (await edge(usual)).stdout;
+    expect(listener(out)).toBe(before);
+    // The address it passes on is the one the private network's agent wrote, not the client address the CDN's header names.
+    expect(listener(out)).toContain('header_up X-Forwarded-For {http.request.header.X-Forwarded-For}');
+    expect(listener(out)).not.toContain('{client_ip}');
+    expect(listener(out)).toContain('@elsewhere not remote_ip 172.30.1.128');
+  });
+
   it('prints nothing and fails for a header or a range it cannot read, and for a file that already trusts a proxy', async () => {
     const dir = await tempDir();
     await writeFile(join(dir, 'bad.txt'), '10.0.0.0/8\nnot-a-range\n');

@@ -44,12 +44,15 @@ const service = (name: string): Service => {
 };
 
 describe('deploy/compose.prod.yaml', () => {
-  it('publishes ports on Caddy only', () => {
+  it("publishes ports on Caddy only: the web ports, and the console's private listener on the loopback address alone (decision 092)", () => {
     const withPorts = Object.entries(compose.services)
       .filter(([, definition]) => definition.ports !== undefined)
       .map(([name]) => name);
     expect(withPorts).toEqual(['caddy']);
-    expect(service('caddy').ports).toEqual(['80:80', '443:443', '443:443/udp']);
+    expect(service('caddy').ports).toEqual(['80:80', '443:443', '443:443/udp', '127.0.0.1:8080:8080']);
+    // Docker publishes a port without an address on every address of the server, past the host firewall: only the web ports may be.
+    const everywhere = (service('caddy').ports as string[]).filter((port) => !port.startsWith('127.0.0.1:'));
+    expect(everywhere).toEqual(['80:80', '443:443', '443:443/udp']);
   });
 
   it('runs the queue Redis with noeviction, an append-only file and a memory bound, the cache Redis with LRU and no persistence', () => {
@@ -492,6 +495,68 @@ describe('deploy/Caddyfile', () => {
     expect(service('caddy').volumes).toContain('../../edge:/etc/caddy/edge:ro');
     // The snippet itself writes no answer: it exists only while the server's file does.
     expect(snippet).not.toMatch(/respond|reverse_proxy|handle/);
+  });
+
+  // The console for a private network (decision 092): a plain-HTTP listener that only the server itself reaches.
+  const privateConsole = (() => {
+    const start = caddyfile.indexOf('\nhttp://:8080 {\n');
+    if (start < 0) throw new Error('no private listener of the console');
+    return caddyfile.slice(start + 1, caddyfile.indexOf('\n}\n', start + 1));
+  })();
+
+  it('serves the console on a private listener with the routes of the admin host, the shared log and no edge gate (decision 092)', () => {
+    expect(privateConsole).toContain('@api path /admin/* /health /reference /reference/* /store/v1/media/*\n');
+    expect(privateConsole).toMatch(/handle \{\s*import console_page_headers\s*reverse_proxy console:80\s*\}/);
+    expect(privateConsole).toContain('import common');
+    expect(privateConsole).toContain('import access_log');
+    const lines = activeLines(privateConsole);
+    expect(lines.indexOf('request_header -{$GEOIP_COUNTRY_HEADER:X-Visitor-Country}')).toBeGreaterThan(-1);
+    expect(lines.indexOf('request_header -{$GEOIP_COUNTRY_HEADER:X-Visitor-Country}')).toBeLessThan(
+      lines.findIndex((line) => line.startsWith('handle')),
+    );
+    // The closed edge names the operator's public address, which a device of the private network does not have.
+    expect(privateConsole).not.toContain('import edge_gate');
+    // Plain HTTP: the private network's agent ends TLS, so there is one such listener and it asks for no certificate.
+    expect(caddyfile.match(/^http:\/\/[^ ]* \{$/gm)).toEqual(['http://:8080 {']);
+    expect(privateConsole).not.toContain('tls');
+  });
+
+  it('answers 404 on the private listener to every peer but the server itself, before any route (decision 092)', () => {
+    expect(privateConsole).toContain(
+      '\t@elsewhere not remote_ip 172.30.1.128\n\thandle @elsewhere {\n\t\trespond 404\n\t}\n',
+    );
+    // The first handle of the listener: no route and no proxy can take a request before it.
+    const handles = activeLines(privateConsole).filter((line) => line.startsWith('handle'));
+    expect(handles).toEqual(['handle @elsewhere {', 'handle @api {', 'handle {']);
+    // 172.30.1.128 is the server's own address on the edge network: the first of the range the containers get theirs from, which
+    // Docker gives the server. No container has it: Caddy and the site have fixed addresses below the range.
+    const edge = compose.networks['edge']?.ipam?.config?.[0];
+    expect(edge).toEqual({ subnet: '172.30.1.0/24', ip_range: '172.30.1.128/25' });
+    const fixed = Object.values(compose.services).flatMap((definition) =>
+      definition.networks && !Array.isArray(definition.networks)
+        ? Object.values(definition.networks).map((network) => network?.ipv4_address)
+        : [],
+    );
+    expect(fixed).not.toContain('172.30.1.128');
+    // The port is reachable from outside the containers on the loopback address only.
+    expect(service('caddy').ports).toContain('127.0.0.1:8080:8080');
+  });
+
+  it("passes the device's address on as the private network's agent wrote it, on that listener only, and writes the scheme itself (decision 092)", () => {
+    expect(privateConsole).toContain(
+      '\t\treverse_proxy api:3000 {\n' +
+        '\t\t\theader_up X-Forwarded-For {http.request.header.X-Forwarded-For}\n' +
+        '\t\t\theader_up X-Forwarded-Host {host}\n' +
+        '\t\t\theader_up X-Forwarded-Proto https\n' +
+        '\t\t}\n',
+    );
+    // No public host passes a forwarded header of the request on.
+    expect(caddyfile.match(/\{http\.request\.header\.X-Forwarded-[A-Za-z]+\}/g)).toEqual([
+      '{http.request.header.X-Forwarded-For}',
+    ]);
+    for (const host of ['SHOP_HOST', 'ADMIN_HOST', 'API_HOST', 'FILES_HOST']) {
+      expect(block(host), host).not.toContain('X-Forwarded');
+    }
   });
 
   it('answers 404 on the API host except for the machine surfaces', () => {
