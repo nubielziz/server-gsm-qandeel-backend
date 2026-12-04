@@ -49,6 +49,16 @@ Frontend features covering this module: `storefront`, `settings` (rules in `RULE
 | `DELETE /admin/home-banners/:id` | admin | staff-permission `storefront:update` | 80 | `deleteHomeBanner` |
 | `POST /admin/home-banners/order` | admin | staff-permission `storefront:update` | 80 | `saveHomeBannerOrder` |
 | `GET /store/v1/home-banners` | store | public | 80 |  |
+| `GET /admin/home-sections` | admin | staff-permission `storefront:read` | 89 | `listHomeSections` |
+| `POST /admin/home-sections` | admin | staff-permission `storefront:create` | 89 | `createHomeSection` |
+| `PATCH /admin/home-sections/:id` | admin | staff-permission `storefront:update` | 89 | `updateHomeSection` |
+| `DELETE /admin/home-sections/:id` | admin | staff-permission `storefront:update` | 89 | `deleteHomeSection` |
+| `POST /admin/home-sections/order` | admin | staff-permission `storefront:update` | 89 | `saveHomeSectionOrder` |
+| `POST /admin/home-sections/:id/images` | admin | staff-permission `storefront:update` | 89 | `addHomeSectionImage` |
+| `PATCH /admin/home-sections/:id/images/:imageId` | admin | staff-permission `storefront:update` | 89 | `updateHomeSectionImage` |
+| `DELETE /admin/home-sections/:id/images/:imageId` | admin | staff-permission `storefront:update` | 89 | `deleteHomeSectionImage` |
+| `POST /admin/home-sections/:id/images/order` | admin | staff-permission `storefront:update` | 89 | `saveHomeSectionImageOrder` |
+| `GET /store/v1/home-sections` | store | public | 89 |  |
 
 ## GET /store/v1/config
 
@@ -363,5 +373,55 @@ Later consents reference this version. requires_reacceptance makes signed-in cus
 ## GET /store/v1/home-banners
 
 - **Map addition** (B-TBD home-banners, `scripts/map-additions/80-home-banners.mjs`): List the active home page banners in order. · public · stage 80 · tables home_banners, files
+- **Frontend**: none.
+
+## GET /admin/home-sections
+
+- **Map addition** (B-TBD home-sections, `scripts/map-additions/89-home-sections.mjs`): List the home page sections with their picked services or their pictures. · staff-permission `storefront:read` · stage 89 · tables home_sections, home_section_services, home_section_images, files · success 200
+- **Frontend**: `listHomeSections` (src/features/storefront/api/homeSections.ts:31) · params `query?: ListQuery` · returns `ListResult<HomeSection>`
+
+## POST /admin/home-sections
+
+- **Map addition** (B-TBD home-sections, `scripts/map-additions/89-home-sections.mjs`): Create a home page section: a row of services or a row of pictures (active, last). · staff-permission `storefront:create` · stage 89 · tables home_sections, home_section_services, audit_logs · success 201
+- **Frontend**: `createHomeSection` (src/features/storefront/api/homeSections.ts:43) · params `body: CreateHomeSectionBody` · returns `HomeSection`
+
+## PATCH /admin/home-sections/:id
+
+- **Map addition** (B-TBD home-sections, `scripts/map-additions/89-home-sections.mjs`): Change the title, source, group, limit or picks of a home page section, or switch it on or off. · staff-permission `storefront:update` · stage 89 · tables home_sections, home_section_services, audit_logs · success 200
+- **Frontend**: `updateHomeSection` (src/features/storefront/api/homeSections.ts:54) · params `id: number`, `body: UpdateHomeSectionBody` · returns `HomeSection`
+
+## DELETE /admin/home-sections/:id
+
+- **Map addition** (B-TBD home-sections, `scripts/map-additions/89-home-sections.mjs`): Delete a home page section with its picks and its picture rows (the stored pictures stay). · staff-permission `storefront:update` · stage 89 · tables home_sections, home_section_services, home_section_images, audit_logs · success 204
+- **Frontend**: `deleteHomeSection` (src/features/storefront/api/homeSections.ts:64) · params `id: number` · returns `void`
+
+## POST /admin/home-sections/order
+
+- **Map addition** (B-TBD home-sections, `scripts/map-additions/89-home-sections.mjs`): Set the order of all home page sections in one call, all or none. · staff-permission `storefront:update` · stage 89 · tables home_sections, audit_logs · success 200
+- **Frontend**: `saveHomeSectionOrder` (src/features/storefront/api/homeSections.ts:74) · params `body: HomeSectionOrderBody` · returns `HomeSectionOrderResult`
+
+## POST /admin/home-sections/:id/images
+
+- **Map addition** (B-TBD home-sections, `scripts/map-additions/89-home-sections.mjs`): Add a picture with a title and an optional link to a picture section (last). · staff-permission `storefront:update` · stage 89 · tables home_sections, home_section_images, files, audit_logs · success 201
+- **Frontend**: `addHomeSectionImage` (src/features/storefront/api/homeSections.ts:89) · params `id: number`, `input: AddHomeSectionImageInput` · returns `HomeSection`
+
+## PATCH /admin/home-sections/:id/images/:imageId
+
+- **Map addition** (B-TBD home-sections, `scripts/map-additions/89-home-sections.mjs`): Change the title or link of a picture of a home page section. · staff-permission `storefront:update` · stage 89 · tables home_sections, home_section_images, audit_logs · success 200
+- **Frontend**: `updateHomeSectionImage` (src/features/storefront/api/homeSections.ts:108) · params `id: number`, `imageId: number`, `body: UpdateHomeSectionImageBody` · returns `HomeSection`
+
+## DELETE /admin/home-sections/:id/images/:imageId
+
+- **Map addition** (B-TBD home-sections, `scripts/map-additions/89-home-sections.mjs`): Remove a picture from a home page section (its stored file stays). · staff-permission `storefront:update` · stage 89 · tables home_sections, home_section_images, audit_logs · success 204
+- **Frontend**: `deleteHomeSectionImage` (src/features/storefront/api/homeSections.ts:126) · params `id: number`, `imageId: number` · returns `void`
+
+## POST /admin/home-sections/:id/images/order
+
+- **Map addition** (B-TBD home-sections, `scripts/map-additions/89-home-sections.mjs`): Set the order of the pictures of a home page section in one call, all or none. · staff-permission `storefront:update` · stage 89 · tables home_sections, home_section_images, audit_logs · success 200
+- **Frontend**: `saveHomeSectionImageOrder` (src/features/storefront/api/homeSections.ts:140) · params `id: number`, `body: HomeSectionOrderBody` · returns `HomeSectionOrderResult`
+
+## GET /store/v1/home-sections
+
+- **Map addition** (B-TBD home-sections, `scripts/map-additions/89-home-sections.mjs`): List the active home page sections with their service cards or pictures, in order. · public · stage 89 · tables home_sections, home_section_services, home_section_images, files, service_listings, services
 - **Frontend**: none.
 

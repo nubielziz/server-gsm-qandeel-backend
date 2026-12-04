@@ -1,0 +1,116 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "x-total-count": "5"
+  },
+  "body": [
+    {
+      "id": 1,
+      "title": "Featured services",
+      "kind": "services",
+      "source": "featured",
+      "categoryId": null,
+      "categoryName": null,
+      "serviceLimit": 8,
+      "isActive": true,
+      "sort": 1,
+      "services": [],
+      "images": [],
+      "createdAt": "2026-10-02T12:00:00.000Z",
+      "updatedAt": "2026-10-22T12:00:00.000Z"
+    },
+    {
+      "id": 2,
+      "title": "Best sellers",
+      "kind": "services",
+      "source": "popular",
+      "categoryId": null,
+      "categoryName": null,
+      "serviceLimit": 8,
+      "isActive": true,
+      "sort": 2,
+      "services": [],
+      "images": [],
+      "createdAt": "2026-10-03T12:00:00.000Z",
+      "updatedAt": "2026-10-23T12:00:00.000Z"
+    },
+    {
+      "id": 3,
+      "title": "New arrivals",
+      "kind": "services",
+      "source": "newest",
+      "categoryId": null,
+      "categoryName": null,
+      "serviceLimit": 8,
+      "isActive": true,
+      "sort": 3,
+      "services": [],
+      "images": [],
+      "createdAt": "2026-10-04T12:00:00.000Z",
+      "updatedAt": "2026-10-24T12:00:00.000Z"
+    },
+    {
+      "id": 4,
+      "title": "Black discount",
+      "kind": "services",
+      "source": "manual",
+      "categoryId": null,
+      "categoryName": null,
+      "serviceLimit": 8,
+      "isActive": true,
+      "sort": 4,
+      "services": [
+        {
+          "id": 5,
+          "name": "AT&T USA Premier Unlock",
+          "type": "imei",
+          "categoryName": "Carrier unlock",
+          "onSale": true
+        },
+        {
+          "id": 14,
+          "name": "Xiaomi Mi Account Clean",
+          "type": "imei",
+          "categoryName": "Xiaomi",
+          "onSale": false
+        }
+      ],
+      "images": [],
+      "createdAt": "2026-10-05T12:00:00.000Z",
+      "updatedAt": "2026-10-25T12:00:00.000Z"
+    },
+    {
+      "id": 5,
+      "title": "Discount pictures",
+      "kind": "images",
+      "source": null,
+      "categoryId": null,
+      "categoryName": null,
+      "serviceLimit": null,
+      "isActive": true,
+      "sort": 5,
+      "services": [],
+      "images": [
+        {
+          "id": 1,
+          "title": "Black discount",
+          "linkUrl": "/services",
+          "imageUrl": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201400%20832%22%20width%3D%221400%22%20height%3D%22832%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%231c1c24%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%235a5a6e%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221400%22%20height%3D%22832%22%20fill%3D%22url(%23g)%22%2F%3E%3Ccircle%20cx%3D%221148%22%20cy%3D%22232.96000000000004%22%20r%3D%22349.44%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.1%22%2F%3E%3Ccircle%20cx%3D%22952.0000000000001%22%20cy%3D%22798.72%22%20r%3D%22416%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.08%22%2F%3E%3Ctext%20x%3D%22112%22%20y%3D%22416%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2284%22%20font-weight%3D%22700%22%20fill%3D%22%23fff%22%20fill-opacity%3D%221%22%3EBlack%20discount%3C%2Ftext%3E%3Ctext%20x%3D%22112%22%20y%3D%22515.84%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2237.8%22%20font-weight%3D%22400%22%20fill%3D%22%23fff%22%20fill-opacity%3D%220.85%22%3ELower%20prices%20on%20carrier%20unlocks%3C%2Ftext%3E%3C%2Fsvg%3E",
+          "imageWidth": 1400,
+          "imageHeight": 832
+        },
+        {
+          "id": 2,
+          "title": "Spring sale",
+          "linkUrl": "https://example.com/spring",
+          "imageUrl": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201400%20832%22%20width%3D%221400%22%20height%3D%22832%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%237a2e0e%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23e0792b%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221400%22%20height%3D%22832%22%20fill%3D%22url(%23g)%22%2F%3E%3Ccircle%20cx%3D%221148%22%20cy%3D%22232.96000000000004%22%20r%3D%22349.44%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.1%22%2F%3E%3Ccircle%20cx%3D%22952.0000000000001%22%20cy%3D%22798.72%22%20r%3D%22416%22%20fill%3D%22%23fff%22%20fill-opacity%3D%22.08%22%2F%3E%3Ctext%20x%3D%22112%22%20y%3D%22416%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2284%22%20font-weight%3D%22700%22%20fill%3D%22%23fff%22%20fill-opacity%3D%221%22%3ESpring%20sale%3C%2Ftext%3E%3Ctext%20x%3D%22112%22%20y%3D%22515.84%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-size%3D%2237.8%22%20font-weight%3D%22400%22%20fill%3D%22%23fff%22%20fill-opacity%3D%220.85%22%3EFresh%20offers%20every%20week%3C%2Ftext%3E%3C%2Fsvg%3E",
+          "imageWidth": 1400,
+          "imageHeight": 832
+        }
+      ],
+      "createdAt": "2026-10-06T12:00:00.000Z",
+      "updatedAt": "2026-10-26T12:00:00.000Z"
+    }
+  ]
+}

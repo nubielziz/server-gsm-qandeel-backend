@@ -1,7 +1,7 @@
 {
  "generatedBy": "scripts/extract-frontend-contract.mjs",
  "frontend": "../frontend-admin",
- "count": 284,
+ "count": 293,
  "endpoints": [
   {
    "key": "DELETE /admin/alert-rules/:id",
@@ -216,6 +216,97 @@
    "params": [
     {
      "name": "id",
+     "optional": false,
+     "typeText": "number",
+     "shape": {
+      "type": "number",
+      "alias": "Id"
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "void",
+   "returns": {
+    "type": "undefined"
+   }
+  },
+  {
+   "key": "DELETE /admin/home-sections/:id",
+   "fn": "deleteHomeSection",
+   "file": "src/features/storefront/api/homeSections.ts",
+   "line": 64,
+   "params": [
+    {
+     "name": "id",
+     "optional": false,
+     "typeText": "number",
+     "shape": {
+      "type": "number",
+      "alias": "Id"
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "void",
+   "returns": {
+    "type": "undefined"
+   }
+  },
+  {
+   "key": "DELETE /admin/home-sections/:id/images/:imageId",
+   "fn": "deleteHomeSectionImage",
+   "file": "src/features/storefront/api/homeSections.ts",
+   "line": 126,
+   "params": [
+    {
+     "name": "id",
+     "optional": false,
+     "typeText": "number",
+     "shape": {
+      "type": "number",
+      "alias": "Id"
+     }
+    },
+    {
+     "name": "imageId",
      "optional": false,
      "typeText": "number",
      "shape": {
@@ -6133,6 +6224,221 @@
         },
         "sort": {
          "type": "number"
+        },
+        "createdAt": {
+         "type": "string",
+         "alias": "IsoDateTime"
+        },
+        "updatedAt": {
+         "type": "string",
+         "alias": "IsoDateTime"
+        }
+       }
+      }
+     },
+     "total": {
+      "type": "number"
+     }
+    }
+   }
+  },
+  {
+   "key": "GET /admin/home-sections",
+   "fn": "listHomeSections",
+   "file": "src/features/storefront/api/homeSections.ts",
+   "line": 31,
+   "params": [
+    {
+     "name": "query",
+     "optional": true,
+     "typeText": "ListQuery",
+     "shape": {
+      "object": {
+       "start": {
+        "type": "number",
+        "optional": true
+       },
+       "end": {
+        "type": "number",
+        "optional": true
+       },
+       "sort": {
+        "array": {
+         "type": "string"
+        },
+        "optional": true
+       },
+       "order": {
+        "array": {
+         "enum": [
+          "asc",
+          "desc"
+         ]
+        },
+        "optional": true
+       },
+       "q": {
+        "type": "string",
+        "optional": true
+       },
+       "filters": {
+        "object": {},
+        "record": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "number"
+          },
+          {
+           "array": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "number"
+             },
+             {
+              "type": "boolean"
+             }
+            ]
+           }
+          },
+          {
+           "type": "boolean"
+          }
+         ],
+         "undefinable": true
+        },
+        "optional": true
+       }
+      }
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "ListResult<HomeSection>",
+   "returns": {
+    "object": {
+     "data": {
+      "array": {
+       "object": {
+        "id": {
+         "type": "number",
+         "alias": "Id"
+        },
+        "title": {
+         "type": "string"
+        },
+        "kind": {
+         "enum": [
+          "services",
+          "images"
+         ]
+        },
+        "source": {
+         "enum": [
+          "manual",
+          "category",
+          "featured",
+          "popular",
+          "newest"
+         ],
+         "nullable": true
+        },
+        "categoryId": {
+         "type": "number",
+         "nullable": true,
+         "alias": "Id"
+        },
+        "categoryName": {
+         "type": "string",
+         "nullable": true
+        },
+        "serviceLimit": {
+         "type": "number",
+         "nullable": true
+        },
+        "isActive": {
+         "type": "boolean"
+        },
+        "sort": {
+         "type": "number"
+        },
+        "services": {
+         "array": {
+          "object": {
+           "id": {
+            "type": "number",
+            "alias": "Id"
+           },
+           "name": {
+            "type": "string"
+           },
+           "type": {
+            "enum": [
+             "imei",
+             "server",
+             "remote",
+             "file",
+             "rent"
+            ]
+           },
+           "categoryName": {
+            "type": "string"
+           },
+           "onSale": {
+            "type": "boolean"
+           }
+          }
+         }
+        },
+        "images": {
+         "array": {
+          "object": {
+           "id": {
+            "type": "number",
+            "alias": "Id"
+           },
+           "title": {
+            "type": "string"
+           },
+           "linkUrl": {
+            "type": "string",
+            "nullable": true
+           },
+           "imageUrl": {
+            "type": "string"
+           },
+           "imageWidth": {
+            "type": "number"
+           },
+           "imageHeight": {
+            "type": "number"
+           }
+          }
+         }
         },
         "createdAt": {
          "type": "string",
@@ -23151,6 +23457,368 @@
    }
   },
   {
+   "key": "PATCH /admin/home-sections/:id",
+   "fn": "updateHomeSection",
+   "file": "src/features/storefront/api/homeSections.ts",
+   "line": 54,
+   "params": [
+    {
+     "name": "id",
+     "optional": false,
+     "typeText": "number",
+     "shape": {
+      "type": "number",
+      "alias": "Id"
+     }
+    },
+    {
+     "name": "body",
+     "optional": false,
+     "typeText": "UpdateHomeSectionBody",
+     "shape": {
+      "object": {
+       "title": {
+        "type": "string",
+        "optional": true
+       },
+       "source": {
+        "enum": [
+         "manual",
+         "category",
+         "featured",
+         "popular",
+         "newest"
+        ],
+        "optional": true
+       },
+       "categoryId": {
+        "type": "number",
+        "alias": "Id",
+        "optional": true
+       },
+       "serviceLimit": {
+        "type": "number",
+        "optional": true
+       },
+       "serviceIds": {
+        "array": {
+         "type": "number",
+         "alias": "Id"
+        },
+        "optional": true
+       },
+       "isActive": {
+        "type": "boolean",
+        "optional": true
+       }
+      }
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "HomeSection",
+   "returns": {
+    "object": {
+     "id": {
+      "type": "number",
+      "alias": "Id"
+     },
+     "title": {
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "services",
+       "images"
+      ]
+     },
+     "source": {
+      "enum": [
+       "manual",
+       "category",
+       "featured",
+       "popular",
+       "newest"
+      ],
+      "nullable": true
+     },
+     "categoryId": {
+      "type": "number",
+      "nullable": true,
+      "alias": "Id"
+     },
+     "categoryName": {
+      "type": "string",
+      "nullable": true
+     },
+     "serviceLimit": {
+      "type": "number",
+      "nullable": true
+     },
+     "isActive": {
+      "type": "boolean"
+     },
+     "sort": {
+      "type": "number"
+     },
+     "services": {
+      "array": {
+       "object": {
+        "id": {
+         "type": "number",
+         "alias": "Id"
+        },
+        "name": {
+         "type": "string"
+        },
+        "type": {
+         "enum": [
+          "imei",
+          "server",
+          "remote",
+          "file",
+          "rent"
+         ]
+        },
+        "categoryName": {
+         "type": "string"
+        },
+        "onSale": {
+         "type": "boolean"
+        }
+       }
+      }
+     },
+     "images": {
+      "array": {
+       "object": {
+        "id": {
+         "type": "number",
+         "alias": "Id"
+        },
+        "title": {
+         "type": "string"
+        },
+        "linkUrl": {
+         "type": "string",
+         "nullable": true
+        },
+        "imageUrl": {
+         "type": "string"
+        },
+        "imageWidth": {
+         "type": "number"
+        },
+        "imageHeight": {
+         "type": "number"
+        }
+       }
+      }
+     },
+     "createdAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     },
+     "updatedAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     }
+    }
+   }
+  },
+  {
+   "key": "PATCH /admin/home-sections/:id/images/:imageId",
+   "fn": "updateHomeSectionImage",
+   "file": "src/features/storefront/api/homeSections.ts",
+   "line": 108,
+   "params": [
+    {
+     "name": "id",
+     "optional": false,
+     "typeText": "number",
+     "shape": {
+      "type": "number",
+      "alias": "Id"
+     }
+    },
+    {
+     "name": "imageId",
+     "optional": false,
+     "typeText": "number",
+     "shape": {
+      "type": "number",
+      "alias": "Id"
+     }
+    },
+    {
+     "name": "body",
+     "optional": false,
+     "typeText": "UpdateHomeSectionImageBody",
+     "shape": {
+      "object": {
+       "title": {
+        "type": "string",
+        "optional": true
+       },
+       "linkUrl": {
+        "type": "string",
+        "nullable": true,
+        "optional": true
+       }
+      }
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "HomeSection",
+   "returns": {
+    "object": {
+     "id": {
+      "type": "number",
+      "alias": "Id"
+     },
+     "title": {
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "services",
+       "images"
+      ]
+     },
+     "source": {
+      "enum": [
+       "manual",
+       "category",
+       "featured",
+       "popular",
+       "newest"
+      ],
+      "nullable": true
+     },
+     "categoryId": {
+      "type": "number",
+      "nullable": true,
+      "alias": "Id"
+     },
+     "categoryName": {
+      "type": "string",
+      "nullable": true
+     },
+     "serviceLimit": {
+      "type": "number",
+      "nullable": true
+     },
+     "isActive": {
+      "type": "boolean"
+     },
+     "sort": {
+      "type": "number"
+     },
+     "services": {
+      "array": {
+       "object": {
+        "id": {
+         "type": "number",
+         "alias": "Id"
+        },
+        "name": {
+         "type": "string"
+        },
+        "type": {
+         "enum": [
+          "imei",
+          "server",
+          "remote",
+          "file",
+          "rent"
+         ]
+        },
+        "categoryName": {
+         "type": "string"
+        },
+        "onSale": {
+         "type": "boolean"
+        }
+       }
+      }
+     },
+     "images": {
+      "array": {
+       "object": {
+        "id": {
+         "type": "number",
+         "alias": "Id"
+        },
+        "title": {
+         "type": "string"
+        },
+        "linkUrl": {
+         "type": "string",
+         "nullable": true
+        },
+        "imageUrl": {
+         "type": "string"
+        },
+        "imageWidth": {
+         "type": "number"
+        },
+        "imageHeight": {
+         "type": "number"
+        }
+       }
+      }
+     },
+     "createdAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     },
+     "updatedAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     }
+    }
+   }
+  },
+  {
    "key": "PATCH /admin/incidents/:id",
    "fn": "updateIncident",
    "file": "src/features/system-health/api/incidents.ts",
@@ -29511,6 +30179,463 @@
     }
    ],
    "returnsText": "HomeBannerOrderResult",
+   "returns": {
+    "object": {
+     "updated": {
+      "type": "number"
+     }
+    }
+   }
+  },
+  {
+   "key": "POST /admin/home-sections",
+   "fn": "createHomeSection",
+   "file": "src/features/storefront/api/homeSections.ts",
+   "line": 43,
+   "params": [
+    {
+     "name": "body",
+     "optional": false,
+     "typeText": "CreateHomeSectionBody",
+     "shape": {
+      "object": {
+       "title": {
+        "type": "string"
+       },
+       "kind": {
+        "enum": [
+         "services",
+         "images"
+        ]
+       },
+       "source": {
+        "enum": [
+         "manual",
+         "category",
+         "featured",
+         "popular",
+         "newest"
+        ],
+        "optional": true
+       },
+       "categoryId": {
+        "type": "number",
+        "alias": "Id",
+        "optional": true
+       },
+       "serviceLimit": {
+        "type": "number",
+        "optional": true
+       },
+       "serviceIds": {
+        "array": {
+         "type": "number",
+         "alias": "Id"
+        },
+        "optional": true
+       }
+      }
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "HomeSection",
+   "returns": {
+    "object": {
+     "id": {
+      "type": "number",
+      "alias": "Id"
+     },
+     "title": {
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "services",
+       "images"
+      ]
+     },
+     "source": {
+      "enum": [
+       "manual",
+       "category",
+       "featured",
+       "popular",
+       "newest"
+      ],
+      "nullable": true
+     },
+     "categoryId": {
+      "type": "number",
+      "nullable": true,
+      "alias": "Id"
+     },
+     "categoryName": {
+      "type": "string",
+      "nullable": true
+     },
+     "serviceLimit": {
+      "type": "number",
+      "nullable": true
+     },
+     "isActive": {
+      "type": "boolean"
+     },
+     "sort": {
+      "type": "number"
+     },
+     "services": {
+      "array": {
+       "object": {
+        "id": {
+         "type": "number",
+         "alias": "Id"
+        },
+        "name": {
+         "type": "string"
+        },
+        "type": {
+         "enum": [
+          "imei",
+          "server",
+          "remote",
+          "file",
+          "rent"
+         ]
+        },
+        "categoryName": {
+         "type": "string"
+        },
+        "onSale": {
+         "type": "boolean"
+        }
+       }
+      }
+     },
+     "images": {
+      "array": {
+       "object": {
+        "id": {
+         "type": "number",
+         "alias": "Id"
+        },
+        "title": {
+         "type": "string"
+        },
+        "linkUrl": {
+         "type": "string",
+         "nullable": true
+        },
+        "imageUrl": {
+         "type": "string"
+        },
+        "imageWidth": {
+         "type": "number"
+        },
+        "imageHeight": {
+         "type": "number"
+        }
+       }
+      }
+     },
+     "createdAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     },
+     "updatedAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     }
+    }
+   }
+  },
+  {
+   "key": "POST /admin/home-sections/:id/images",
+   "fn": "addHomeSectionImage",
+   "file": "src/features/storefront/api/homeSections.ts",
+   "line": 89,
+   "params": [
+    {
+     "name": "id",
+     "optional": false,
+     "typeText": "number",
+     "shape": {
+      "type": "number",
+      "alias": "Id"
+     }
+    },
+    {
+     "name": "input",
+     "optional": false,
+     "typeText": "AddHomeSectionImageInput",
+     "shape": {
+      "object": {
+       "file": {
+        "type": "File"
+       },
+       "title": {
+        "type": "string"
+       },
+       "linkUrl": {
+        "type": "string",
+        "optional": true
+       }
+      }
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "HomeSection",
+   "returns": {
+    "object": {
+     "id": {
+      "type": "number",
+      "alias": "Id"
+     },
+     "title": {
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "services",
+       "images"
+      ]
+     },
+     "source": {
+      "enum": [
+       "manual",
+       "category",
+       "featured",
+       "popular",
+       "newest"
+      ],
+      "nullable": true
+     },
+     "categoryId": {
+      "type": "number",
+      "nullable": true,
+      "alias": "Id"
+     },
+     "categoryName": {
+      "type": "string",
+      "nullable": true
+     },
+     "serviceLimit": {
+      "type": "number",
+      "nullable": true
+     },
+     "isActive": {
+      "type": "boolean"
+     },
+     "sort": {
+      "type": "number"
+     },
+     "services": {
+      "array": {
+       "object": {
+        "id": {
+         "type": "number",
+         "alias": "Id"
+        },
+        "name": {
+         "type": "string"
+        },
+        "type": {
+         "enum": [
+          "imei",
+          "server",
+          "remote",
+          "file",
+          "rent"
+         ]
+        },
+        "categoryName": {
+         "type": "string"
+        },
+        "onSale": {
+         "type": "boolean"
+        }
+       }
+      }
+     },
+     "images": {
+      "array": {
+       "object": {
+        "id": {
+         "type": "number",
+         "alias": "Id"
+        },
+        "title": {
+         "type": "string"
+        },
+        "linkUrl": {
+         "type": "string",
+         "nullable": true
+        },
+        "imageUrl": {
+         "type": "string"
+        },
+        "imageWidth": {
+         "type": "number"
+        },
+        "imageHeight": {
+         "type": "number"
+        }
+       }
+      }
+     },
+     "createdAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     },
+     "updatedAt": {
+      "type": "string",
+      "alias": "IsoDateTime"
+     }
+    }
+   }
+  },
+  {
+   "key": "POST /admin/home-sections/:id/images/order",
+   "fn": "saveHomeSectionImageOrder",
+   "file": "src/features/storefront/api/homeSections.ts",
+   "line": 140,
+   "params": [
+    {
+     "name": "id",
+     "optional": false,
+     "typeText": "number",
+     "shape": {
+      "type": "number",
+      "alias": "Id"
+     }
+    },
+    {
+     "name": "body",
+     "optional": false,
+     "typeText": "HomeSectionOrderBody",
+     "shape": {
+      "object": {
+       "ids": {
+        "array": {
+         "type": "number",
+         "alias": "Id"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "HomeSectionOrderResult",
+   "returns": {
+    "object": {
+     "updated": {
+      "type": "number"
+     }
+    }
+   }
+  },
+  {
+   "key": "POST /admin/home-sections/order",
+   "fn": "saveHomeSectionOrder",
+   "file": "src/features/storefront/api/homeSections.ts",
+   "line": 74,
+   "params": [
+    {
+     "name": "body",
+     "optional": false,
+     "typeText": "HomeSectionOrderBody",
+     "shape": {
+      "object": {
+       "ids": {
+        "array": {
+         "type": "number",
+         "alias": "Id"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "init",
+     "optional": true,
+     "typeText": "ApiInit | undefined",
+     "shape": {
+      "object": {
+       "signal": {
+        "type": "AbortSignal",
+        "optional": true
+       },
+       "headers": {
+        "object": {},
+        "record": {
+         "type": "string"
+        },
+        "optional": true
+       }
+      }
+     }
+    }
+   ],
+   "returnsText": "HomeSectionOrderResult",
    "returns": {
     "object": {
      "updated": {

@@ -7,7 +7,7 @@
     "key": {
       "clientId": 1,
       "name": "API key 1",
-      "prefix": "gsm_VAjw",
+      "prefix": "gsm_kEBn",
       "allowedIps": [],
       "rateLimitPerMin": 60,
       "lastUsedAt": null,
@@ -18,6 +18,6 @@
       "createdByStaff": true,
       "id": 21
     },
-    "secret": "gsm_VAjwWsy4RbkEBnQB7FRMqJSJdYTXgvZ5TaSN3xbUV95d"
+    "secret": "gsm_kEBnQB7FRMqJSJdYTXgvZ5TaSN3xbUV95dFXx53czmSu"
   }
 }

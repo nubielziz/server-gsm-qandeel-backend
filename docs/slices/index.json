@@ -282,13 +282,13 @@
       "module": "storefront",
       "name": "Storefront & content",
       "domain": "H",
-      "rows": 31,
-      "endpoints": 42,
+      "rows": 41,
+      "endpoints": 52,
       "bySurface": {
-        "store": 13,
-        "admin": 29
+        "store": 14,
+        "admin": 38
       },
-      "frontendCalled": 28,
+      "frontendCalled": 37,
       "stages": [
         14,
         15,
@@ -297,7 +297,8 @@
         22,
         29,
         30,
-        80
+        80,
+        89
       ],
       "tables": 4,
       "scenarios": []

@@ -4,13 +4,13 @@
   "domain": "H",
   "generatedBy": "scripts/build-route-slices.mjs (do not edit by hand)",
   "counts": {
-    "rows": 31,
-    "endpoints": 42,
+    "rows": 41,
+    "endpoints": 52,
     "bySurface": {
-      "store": 13,
-      "admin": 29
+      "store": 14,
+      "admin": 38
     },
-    "frontendCalled": 28
+    "frontendCalled": 37
   },
   "stages": [
     14,
@@ -20,7 +20,8 @@
     22,
     29,
     30,
-    80
+    80,
+    89
   ],
   "ownedTables": [
     {
@@ -1635,6 +1636,406 @@
       "addition": {
         "file": "scripts/map-additions/80-home-banners.mjs",
         "spec": "B-TBD home-banners"
+      }
+    },
+    {
+      "key": "GET /admin/home-sections",
+      "method": "GET",
+      "path": "/admin/home-sections",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "List the home page sections with their picked services or their pictures.",
+      "access": "staff-permission",
+      "permission": "storefront:read",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:read",
+      "stage": 89,
+      "tables": [
+        "home_sections",
+        "home_section_services",
+        "home_section_images",
+        "files"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin GET /admin/home-sections",
+        "method": "GET",
+        "ops": null,
+        "path": "/admin/home-sections"
+      },
+      "module": "storefront",
+      "description": "List the home page sections with their picked services or their pictures.",
+      "frontend": {
+        "file": "src/features/storefront/api/homeSections.ts",
+        "line": 29,
+        "fn": "listHomeSections"
+      },
+      "addition": {
+        "file": "scripts/map-additions/89-home-sections.mjs",
+        "spec": "B-TBD home-sections"
+      },
+      "successStatus": 200
+    },
+    {
+      "key": "POST /admin/home-sections",
+      "method": "POST",
+      "path": "/admin/home-sections",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Create a home page section: a row of services or a row of pictures (active, last).",
+      "access": "staff-permission",
+      "permission": "storefront:create",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:create",
+      "stage": 89,
+      "tables": [
+        "home_sections",
+        "home_section_services",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin POST /admin/home-sections",
+        "method": "POST",
+        "ops": null,
+        "path": "/admin/home-sections"
+      },
+      "module": "storefront",
+      "description": "Create a home page section: a row of services or a row of pictures (active, last).",
+      "frontend": {
+        "file": "src/features/storefront/api/homeSections.ts",
+        "line": 41,
+        "fn": "createHomeSection"
+      },
+      "addition": {
+        "file": "scripts/map-additions/89-home-sections.mjs",
+        "spec": "B-TBD home-sections"
+      },
+      "successStatus": 201
+    },
+    {
+      "key": "PATCH /admin/home-sections/:id",
+      "method": "PATCH",
+      "path": "/admin/home-sections/:id",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Change the title, source, group, limit or picks of a home page section, or switch it on or off.",
+      "access": "staff-permission",
+      "permission": "storefront:update",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:update",
+      "stage": 89,
+      "tables": [
+        "home_sections",
+        "home_section_services",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin PATCH /admin/home-sections/:id",
+        "method": "PATCH",
+        "ops": null,
+        "path": "/admin/home-sections/:id"
+      },
+      "module": "storefront",
+      "description": "Change the title, source, group, limit or picks of a home page section, or switch it on or off.",
+      "frontend": {
+        "file": "src/features/storefront/api/homeSections.ts",
+        "line": 52,
+        "fn": "updateHomeSection"
+      },
+      "addition": {
+        "file": "scripts/map-additions/89-home-sections.mjs",
+        "spec": "B-TBD home-sections"
+      },
+      "successStatus": 200
+    },
+    {
+      "key": "DELETE /admin/home-sections/:id",
+      "method": "DELETE",
+      "path": "/admin/home-sections/:id",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Delete a home page section with its picks and its picture rows (the stored pictures stay).",
+      "access": "staff-permission",
+      "permission": "storefront:update",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:update",
+      "stage": 89,
+      "tables": [
+        "home_sections",
+        "home_section_services",
+        "home_section_images",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin DELETE /admin/home-sections/:id",
+        "method": "DELETE",
+        "ops": null,
+        "path": "/admin/home-sections/:id"
+      },
+      "module": "storefront",
+      "description": "Delete a home page section with its picks and its picture rows (the stored pictures stay).",
+      "frontend": {
+        "file": "src/features/storefront/api/homeSections.ts",
+        "line": 62,
+        "fn": "deleteHomeSection"
+      },
+      "addition": {
+        "file": "scripts/map-additions/89-home-sections.mjs",
+        "spec": "B-TBD home-sections"
+      },
+      "successStatus": 204
+    },
+    {
+      "key": "POST /admin/home-sections/order",
+      "method": "POST",
+      "path": "/admin/home-sections/order",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Set the order of all home page sections in one call, all or none.",
+      "access": "staff-permission",
+      "permission": "storefront:update",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:update",
+      "stage": 89,
+      "tables": [
+        "home_sections",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin POST /admin/home-sections/order",
+        "method": "POST",
+        "ops": null,
+        "path": "/admin/home-sections/order"
+      },
+      "module": "storefront",
+      "description": "Set the order of all home page sections in one call, all or none.",
+      "frontend": {
+        "file": "src/features/storefront/api/homeSections.ts",
+        "line": 72,
+        "fn": "saveHomeSectionOrder"
+      },
+      "addition": {
+        "file": "scripts/map-additions/89-home-sections.mjs",
+        "spec": "B-TBD home-sections"
+      },
+      "successStatus": 200
+    },
+    {
+      "key": "POST /admin/home-sections/:id/images",
+      "method": "POST",
+      "path": "/admin/home-sections/:id/images",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Add a picture with a title and an optional link to a picture section (last).",
+      "access": "staff-permission",
+      "permission": "storefront:update",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:update",
+      "stage": 89,
+      "tables": [
+        "home_sections",
+        "home_section_images",
+        "files",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin POST /admin/home-sections/:id/images",
+        "method": "POST",
+        "ops": null,
+        "path": "/admin/home-sections/:id/images"
+      },
+      "module": "storefront",
+      "description": "Add a picture with a title and an optional link to a picture section (last).",
+      "frontend": {
+        "file": "src/features/storefront/api/homeSections.ts",
+        "line": 87,
+        "fn": "addHomeSectionImage"
+      },
+      "addition": {
+        "file": "scripts/map-additions/89-home-sections.mjs",
+        "spec": "B-TBD home-sections"
+      },
+      "successStatus": 201
+    },
+    {
+      "key": "PATCH /admin/home-sections/:id/images/:imageId",
+      "method": "PATCH",
+      "path": "/admin/home-sections/:id/images/:imageId",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Change the title or link of a picture of a home page section.",
+      "access": "staff-permission",
+      "permission": "storefront:update",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:update",
+      "stage": 89,
+      "tables": [
+        "home_sections",
+        "home_section_images",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin PATCH /admin/home-sections/:id/images/:imageId",
+        "method": "PATCH",
+        "ops": null,
+        "path": "/admin/home-sections/:id/images/:imageId"
+      },
+      "module": "storefront",
+      "description": "Change the title or link of a picture of a home page section.",
+      "frontend": {
+        "file": "src/features/storefront/api/homeSections.ts",
+        "line": 106,
+        "fn": "updateHomeSectionImage"
+      },
+      "addition": {
+        "file": "scripts/map-additions/89-home-sections.mjs",
+        "spec": "B-TBD home-sections"
+      },
+      "successStatus": 200
+    },
+    {
+      "key": "DELETE /admin/home-sections/:id/images/:imageId",
+      "method": "DELETE",
+      "path": "/admin/home-sections/:id/images/:imageId",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Remove a picture from a home page section (its stored file stays).",
+      "access": "staff-permission",
+      "permission": "storefront:update",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:update",
+      "stage": 89,
+      "tables": [
+        "home_sections",
+        "home_section_images",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin DELETE /admin/home-sections/:id/images/:imageId",
+        "method": "DELETE",
+        "ops": null,
+        "path": "/admin/home-sections/:id/images/:imageId"
+      },
+      "module": "storefront",
+      "description": "Remove a picture from a home page section (its stored file stays).",
+      "frontend": {
+        "file": "src/features/storefront/api/homeSections.ts",
+        "line": 124,
+        "fn": "deleteHomeSectionImage"
+      },
+      "addition": {
+        "file": "scripts/map-additions/89-home-sections.mjs",
+        "spec": "B-TBD home-sections"
+      },
+      "successStatus": 204
+    },
+    {
+      "key": "POST /admin/home-sections/:id/images/order",
+      "method": "POST",
+      "path": "/admin/home-sections/:id/images/order",
+      "op": "action",
+      "surface": "admin",
+      "kind": "http",
+      "group": "storefront",
+      "descriptionAr": "Set the order of the pictures of a home page section in one call, all or none.",
+      "access": "staff-permission",
+      "permission": "storefront:update",
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "storefront:update",
+      "stage": 89,
+      "tables": [
+        "home_sections",
+        "home_section_images",
+        "audit_logs"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "admin POST /admin/home-sections/:id/images/order",
+        "method": "POST",
+        "ops": null,
+        "path": "/admin/home-sections/:id/images/order"
+      },
+      "module": "storefront",
+      "description": "Set the order of the pictures of a home page section in one call, all or none.",
+      "frontend": {
+        "file": "src/features/storefront/api/homeSections.ts",
+        "line": 138,
+        "fn": "saveHomeSectionImageOrder"
+      },
+      "addition": {
+        "file": "scripts/map-additions/89-home-sections.mjs",
+        "spec": "B-TBD home-sections"
+      },
+      "successStatus": 200
+    },
+    {
+      "key": "GET /store/v1/home-sections",
+      "method": "GET",
+      "path": "/store/v1/home-sections",
+      "op": "action",
+      "surface": "store",
+      "kind": "http",
+      "group": "content",
+      "descriptionAr": "List the active home page sections with their service cards or pictures, in order.",
+      "access": "public",
+      "permission": null,
+      "turnstile": false,
+      "idempotencyKey": false,
+      "authRaw": "public",
+      "stage": 89,
+      "tables": [
+        "home_sections",
+        "home_section_services",
+        "home_section_images",
+        "files",
+        "service_listings",
+        "services"
+      ],
+      "dhruResponse": null,
+      "origin": {
+        "row": "store GET /store/v1/home-sections",
+        "method": "GET",
+        "ops": null,
+        "path": "/store/v1/home-sections"
+      },
+      "module": "storefront",
+      "description": "List the active home page sections with their service cards or pictures, in order.",
+      "frontend": null,
+      "addition": {
+        "file": "scripts/map-additions/89-home-sections.mjs",
+        "spec": "B-TBD home-sections"
       }
     }
   ],

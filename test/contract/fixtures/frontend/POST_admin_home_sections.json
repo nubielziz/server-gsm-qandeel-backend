@@ -1,0 +1,21 @@
+{
+  "status": 201,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "id": 6,
+    "title": "Harvest sample",
+    "kind": "services",
+    "source": "manual",
+    "categoryId": null,
+    "categoryName": null,
+    "serviceLimit": 8,
+    "isActive": true,
+    "sort": 6,
+    "services": [],
+    "images": [],
+    "createdAt": "2026-10-31T12:00:00.000Z",
+    "updatedAt": "2026-10-31T12:00:00.000Z"
+  }
+}
