@@ -440,7 +440,12 @@ describe('deploy/Caddyfile', () => {
       .filter((line) => !line.trimStart().startsWith('#'))
       .join('\n');
     expect(active).not.toContain('script-src');
-    expect(active).toContain('header Strict-Transport-Security "max-age=31536000"');
+    // One year with the names under each host, written when the answer leaves: it takes the place of the header the API sends
+    // itself, so an answer carries it once.
+    expect(active).toMatch(
+      /\(common\) \{[^}]*\theader \{\n\t\tStrict-Transport-Security "max-age=31536000; includeSubDomains"\n\t\tdefer\n\t\}\n/,
+    );
+    expect(active.match(/Strict-Transport-Security/g)).toHaveLength(1);
   });
 
   it('removes the visitor-country header before the API on every host, with the name the API reads (decision 050)', () => {

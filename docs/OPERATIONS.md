@@ -36,7 +36,8 @@ the shop surfaces; keep one origin per audience). Neither warning stops the star
 session cookies are `SameSite=Lax`, which separates registrable domains, not hosts: a console host on another registrable domain than
 the shop's is the strongest separation, and the configuration supports it. **Page headers:** Caddy adds to the console's and the shop's
 pages (not to the API's answers, which carry their own) `Content-Security-Policy` with `frame-ancestors 'none'`, `X-Frame-Options: DENY`,
-`X-Content-Type-Options: nosniff` and a `Referrer-Policy`; HSTS is on every host. The script policies belong to the console and the
+`X-Content-Type-Options: nosniff` and a `Referrer-Policy`; HSTS is on every host, once per answer, for a year and with the names
+under the host (`includeSubDomains`): a name of the shop's domain that is served over plain HTTP stops opening in a browser that has seen the shop. The script policies belong to the console and the
 storefront.
 
 | Service | What it is |

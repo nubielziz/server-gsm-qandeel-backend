@@ -51,7 +51,12 @@
 	# the API needs that close to free the stream. The fourth path is the ticket stream of the support chat (feature 28).
 	@compressible not path /store/v1/me/stream /client/stream /admin/stream /store/v1/tickets/*/stream
 	encode @compressible zstd gzip
-	header Strict-Transport-Security "max-age=31536000"
+	# One year, and the names under each host too: every name of the shop's domain is served over HTTPS only. `defer` writes it when
+	# the answer leaves, in place of the one the API sends itself, so an answer carries the header once.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		defer
+	}
 	# The API's largest upload is 25 MiB plus form fields.
 	request_body {
 		max_size 27MB
