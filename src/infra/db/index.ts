@@ -9,7 +9,7 @@ export { PgListener } from './pg-listener';
 export type { ListenClient, PgListenerOptions } from './pg-listener';
 export { isForeignKeyViolation, isRetryableClash, isUniqueViolation, pgErrorInfo } from './pg-errors';
 export type { PgErrorInfo } from './pg-errors';
-export { escapeLike, listOrderBy, listWhere } from './list-sql';
+export { bigintArray, escapeLike, listOrderBy, listWhere } from './list-sql';
 export type { ListColumn, ListColumns } from './list-sql';
 export { REPORT_STATEMENT_TIMEOUT_MS, onCommit, runInTransaction, runOrDiscard } from './transaction';
 export type { IsolationLevel, TransactionContext, TransactionOptions, TransactionRunner } from './transaction';

@@ -365,7 +365,9 @@ sellable ids that also have a shop price (a typed price for the group, else a co
 `SellableFilter`, the SQL test `IN_STOCK_SQL`); `inStockIds(db, ids)`: which services are delivered from code stock and have enough
 available inventory codes for their smallest order (`showsInStock` / `smallestOrder` / `coversSmallestOrder`,
 `domain/storefront-availability.ts`; decision 069); `categoriesOf(db, ids)`: the categories of
-some services with counts (a category has one name, English only since decision 039); `names(db, ids)`: name, type and delivery time whatever the service's state;
+some services with counts (a category has one name, English only since decision 039); `inGroupOrder(db, ids)`: some services in group order (the
+group's `sort`, then id, the order of `categoriesOf`; then `services.sort`, then name, the console's Product / Services order; then the id;
+decision 090: the shop's `_sort=group` positions its listings by this list, bound as one array parameter); `names(db, ids)`: name, type and delivery time whatever the service's state;
 `fields(db, serviceId)`). Other modules import only `src/modules/catalog/index.ts` (lint rule
 `gsm/module-boundaries`). The export order matters (decision 032): the leaves identity injects come first, `CatalogAdminModule`
 (whose controllers use identity's decorators) last.

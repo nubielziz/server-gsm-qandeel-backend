@@ -2,9 +2,9 @@
 // pages, one page by slug, the FAQs of a service; feature 14a), the admin writes (insert, switch on or off, conflict checks; feature
 // 15) and the bulk publish's lock and slug reads (feature 31). One listing per service since feature 30 (decision 039). The joined
 // reads of the console rows are in foreign-reads.repository.ts.
-import { type SQL, and, asc, eq, inArray, like, ne, sql } from 'drizzle-orm';
-import type { ParsedListQuery } from '../../../common/contract';
-import { type DbExecutor, type ListColumns, escapeLike, listOrderBy, listWhere } from '../../../infra/db';
+import { type SQL, and, asc, eq, getTableColumns, inArray, like, ne, sql } from 'drizzle-orm';
+import type { ListSort, ParsedListQuery } from '../../../common/contract';
+import { type DbExecutor, type ListColumns, bigintArray, escapeLike, listOrderBy, listWhere } from '../../../infra/db';
 import {
   type HelpArticle,
   type NewServiceListing,
@@ -13,8 +13,11 @@ import {
   serviceListings,
 } from '../db/schema';
 
-/** The sort fields of the public service list; `price` is applied in code (the price is not a column), see `allListings`. */
-export type ListingSort = 'featured' | 'sort' | 'title' | 'popular' | 'listedAt' | 'price';
+/**
+ * The sort fields of the public service list; `price` is applied in code (the price is not a column), see `allListings`; `group` is the
+ * place of the service in the catalog's group order (decision 090), see {@link selectListings}.
+ */
+export type ListingSort = 'featured' | 'sort' | 'title' | 'popular' | 'listedAt' | 'price' | 'group';
 
 /** The wire fields the public list filters and searches, mapped to columns. */
 const COLUMNS: ListColumns = {
@@ -55,15 +58,63 @@ function publicWhere(
 }
 
 /**
+ * Reads the listings that match a condition, ordered by the sort keys, one window of them.
+ *
+ * Why: decision 090: the `group` sort orders the listings by the place of their service in a list the catalog already put in group order
+ * (`StorefrontServices.inGroupOrder`), which is `serviceIds` itself. The list is bound as ONE array parameter and joined as
+ * `unnest(ids) with ordinality`: Postgres hashes the (at most 10 000) ids once and looks each listing up. `array_position(ids, service_id)`
+ * would walk the array for every row, about 50 million comparisons for 10 000 rows, and a subquery per row would do the same. Every row
+ * the condition keeps has its id in the list, so the inner join drops none. Without `group` the query is the one this file always ran.
+ *
+ * @param db the database or a transaction
+ * @param serviceIds the service ids; in group order when `sort` names `group`, each id once
+ * @param where the condition of the list
+ * @param sort the sort keys (no `price`)
+ * @param limit the most rows to read
+ * @param offset the rows to skip
+ * @returns the listings in order
+ */
+async function selectListings(
+  db: DbExecutor,
+  serviceIds: readonly number[],
+  where: SQL | undefined,
+  sort: readonly ListSort[],
+  limit: number,
+  offset: number,
+): Promise<ServiceListing[]> {
+  if (!sort.some((key) => key.field === 'group')) {
+    return db
+      .select()
+      .from(serviceListings)
+      .where(where)
+      .orderBy(...listOrderBy(sort, COLUMNS, serviceListings.id))
+      .limit(limit)
+      .offset(offset);
+  }
+  return db
+    .select(getTableColumns(serviceListings))
+    .from(serviceListings)
+    .innerJoin(
+      sql`unnest(${bigintArray(serviceIds)}) with ordinality as placed(service_id, place)`,
+      sql`placed.service_id = ${serviceListings.serviceId}`,
+    )
+    .where(where)
+    .orderBy(...listOrderBy(sort, { ...COLUMNS, group: sql`placed.place` }, serviceListings.id))
+    .limit(limit)
+    .offset(offset);
+}
+
+/**
  * Lists one page of the listed service pages that can be sold.
  *
  * Why: the public list shows a listing only when it is switched on (`is_listed`) and its service is one the catalog says the
  * storefront may sell and has priced (`serviceIds`), so the total is exact. `brand`, `network` and `country` match
  * case-insensitively. The sorts `popular` (the stored 30-day sales) and `listedAt` are columns;
- * `price` is not, so a request that sorts by it goes through {@link allListings} instead.
+ * `price` is not, so a request that sorts by it goes through {@link allListings} instead. The sort `group` (decision 090) orders by the
+ * position of `service_id` in `serviceIds`, so then the ids must be in group order.
  *
  * @param db the database or a transaction
- * @param serviceIds the sellable and priced service ids (catalog)
+ * @param serviceIds the sellable and priced service ids (catalog); in group order when the sort names `group`
  * @param query the parsed list request (filters, search, sort, range); its sort must not name `price`
  * @returns the page of listings and the exact total
  */
@@ -75,13 +126,7 @@ export async function pageListings(
   if (serviceIds.length === 0) return { rows: [], total: 0 };
   const where = publicWhere(serviceIds, query);
   const [rows, [count]] = await Promise.all([
-    db
-      .select()
-      .from(serviceListings)
-      .where(where)
-      .orderBy(...listOrderBy(query.sort, COLUMNS, serviceListings.id))
-      .limit(query.range.limit)
-      .offset(query.range.start),
+    selectListings(db, serviceIds, where, query.sort, query.range.limit, query.range.start),
     db
       .select({ total: sql<number>`count(*)::int` })
       .from(serviceListings)
@@ -98,10 +143,11 @@ export const MAX_ALL_LISTINGS = 10_000;
  *
  * Why: a filter or sort on the price cannot be SQL (the price is `max(retail row, floor)` worked out in code, plus tax and the
  * exchange rate), so those requests read all matches, price them, filter and sort in code and slice the page themselves. The
- * `price` sort key is left out of the SQL order; the caller applies it (stable, so ties keep this order).
+ * `price` sort key is left out of the SQL order; the caller applies it (stable, so ties keep this order). The sort `group` is in the SQL
+ * order, so `serviceIds` must be in group order when the sort names it (decision 090).
  *
  * @param db the database or a transaction
- * @param serviceIds the sellable and priced service ids (catalog)
+ * @param serviceIds the sellable and priced service ids (catalog); in group order when the sort names `group`
  * @param query the parsed list request; the range is ignored
  * @returns the matching listings, at most {@link MAX_ALL_LISTINGS}
  */
@@ -112,12 +158,7 @@ export async function allListings(
 ): Promise<ServiceListing[]> {
   if (serviceIds.length === 0) return [];
   const sort = query.sort.filter((key) => key.field !== 'price');
-  return db
-    .select()
-    .from(serviceListings)
-    .where(publicWhere(serviceIds, query))
-    .orderBy(...listOrderBy(sort, COLUMNS, serviceListings.id))
-    .limit(MAX_ALL_LISTINGS);
+  return selectListings(db, serviceIds, publicWhere(serviceIds, query), sort, MAX_ALL_LISTINGS, 0);
 }
 
 /**

@@ -628,6 +628,152 @@ describe('the catalog filters, sorts and categories of feature 22', () => {
     // No number leaks through the popularity sort.
     expect(JSON.stringify(body(await get('/store/v1/services?_sort=popular')))).not.toContain('sales');
   });
+
+  describe('the list in group order (decision 090)', () => {
+    /**
+     * A shop of three groups whose `sort` differs from their id order (Carrier unlock, then Apple, then Credits) and whose services
+     * have positions that differ from their id order, so neither the ids nor the titles tell the order of the groups or of a group.
+     * `everything` is the order `_sort=group` must give.
+     */
+    async function groupedShop() {
+      const { db } = await testDb();
+      const world = await storefrontWorld(db);
+      const apple = world.icloud.categoryId;
+      const carrier = (await db.select().from(s.services).where(eq(s.services.id, world.att.serviceId)))[0]!
+        .categoryId!;
+      await db.update(s.serviceCategories).set({ sort: 2 }).where(eq(s.serviceCategories.id, apple));
+      await db.update(s.serviceCategories).set({ sort: 1 }).where(eq(s.serviceCategories.id, carrier));
+      const credits = await insertCategory(db, { name: 'Credits', type: 'server', sort: 3 });
+      await db.update(s.services).set({ sort: 30 }).where(eq(s.services.id, world.icloud.serviceId));
+      await db.update(s.services).set({ sort: 5 }).where(eq(s.services.id, world.att.serviceId));
+      const appleTwo = await addService(world, 'Apple two', '4.0000', apple, { service: { sort: 10 } });
+      const appleThree = await addService(world, 'Apple three', '5.0000', apple, { service: { sort: 20 } });
+      const carrierTwo = await addService(world, 'Carrier two', '6.0000', carrier, { service: { sort: 1 } });
+      const server = await addService(world, 'Server credit', '7.0000', credits, { type: 'server' });
+      const everything = [
+        carrierTwo.slug,
+        world.att.slug,
+        appleTwo.slug,
+        appleThree.slug,
+        world.icloud.slug,
+        server.slug,
+      ];
+      return { world, apple, carrier, credits, appleTwo, appleThree, carrierTwo, server, everything };
+    }
+    /** The slugs of a list request and its `x-total-count`. */
+    const listed = async (query: string) => {
+      const res = await get(`/store/v1/services?${query}`);
+      return { slugs: body(res).map((row: { slug: string }) => row.slug), total: res.headers['x-total-count'] };
+    };
+
+    it('lists every service group by group: the groups in menu order, the services of a group in the staff order', async () => {
+      const shop = await groupedShop();
+      expect((await listed('_sort=group')).slugs).toEqual(shop.everything);
+      expect((await listed('_sort=group&_order=asc')).slugs).toEqual(shop.everything);
+      // Descending reverses the whole sequence: the last group first, and inside a group the last service first.
+      const reversed = await listed('_sort=group&_order=desc');
+      expect(reversed.slugs).toEqual([...shop.everything].reverse());
+      expect(reversed.total).toBe('6');
+      // A key before `group` still counts (the featured service leads); keys after it only break ties that cannot happen.
+      expect((await listed('_sort=featured,group&_order=desc,asc')).slugs).toEqual([
+        shop.world.icloud.slug,
+        ...shop.everything.filter((slug) => slug !== shop.world.icloud.slug),
+      ]);
+      expect((await listed('_sort=group,title&_order=asc,desc')).slugs).toEqual(shop.everything);
+    });
+
+    it('composes with the category and the type filters, and counts exactly', async () => {
+      const shop = await groupedShop();
+      const appleOnly = [shop.appleTwo.slug, shop.appleThree.slug, shop.world.icloud.slug];
+      expect((await listed(`_sort=group&categoryId=${shop.apple}`)).slugs).toEqual(appleOnly);
+      expect((await listed(`_sort=group&_order=desc&categoryId=${shop.apple}`)).slugs).toEqual(
+        [...appleOnly].reverse(),
+      );
+      // Two groups given in the opposite order still come in the order of the menu.
+      expect((await listed(`_sort=group&categoryId=${shop.apple}&categoryId=${shop.carrier}`)).slugs).toEqual([
+        shop.carrierTwo.slug,
+        shop.world.att.slug,
+        ...appleOnly,
+      ]);
+      expect(await listed('_sort=group&type=server')).toEqual({ slugs: [shop.server.slug], total: '1' });
+      const imei = await listed('_sort=group&type=imei');
+      expect(imei.slugs).toEqual(shop.everything.filter((slug) => slug !== shop.server.slug));
+      expect(imei.total).toBe('5');
+      expect((await listed('_sort=group&brand=apple')).slugs).toEqual([shop.world.att.slug, shop.world.icloud.slug]);
+    });
+
+    it('composes with the price bounds (the priced path) and with a price sort named before or after it', async () => {
+      const shop = await groupedShop();
+      // 4.5 and up leaves out the iCloud check (3.99) and Apple two (4.00).
+      const dear = [shop.carrierTwo.slug, shop.world.att.slug, shop.appleThree.slug, shop.server.slug];
+      expect(await listed('_sort=group&minPrice=4.5')).toEqual({ slugs: dear, total: '4' });
+      expect((await listed('_sort=group&_order=desc&minPrice=4.5')).slugs).toEqual([...dear].reverse());
+      expect((await listed('_sort=group&minPrice=4.5&maxPrice=6.5')).slugs).toEqual([
+        shop.carrierTwo.slug,
+        shop.appleThree.slug,
+      ]);
+      // The page is cut after the order and the filter: the second service of the filtered sequence, and the exact total.
+      expect(await listed('_sort=group&minPrice=4.5&_start=1&_end=2')).toEqual({
+        slugs: [shop.world.att.slug],
+        total: '4',
+      });
+      // `group` first: a place is unique, so a price after it changes nothing. `price` first: it wins, and ties would keep the group order.
+      expect((await listed('_sort=group,price&_order=asc,asc')).slugs).toEqual(shop.everything);
+      expect((await listed('_sort=price,group&_order=asc,asc')).slugs).toEqual([
+        shop.world.icloud.slug,
+        shop.appleTwo.slug,
+        shop.appleThree.slug,
+        shop.carrierTwo.slug,
+        shop.server.slug,
+        shop.world.att.slug,
+      ]);
+    });
+
+    it('pages in group order without repeating or skipping a service, with the exact total', async () => {
+      const shop = await groupedShop();
+      const first = await listed('_sort=group&_start=0&_end=3');
+      const second = await listed('_sort=group&_start=3&_end=6');
+      expect(first).toEqual({ slugs: shop.everything.slice(0, 3), total: '6' });
+      expect(second).toEqual({ slugs: shop.everything.slice(3), total: '6' });
+      const lastFirst = await listed('_sort=group&_order=desc&_start=0&_end=4');
+      const lastSecond = await listed('_sort=group&_order=desc&_start=4&_end=8');
+      expect([...lastFirst.slugs, ...lastSecond.slugs]).toEqual([...shop.everything].reverse());
+      expect(lastSecond.total).toBe('6');
+    });
+
+    it('leaves the default order as it was', async () => {
+      const shop = await groupedShop();
+      const plain = (await listed('')).slugs;
+      // The staff order of the list: featured first, then the listing position, then the title.
+      expect(plain).toEqual((await listed('_sort=featured,sort,title&_order=desc,asc,asc')).slugs);
+      expect(plain[0]).toBe(shop.world.icloud.slug);
+      expect(plain.at(-1)).toBe(shop.world.att.slug);
+      expect(plain).not.toEqual(shop.everything);
+      expect(new Set(plain)).toEqual(new Set(shop.everything));
+    });
+
+    it('orders the matches of the database search by group like any other sort', async () => {
+      const shop = await groupedShop();
+      // "two" is in the titles of Apple two and Carrier two: Carrier unlock comes before Apple in the menu.
+      expect((await listed('q=two&_sort=group')).slugs).toEqual([shop.carrierTwo.slug, shop.appleTwo.slug]);
+      expect(await listed('q=two&_sort=group&_order=desc')).toEqual({
+        slugs: [shop.appleTwo.slug, shop.carrierTwo.slug],
+        total: '2',
+      });
+    });
+
+    it('draws the groups in the order of the menu: the first appearance of each group in the list is the order of the categories route', async () => {
+      await groupedShop();
+      const rows = body(await get('/store/v1/services?_sort=group')) as Array<{ category: { id: number } }>;
+      const appearances = [...new Set(rows.map((row) => row.category.id))];
+      const menu = (body(await get('/store/v1/categories')).categories as Array<{ id: number }>).map((row) => row.id);
+      expect(appearances).toEqual(menu);
+      expect(menu).toHaveLength(3);
+      // Each group's services stay together: no group appears twice in a row of headers.
+      const changes = rows.filter((row, i) => i > 0 && row.category.id !== rows[i - 1]!.category.id);
+      expect(changes).toHaveLength(2);
+    });
+  });
 });
 
 describe('GET /store/v1/categories', () => {
@@ -712,6 +858,34 @@ describe('GET /store/v1/categories', () => {
       const res = await get(`/store/v1/services?categoryId=${category.id}&_start=0&_end=1`);
       expect(res.headers['x-total-count']).toBe(String(category.serviceCount));
     }
+  });
+
+  it('lists more than 500 categories: the menu holds up to 2000 (decision 090)', async () => {
+    const { db } = await testDb();
+    const world = await storefrontWorld(db);
+    const created = await db
+      .insert(s.serviceCategories)
+      .values(Array.from({ length: 499 }, (_, i) => ({ name: `Group ${i}`, type: 'imei' as const })))
+      .returning({ id: s.serviceCategories.id });
+    const serviceIds: number[] = [];
+    for (const { id } of created) {
+      serviceIds.push(await insertService(db, id, { basePrice: '1.0000', cost: '0.1000', effectiveCost: '0.1000' }));
+    }
+    await db
+      .insert(s.serviceGroupPrices)
+      .values(serviceIds.map((serviceId) => ({ serviceId, groupId: world.groups.retail, price: '5.0000' })));
+    await db.insert(s.serviceListings).values(
+      serviceIds.map((serviceId) => ({
+        serviceId,
+        slug: `group-${serviceId}`,
+        publicTitle: `Group ${serviceId}`,
+        isListed: true,
+      })),
+    );
+    const { categories } = body(await get('/store/v1/categories'));
+    // The two groups of the world and the 499 made here: the old ceiling of 500 would have cut the last one.
+    expect(categories).toHaveLength(501);
+    expect(categories.at(-1).id).toBe(Math.max(...created.map((row) => row.id)));
   });
 
   it('is empty without a retail group', async () => {

@@ -108,3 +108,17 @@ export function listOrderBy(sort: readonly ListSort[], columns: ListColumns, tie
   const last = sort[0]?.order === 'desc' ? desc(tiebreak) : asc(tiebreak);
   return [...keys, last];
 }
+
+/**
+ * Binds a list of ids as ONE `bigint[]` parameter.
+ *
+ * Why: `inArray` and `sql.join` print one placeholder per id, so a list of 10 000 ids would be 10 000 placeholders. Postgres takes one
+ * array value, reads it once, and `any(...)` or `unnest(...)` then work on it. The ids are database ids (whole numbers), so the array
+ * literal needs no escaping.
+ *
+ * @param ids the ids; the order and any repeats are kept
+ * @returns SQL that is one parameter cast to `bigint[]`
+ */
+export function bigintArray(ids: readonly number[]): SQL {
+  return sql`${`{${ids.join(',')}}`}::bigint[]`;
+}

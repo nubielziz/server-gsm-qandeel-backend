@@ -154,7 +154,7 @@ Only this module reads and writes these tables (`scripts/module-map.mjs`); other
 | `GET /store/v1/help/:slug` | One published article; only the id at the start of the slug counts. |
 | `GET /store/v1/pages?kind=&q=&_sort=` | (22) The live pages without their bodies (`published`, or `noindex` with `noindex: true`); never drafts or legal documents; sorts `publishedAt` (default, newest first), `title`; up to 100 rows. |
 | `POST /store/v1/help/:slug/vote` | (22) `{ helpful }` -> `204`; one counted vote per visitor IP and article per day, repeats accepted and ignored with the same `204`; `updatedAt` does not move. |
-| `GET /store/v1/categories` | (22) The catalog categories that hold a listed, sellable, priced service, with `serviceCount`, in category order (one name per category since feature 30). |
+| `GET /store/v1/categories` | (22) The catalog categories that hold a listed, sellable, priced service, with `serviceCount`, in category order (one name per category since feature 30), at most 2000 (decision 090). |
 | `GET /store/v1/legacy-slugs/:kind/:slug` | (30) Where an old address in another language leads now: `{ path, slug }` (section "Feature 30: old addresses"). |
 
 ## Rules built
@@ -222,6 +222,14 @@ Only this module reads and writes these tables (`scripts/module-map.mjs`); other
   `listedAt`, `price`. A request without a price bound or price sort is one SQL page. One with them reads all matches (at most
   10 000), prices them with `StorefrontQuotes` (so the filtered price is the shown and charged one), filters, sorts by price (stable;
   rows tied on the keys before `price` are re-ordered) and slices the page itself, so `x-total-count` stays exact.
+- **The list in group order (decision 090)**: `_sort=group` lists the services group by group, in the order of `GET /store/v1/categories`
+  (`service_categories.sort`, then id), then the staff's order inside the group (`services.sort`, then name, as the console's Product /
+  Services table), then the id; `desc` reverses the whole sequence; keys after it have no effect. The catalog puts the sellable ids in that
+  order (`StorefrontServices.inGroupOrder`) and `listing.repository.ts` positions its rows by it (a join on `unnest($ids::bigint[]) with
+  ordinality`, one array parameter), on the plain page and on the priced path; without `group` the queries are the ones of before. With
+  `q`, the database fallback orders the matches like any sort; when the engine answers (it has no group order) `listFromEngine` reads the
+  best 1000 matches as a price sort does and `applyGroupSort` orders them in code (`x-search-truncated` when more matched). The menu route
+  lists up to 2000 groups (`MAX_CATEGORIES`).
 - **Popularity** (`jobs/popularity*.ts`): queue `maintenance`, job `storefront_popularity`, scheduler `storefront-popularity`, every 30
   minutes. It stores the non-rejected orders of the last 30 days (every channel, counted by `salesCountsByService` in `infra/foreign-reads.repository.ts`, a documented foreign read: importing the orders barrel from here closed a load-order cycle, decision 032) in
   `service_listings.sales_30d`, in one statement that writes only the rows whose value changed and never moves `updated_at`. The

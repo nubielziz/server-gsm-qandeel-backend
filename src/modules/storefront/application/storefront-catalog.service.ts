@@ -23,7 +23,7 @@ import type { LegacySlugKind, ServiceListing } from '../db/schema';
 import { categorySlug } from '../domain/category-slug';
 import { helpIdOfSlug } from '../domain/help-slug';
 import { narrowTypes, typesOnShow } from '../domain/hidden-types';
-import { type PricedListing, applyPriceSort } from '../domain/price-sort';
+import { type PricedListing, applyGroupSort, applyPriceSort } from '../domain/price-sort';
 import { SearchMatches } from '../search/application/search-matches';
 import { SearchResolver } from '../search/application/search-resolver';
 import { SearchTermsCounter } from '../search/application/search-terms-counter';
@@ -82,8 +82,8 @@ export interface ServiceListPage {
 /** The most services a price sort or price bounds read from the search engine. */
 const SEARCH_PRICE_READ = 1000;
 
-/** The most categories the menu route returns. */
-const MAX_CATEGORIES = 500;
+/** The most categories the menu route returns (the owner's catalog has 444 and grows). */
+const MAX_CATEGORIES = 2000;
 
 /** What else a caller of {@link StorefrontCatalogService.list} can say. */
 export interface ListOptions {
@@ -259,7 +259,10 @@ export class StorefrontCatalogService {
    * work over the best 1000 matches. When the engine is off, down or not ready, the database search above answers as before
    * (decision 038's fallback). Decision 088: both paths leave the hidden service types out (the database path narrows the catalog's
    * type filter, the engine path adds the types on show to its `filter_by` and re-checks each hit's type), so the total counts only what
-   * is on show and a `type` filter that names a hidden type finds nothing.
+   * is on show and a `type` filter that names a hidden type finds nothing. Decision 090: `_sort=group` lists the services in group order
+   * (the order of the menu, then the staff's order inside the group); the catalog puts the sellable ids in that order and the listing
+   * query positions its rows by it, on the plain page and on the priced path alike, and the engine's matches are ordered in code (see
+   * {@link StorefrontCatalogService.listFromEngine}).
    *
    * @param query the parsed list request (filters, search, sort, range, buyer country, currency and price bounds)
    * @param visitor who asks, for the search statistics (absent for internal callers: nothing is counted)
@@ -320,7 +323,11 @@ export class StorefrontCatalogService {
     // Decision 088: the one place the database list narrows by type. Nothing hidden leaves the request's types as they are.
     const types = narrowTypes(narrow.types ?? [], hidden);
     if (types === null) return { rows: [], total: 0 };
-    const ids = await this.services.priced(db, retailGroupId, { ...narrow, types });
+    const sellable = await this.services.priced(db, retailGroupId, { ...narrow, types });
+    // Decision 090: the `group` sort positions the listings by this list, so the catalog puts it in group order first.
+    const ids = query.sort.some((key) => key.field === 'group')
+      ? await this.services.inGroupOrder(db, sellable)
+      : sellable;
     const listQuery = { ...query, filters: rest };
 
     if (!min && !max && !query.sort.some((key) => key.field === 'price')) {
@@ -344,6 +351,9 @@ export class StorefrontCatalogService {
   /**
    * The list from the search engine, or `null` when the engine did not answer (the caller falls back to the database).
    *
+   * Decision 090: the engine has no group order (a group's position is not in the index), so `_sort=group` reads the matches the way a
+   * price sort does (the best 1000, `truncated` when more matched) and puts them in group order here, like `price` is applied here.
+   *
    * Side effects: engine calls; reads only in Postgres.
    */
   private async listFromEngine(
@@ -355,7 +365,11 @@ export class StorefrontCatalogService {
   ): Promise<ServiceListPage | null> {
     const db = this.db.db;
     const priceMode = min !== undefined || max !== undefined || query.sort.some((key) => key.field === 'price');
-    const sort = query.sort.flatMap((key) => (key.field === 'price' ? [] : [{ field: key.field, order: key.order }]));
+    const groupMode = query.sort.some((key) => key.field === 'group');
+    const readAll = priceMode || groupMode;
+    const sort = query.sort.flatMap((key) =>
+      key.field === 'price' || key.field === 'group' ? [] : [{ field: key.field, order: key.order }],
+    );
     const outcome = await this.matches.find({
       route: 'services',
       q: query.search!.text,
@@ -363,14 +377,14 @@ export class StorefrontCatalogService {
       sort: sort.length > 0 ? sort : [{ field: 'relevance', order: 'desc' }],
       offset: query.range.start,
       limit: query.range.limit,
-      readAll: priceMode,
+      readAll,
       extras: false,
     });
     if (outcome.engine === 'fallback' || outcome.value === null) return null;
     const { found, ids } = outcome.value;
     const hits = await this.resolver.resolve(db, context, ids, hidden);
     const pricedById = new Map(hits.map((hit) => [hit.listing.serviceId, hit.priced]));
-    if (!priceMode) {
+    if (!readAll) {
       const dropped = new Set(ids).size - hits.length;
       const rows = await this.cards(
         context,
@@ -383,7 +397,10 @@ export class StorefrontCatalogService {
       const gross = this.quotes.amounts(context, hit.priced.unitNet, 1).display.gross;
       return (!min || gross.cmp(min) >= 0) && (!max || gross.cmp(max) <= 0) ? [{ listing: hit.listing, gross }] : [];
     });
-    const ordered = applyPriceSort(items, query.sort);
+    const grouped = groupMode
+      ? applyGroupSort(items, query.sort, await this.groupPlaces(items.map((item) => item.listing.serviceId)))
+      : items;
+    const ordered = applyPriceSort(grouped, query.sort);
     const page = ordered.slice(query.range.start, query.range.start + query.range.limit);
     return {
       rows: await this.cards(context, page, pricedById),
@@ -391,6 +408,12 @@ export class StorefrontCatalogService {
       engine: 'typesense',
       truncated: found > SEARCH_PRICE_READ,
     };
+  }
+
+  /** The place (0 first) of each of some services in the catalog's group order, for matches the database did not order. */
+  private async groupPlaces(serviceIds: readonly number[]): Promise<Map<number, number>> {
+    const ordered = await this.services.inGroupOrder(this.db.db, serviceIds);
+    return new Map(ordered.map((id, place) => [id, place]));
   }
 
   /** Counts a search for the statistics (page 1, no filter but `q`; see `SearchTermsCounter`); never fails the request. */
@@ -419,7 +442,7 @@ export class StorefrontCatalogService {
    * so a category's count equals the list total filtered by it. Decision 088: a hidden service type is not on show, so its services are
    * not counted (the same narrowing as the list) and a category of that type is left out.
    *
-   * @returns the categories in category order, at most 500
+   * @returns the categories in category order, at most 2000
    */
   async categories(): Promise<CategoriesBody> {
     const db = this.db.db;

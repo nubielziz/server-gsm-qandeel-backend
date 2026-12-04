@@ -1,7 +1,7 @@
 // Drizzle queries of the storefront's view of the catalog (feature 14a): the services a group may buy and their order fields.
 // Read only; the visibility rule is the merchant catalog's (live, active, active category, group allowed).
 import { type SQL, and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
-import type { DbExecutor } from '../../../infra/db';
+import { type DbExecutor, bigintArray } from '../../../infra/db';
 import {
   type Service,
   type ServiceField,
@@ -271,6 +271,14 @@ export async function findInStockIds(db: DbExecutor, ids: readonly number[]): Pr
   return new Set(rows.map((row) => row.id));
 }
 
+/**
+ * The order of the groups (categories) on the shop: their `sort`, then their id.
+ *
+ * Why: one definition for the menu ({@link countServicesByCategory}) and for the list in group order
+ * ({@link findServiceIdsInGroupOrder}), so the headers of the list come in the order of the menu.
+ */
+const CATEGORY_ORDER = [asc(serviceCategories.sort), asc(serviceCategories.id)] as const;
+
 /** A category with the number of the given services in it. */
 export interface CategoryCountRow {
   readonly id: number;
@@ -301,7 +309,30 @@ export async function countServicesByCategory(db: DbExecutor, ids: readonly numb
     .innerJoin(serviceCategories, eq(serviceCategories.id, services.categoryId))
     .where(inArray(services.id, [...new Set(ids)]))
     .groupBy(serviceCategories.id)
-    .orderBy(asc(serviceCategories.sort), asc(serviceCategories.id));
+    .orderBy(...CATEGORY_ORDER);
+}
+
+/**
+ * Puts some services in group order: the group's position ({@link CATEGORY_ORDER}), then the staff's order inside the group (`services.sort`,
+ * then the name: the order the console's Product / Services table shows with `_sort=sort`, decision 063), then the id.
+ *
+ * Why: decision 090: the shop's service list in group order. The order lives here, with the groups; the storefront's listing query only
+ * positions its rows by the list this returns. The names are ordered by Postgres itself, so the shop and the console never differ on
+ * accents or case. The ids travel as one array parameter, so 10 000 of them are one value (see `bigintArray`).
+ *
+ * @param db the database or a transaction
+ * @param ids the service ids to order (the caller already decided which are public)
+ * @returns the ids that exist, each once, in group order (an unknown id is left out)
+ */
+export async function findServiceIdsInGroupOrder(db: DbExecutor, ids: readonly number[]): Promise<number[]> {
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select({ id: services.id })
+    .from(services)
+    .innerJoin(serviceCategories, eq(serviceCategories.id, services.categoryId))
+    .where(sql`${services.id} = any(${bigintArray(ids)})`)
+    .orderBy(...CATEGORY_ORDER, asc(services.sort), asc(services.name), asc(services.id));
+  return rows.map((row) => row.id);
 }
 
 /**

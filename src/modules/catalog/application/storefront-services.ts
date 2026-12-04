@@ -13,6 +13,7 @@ import {
   findPricedAmong,
   findPricedServiceIds,
   findPricedServicePage,
+  findServiceIdsInGroupOrder,
   findServiceIdsOfCategory,
   findSellableServices,
   findServiceNames,
@@ -187,6 +188,20 @@ export class StorefrontServices {
    */
   async categoriesOf(db: DbExecutor, serviceIds: readonly number[]): Promise<SellableCategory[]> {
     return countServicesByCategory(db, serviceIds);
+  }
+
+  /**
+   * Puts some services in group order: the group's position (the order of `categoriesOf`), then the staff's order inside the group, then the id.
+   *
+   * Why: decision 090: `GET /store/v1/services?_sort=group` lists the shop in the order of the console's Product / Services table, so the
+   * page can draw a header whenever the group changes. The storefront's listing query positions its rows by the list this returns.
+   *
+   * @param db the database or a transaction
+   * @param ids the service ids to order (the caller already decided which are public)
+   * @returns the ids that exist, each once, in group order
+   */
+  inGroupOrder(db: DbExecutor, ids: readonly number[]): Promise<number[]> {
+    return findServiceIdsInGroupOrder(db, ids);
   }
 
   /**

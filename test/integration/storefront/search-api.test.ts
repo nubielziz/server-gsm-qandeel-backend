@@ -375,6 +375,29 @@ describe('GET /store/v1/services?q=', () => {
     expect(json<Array<{ slug: string }>>(res)).toHaveLength(2);
   });
 
+  it('puts the matches in group order for a group sort, in both directions, as a read of the best 1000 matches (decision 090)', async () => {
+    // Both Samsung services sit in one group and neither was given a position, so the name decides: FRP before Network. The engine's own
+    // order for "samsung" is the popularity (50 and 20), so the descending order tells the engine's order from the group order.
+    const asc = await publicGet(t, '/store/v1/services?q=samsung&_sort=group&_order=asc');
+    expect(asc.headers['x-search-engine']).toBe('typesense');
+    expect(asc.headers['x-search-truncated']).toBeUndefined();
+    expect(asc.headers['x-total-count']).toBe('2');
+    expect(json<Array<{ slug: string }>>(asc).map((card) => card.slug)).toEqual([
+      'samsung-frp-bypass',
+      'samsung-network-unlock',
+    ]);
+    const desc = await publicGet(t, '/store/v1/services?q=samsung&_sort=group&_order=desc');
+    expect(desc.headers['x-search-engine']).toBe('typesense');
+    expect(json<Array<{ slug: string }>>(desc).map((card) => card.slug)).toEqual([
+      'samsung-network-unlock',
+      'samsung-frp-bypass',
+    ]);
+    // The page is cut after the order, and the total stays the number of matches.
+    const second = await publicGet(t, '/store/v1/services?q=samsung&_sort=group&_order=desc&_start=1&_end=2');
+    expect(second.headers['x-total-count']).toBe('2');
+    expect(json<Array<{ slug: string }>>(second).map((card) => card.slug)).toEqual(['samsung-frp-bypass']);
+  });
+
   it('is the database list without q, and adds no header there', async () => {
     const plain = await publicGet(t, '/store/v1/services');
     expect(plain.headers['x-search-engine']).toBeUndefined();

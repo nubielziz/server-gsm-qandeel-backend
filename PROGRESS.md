@@ -4,6 +4,23 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**The shop's service list in group order, and a menu of up to 2000 groups (2026-12-04, decision 090).** The owner's order: the services page lists all
+the services, grouped, each group's services together under a header with the group's name. `GET /store/v1/services` gains the sort `group`
+(`_order=asc|desc`): the group's position (`service_categories.sort`, then id: the order `GET /store/v1/categories` lists the groups in, one
+definition `CATEGORY_ORDER` in the catalog), then the staff's order inside the group (`services.sort`, then name: the console's Product / Services
+table), then the id; `desc` reverses the whole sequence; keys after it have no effect. The catalog puts the sellable ids in that order
+(`StorefrontServices.inGroupOrder`) and the listing query positions its rows by it (a join on `unnest($ids::bigint[]) with ordinality`, ONE array
+parameter, hashed so 10 000 ids stay fast; `bigintArray` in `src/infra/db/list-sql.ts`), on the plain page and on the priced path; it composes with
+every filter and with paging and `x-total-count` stays exact. A request without `group` runs exactly the queries of before. With `q`: the database
+fallback orders the matches like any sort; when the search engine answers (it has no group order) the best 1000 matches are read as a price sort
+reads them (`x-search-truncated`) and put in group order in code (`applyGroupSort`). `GET /store/v1/categories` lists up to 2000 groups (was 500;
+the owner has 444). No migration, table, route, queue, job, cache key or permission. **Checks:** typecheck, lint, format, English check and
+`db:check` locally; the tests (unit `list-sql.spec.ts`, `price-sort.spec.ts`; integration `test/integration/catalog/storefront-group-order.test.ts`,
+`storefront-catalog.test.ts`, `search-api.test.ts`) run on GitHub (the owner's order). The lead called the sort by hand on the isolated
+demo API (asc, desc, a group filter, a price bound, paging, a text search): the rows came in the order of `GET /store/v1/categories`. **To do after the merge:** the lead runs the contract and
+OpenAPI generators and the route generators once (the route's `sorts` and the two descriptions changed); the shop reads `_sort=group` and draws a
+header whenever `category.id` changes.
+
 **Shop settings: the Help Center switch, hidden service types, contact details (2026-12-03, decision 088).** The owner's three requests.
 Six flat `settings` keys on `PATCH /admin/storefront/settings` (`helpCenter`, `hiddenServiceTypes`, `contactTelegram`, `contactFacebook`,
 `contactEmail`, `contactPhone`; checked, trimmed, audited, shown by `GET /admin/settings`); `GET /store/v1/config` adds `helpCenter`,

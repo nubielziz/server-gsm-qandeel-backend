@@ -281,7 +281,7 @@ export const getStoreConfig = defineRoute({
 
 /** The list dialect of the public service list. */
 const SERVICE_LIST_QUERY = listQuery({
-  sorts: ['relevance', 'featured', 'sort', 'title', 'popular', 'listedAt', 'price'],
+  sorts: ['relevance', 'featured', 'sort', 'title', 'popular', 'listedAt', 'price', 'group'],
   // `relevance` leads the default order but means something only with `q` when the search engine answers; without it (no `q`, the
   // engine down) it is skipped and the order is the staff's, exactly as before feature 29.
   defaultSort: [
@@ -324,10 +324,14 @@ export const listStoreServices = defineRoute({
     '`price.gross` in the requested `currency` (inclusive; `minPrice` above `maxPrice` is `422` on `maxPrice`); `q` searches title, ' +
     'summary, brand and network; sort by `featured` (default: featured first), `sort`, `title`, `popular` (best sellers: the ' +
     'orders of the last 30 days, refreshed every 30 minutes, no number is shown), `listedAt` (first publication), `price` ' +
-    '(`gross`, in the requested currency) and `relevance` (how well the service matches `q`; the default order while `q` is set, ' +
+    '(`gross`, in the requested currency), `group` (the services group by group, as the Product / Services table of the console lists ' +
+    'them: the position of the group, the same order as `GET /store/v1/categories`, then the order the staff gave the services inside ' +
+    'the group, then the id; `desc` reverses the whole list; it works with every filter and with paging, so a page can draw a header ' +
+    'whenever the group changes) and `relevance` (how well the service matches `q`; the default order while `q` is set, ' +
     'ignored otherwise). With `q` the order and the match set come from the search engine, which forgives typos and knows ' +
-    'synonyms; `x-search-engine: typesense|fallback` says which answered, and with a price sort or price ' +
-    'bounds the set is the best 1000 matches (`x-search-truncated: true` when more matched). Pages of up to 100 rows with ' +
+    'synonyms; `x-search-engine: typesense|fallback` says which answered, and with a price sort, price ' +
+    'bounds or the `group` sort the set is the best 1000 matches (`x-search-truncated: true` when more matched); the engine knows no ' +
+    'group order, so `group` re-orders those matches by group after it answers. Pages of up to 100 rows with ' +
     '`x-total-count`. Public; cacheable for 30 seconds.',
   tags: ['storefront'],
   surface: 'store',
@@ -385,7 +389,7 @@ export const listStoreCategories = defineRoute({
     'The catalog categories that hold at least one service the shop sells: a switched-on page, a service that may be sold and a ' +
     'retail price. A category of a type staff hid is left out, and a service of a hidden type is never counted (decision 088). ' +
     '`serviceCount` equals `x-total-count` of `GET /store/v1/services` filtered by `categoryId`. In category order ' +
-    '(the staff `sort`), at most 500. Public; cacheable for 30 seconds.',
+    '(the staff `sort`), at most 2000. Public; cacheable for 30 seconds.',
   tags: ['storefront'],
   surface: 'store',
   access: 'public',

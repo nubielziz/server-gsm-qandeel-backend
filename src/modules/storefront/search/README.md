@@ -14,7 +14,7 @@ Slice B1 built the index side (documents, sync, rebuild, reconcile, terms; `sear
 | --- | --- |
 | `GET /store/v1/search/suggest` | the ghost text, up to 6 completions, up to 6 services (then nearby ones) with Postgres prices, up to 4 filter chips, "did you mean", the popular searches for an empty text, an IMEI intent. Limiter `search-suggest` (1200 a minute per address). |
 | `GET /store/v1/search` | the results page: the exact cards of `GET /store/v1/services`, facet counts (each group ignores its own selection), the price span (page 1, at most 1000 matches), "did you mean". Limiter `ip`. |
-| `GET /store/v1/services?q=` | unchanged array shape and `x-total-count`; the match set and the order come from the engine (`relevance` is the default sort while `q` is set), with a price sort or price bounds over the best 1000 (`x-search-truncated`). The database search answers only when the engine is off, down or not ready (decision 038). |
+| `GET /store/v1/services?q=` | unchanged array shape and `x-total-count`; the match set and the order come from the engine (`relevance` is the default sort while `q` is set), with a price sort, price bounds or the `group` sort (decision 090: the engine has no group order, so the best 1000 are put in group order in code) over the best 1000 (`x-search-truncated`). The database search answers only when the engine is off, down or not ready (decision 038). |
 | `GET /admin/search/index`, `POST /admin/search/index/rebuild` | the console's index status and "Rebuild index" (`storefront:read`, `storefront:publish`; the rebuild is audited, with its outbox event). Decision 068 retired the synonym, pin, hidden-term, report and preview tools. |
 
 Both public routes send `x-search-engine: typesense|fallback`.
