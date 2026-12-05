@@ -217,6 +217,7 @@ describe('deploy/compose.prod.yaml', () => {
   it('gives only the migrate service the owner role, and the backups the same role in their own variable (decision 055)', () => {
     expect(service('migrate').environment).toEqual({
       DATABASE_OWNER_URL: 'postgres://gsm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/gsm',
+      DATABASE_CA_FILE: '/run/secrets/pg_ca',
     });
     for (const name of Object.keys(compose.services)) {
       if (name === 'migrate') continue;
@@ -225,8 +226,30 @@ describe('deploy/compose.prod.yaml', () => {
     // The API and the worker connect with DATABASE_URL of .env.production, the application's own role.
     expect(read('deploy/compose.prod.yaml')).not.toContain('postgres://gsm_app');
     expect(service('backup').environment?.DATABASE_URL).toBe(
-      'postgres://gsm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/gsm',
+      'postgres://gsm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/gsm?sslmode=verify-full&sslrootcert=/run/secrets/pg_ca',
     );
+  });
+
+  it("gives every client of Postgres the authority's certificate, and makes each of them check the server (decision 094)", () => {
+    expect(compose.secrets.pg_ca).toEqual({ file: './secrets/pg-tls/ca.crt' });
+    // A client is a service that waits for Postgres. The database itself holds its own certificate and key, never the authority's file.
+    const clients = Object.keys(compose.services)
+      .filter((name) => 'postgres' in (service(name).depends_on ?? {}))
+      .sort();
+    expect(clients).toEqual(['api', 'backup', 'migrate', 'worker']);
+    for (const name of clients) expect(service(name).secrets, name).toEqual(['pg_ca']);
+    // The image's services: the driver reads the file DATABASE_CA_FILE names (verify-full: the authority and the host name).
+    for (const name of ['api', 'worker', 'migrate']) {
+      expect(service(name).environment?.DATABASE_CA_FILE, name).toBe('/run/secrets/pg_ca');
+    }
+    // The backup's clients are libpq's (pg_dump, pg_restore, psql): the URL itself carries the mode and the authority.
+    expect(service('backup').environment?.DATABASE_URL).toEndWith(
+      '@postgres:5432/gsm?sslmode=verify-full&sslrootcert=/run/secrets/pg_ca',
+    );
+    expect(service('backup').environment?.DATABASE_CA_FILE).toBeUndefined();
+    // The name every client connects to is the one in the certificate (deploy/postgres/make-tls.sh, PG_TLS_NAME's default).
+    expect(read('deploy/postgres/make-tls.sh')).toContain('name=${PG_TLS_NAME:-postgres}');
+    expect(read('.env.production.example')).toMatch(/^DATABASE_URL=postgres:\/\/gsm_app:[^@]+@postgres:5432\/gsm\s/m);
   });
 
   it('gives the backup container its own variables only, and the read-only MinIO user (decision 055)', () => {

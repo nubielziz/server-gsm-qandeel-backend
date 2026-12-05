@@ -4,11 +4,14 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
-**TLS between the application and PostgreSQL, the first of three releases (2026-12-05, decision 094; the owner's order).** PostgreSQL
+**TLS between the application and PostgreSQL, the second of three releases (2026-12-05, decision 094; the owner's order).** PostgreSQL
 starts with `ssl=on` and the certificate of an authority made for the installation (`deploy/postgres/make-tls.sh`, files in
-`deploy/secrets/pg-tls/`, outside git), and reads its connection rules from `deploy/postgres/pg_hba.conf`. The rules still take a
-connection without TLS: the second release gives the API, the worker, the migration job and the backup job the authority's certificate
-(`DATABASE_CA_FILE`), and the third removes that rule, so the server refuses anything else. **Before this release is deployed anywhere,
+`deploy/secrets/pg-tls/`, outside git), and reads its connection rules from `deploy/postgres/pg_hba.conf` (the first release). Every
+client now connects over TLS and checks the server: the API, the worker and the migration job through the new setting
+`DATABASE_CA_FILE` (`src/infra/db/tls.ts`; the compose secret `pg_ca`), the backup job through `sslmode=verify-full` in its URL. The
+configuration refuses `DATABASE_CA_FILE` beside a TLS word in a database URL, and the database module warns in the log from 60 days before
+the certificate ends. The rules still take a connection without TLS; **the third release removes that rule, and then needs
+`select pg_reload_conf()` by hand** (runbook, section 3, "Release with decision 094"). **Before this release is deployed anywhere,
 the certificate must exist on that server** (runbook, section 3, "Release with decision 094"); compose does not start PostgreSQL
 without it. Rehearsed against PostgreSQL 18.6 with the backend's driver under Bun 1.4.4 (the table in the decision).
 

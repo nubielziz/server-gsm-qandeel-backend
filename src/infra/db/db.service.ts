@@ -4,6 +4,7 @@ import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import type { Pool } from 'pg';
 import { APP_CONFIG, type AppConfig } from '../../config';
 import { type Database, createDrizzle, createPool } from './database';
+import { type DatabaseTls, databaseTlsFor } from './tls';
 import { type TransactionContext, type TransactionOptions, runInTransaction, runOrDiscard } from './transaction';
 import { databaseUrlFor } from './url';
 
@@ -13,7 +14,8 @@ import { databaseUrlFor } from './url';
  * Why: decision 005 wants one `Pool` per process with its size from the environment; every repository and the health
  * indicator share it. Under `NODE_ENV=test` it points at the test database (decision 014). Its connections carry the session time
  * limits of this process (decision 055: `DATABASE_STATEMENT_TIMEOUT_MS`, `DATABASE_LOCK_TIMEOUT_MS`,
- * `DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`).
+ * `DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`). With `DATABASE_CA_FILE` they are encrypted and the server's certificate is checked
+ * (decision 094); the file is read here, once, and a file that cannot be used stops the process from starting.
  *
  * Side effects: none until the first query; `onApplicationShutdown` ends the pool.
  */
@@ -23,10 +25,13 @@ export class DbService implements OnApplicationShutdown {
   readonly pool: Pool;
   /** The typed Drizzle database. Prefer {@link DbService.runInTransaction} for anything that writes. */
   readonly db: Database;
+  /** The TLS options of the pool's connections (decision 094); undefined when `DATABASE_CA_FILE` is not set. */
+  readonly tls: DatabaseTls | undefined;
   private closed = false;
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
-    this.pool = createPool(databaseUrlFor(config), config.database.poolMax, config.database.timeouts);
+    this.tls = databaseTlsFor(config);
+    this.pool = createPool(databaseUrlFor(config), config.database.poolMax, config.database.timeouts, this.tls);
     this.db = createDrizzle(this.pool);
   }
 

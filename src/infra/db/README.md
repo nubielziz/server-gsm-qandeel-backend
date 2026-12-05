@@ -13,6 +13,7 @@ modules.
 | Transaction helper with `afterCommit`                                   | `transaction.ts`                                                                |
 | Dedicated `LISTEN` connection that reconnects by itself                 | `pg-listener.ts` (`PgListener`; the outbox relay's wake-up)                     |
 | Migrator (advisory lock)                                                | `migrate.ts`                                                                    |
+| TLS options of a connection, from the authority's file (decision 094)   | `tls.ts`                                                                        |
 | Migrations                                                              | `drizzle/` at the repository root (SQL + snapshots, committed)                  |
 
 ## Commands
@@ -48,6 +49,13 @@ await this.db.runInTransaction(async ({ tx, afterCommit }) => {
   and does not stop the others (the data is already committed). A failing `COMMIT` (a deferred constraint such as the
   ledger zero-sum rule) also skips them.
 - `isolation: 'repeatable read' | 'serializable'` is optional; there is no automatic retry on a serialization failure.
+- **TLS (decision 094).** With `DATABASE_CA_FILE` (the certificate of the installation's own authority, made by
+  `deploy/postgres/make-tls.sh`) every connection is encrypted, and the driver checks the server's certificate against that authority
+  and against the host name of the URL, as libpq's `verify-full` does. `databaseTlsFor(config)` reads the file; the pool, the `LISTEN`
+  connection, the migrator and the grants step all take its result. The URLs must then carry no TLS word (`sslmode`, `sslrootcert` and
+  the others): the driver would use it in place of the authority, so the configuration refuses the pair. Unset means no TLS (development),
+  and under `NODE_ENV=test` the setting is ignored. At boot the database module logs a warning when the authority's certificate is within 60 days
+  of its end. In production the server itself refuses a connection without TLS (`deploy/postgres/pg_hba.conf`).
 - **Time limits (decision 055).** Every connection of the process's pool carries `statement_timeout`, `lock_timeout` and
   `idle_in_transaction_session_timeout` from `DATABASE_STATEMENT_TIMEOUT_MS` (default 15 s), `DATABASE_LOCK_TIMEOUT_MS` (5 s) and
   `DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS` (60 s); 0 means none, and under `NODE_ENV=test` all three default to none (the limit tests set

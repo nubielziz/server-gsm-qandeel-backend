@@ -2,6 +2,7 @@
 // migrations, and the pure reading of the two connection URLs it works from. Connects as the owner role, never as the application.
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
+import type { DatabaseTls } from './tls';
 
 /**
  * The tables that only ever receive new rows: the ledger, the order timeline, the audit log, the map from old ids to accounts, the rank
@@ -154,19 +155,24 @@ export function applicationRoleOf(appUrl: string, ownerUrl: string): Application
  *
  * @param ownerUrl the owner's connection string (`DATABASE_OWNER_URL`)
  * @param appUrl the application's connection string (`DATABASE_URL`): its user and password are the role to set up
+ * @param tls the TLS options of the owner's connection (decision 094); omitted means no TLS
  * @returns `same_role` when both URLs name one user, otherwise what was done and how many tables the schema holds
  * @throws {GrantsRefusedError} when the role would be a superuser or owns a table, or the URLs are not usable (a password with a
  *   character outside printable ASCII included)
  * @throws {Error} when the owner cannot connect or a statement fails (the transaction is rolled back)
  */
-export async function applyApplicationGrants(ownerUrl: string, appUrl: string): Promise<GrantsOutcome> {
+export async function applyApplicationGrants(
+  ownerUrl: string,
+  appUrl: string,
+  tls?: DatabaseTls,
+): Promise<GrantsOutcome> {
   const target = applicationRoleOf(appUrl, ownerUrl);
   if ('sameRole' in target) return { kind: 'same_role', role: target.sameRole };
   const { role, password } = target;
   // Computed before anything is connected: the plain password never leaves this function.
   const verifier = scramSha256Verifier(password);
 
-  const pool = new Pool({ connectionString: ownerUrl, max: 1, connectionTimeoutMillis: 10_000 });
+  const pool = new Pool({ connectionString: ownerUrl, max: 1, connectionTimeoutMillis: 10_000, ssl: tls });
   pool.on('error', () => undefined);
   try {
     const client = await pool.connect();

@@ -19,7 +19,7 @@ class FakeClient extends EventEmitter {
   readonly statements: string[] = [];
   ended = false;
 
-  constructor(readonly config: { application_name?: string; connectionString?: string }) {
+  constructor(readonly config: { application_name?: string; connectionString?: string; ssl?: unknown }) {
     super();
     FakeClient.instances.push(this);
   }
@@ -79,6 +79,28 @@ describe('PgListener', () => {
     expect(client.statements).toEqual(['LISTEN "outbox"', 'LISTEN "other_channel"']);
     expect(listener.listening).toBe(true);
     expect(connected).toEqual([false]);
+    await listener.stop();
+  });
+
+  it('gives its client the TLS options of the pool, and none without them (decision 094)', async () => {
+    const tls = { ca: 'the authority', rejectUnauthorized: true } as const;
+    FakeClient.instances = [];
+    const encrypted = new PgListener({
+      connectionString: 'postgres://u:p@postgres/db',
+      tls,
+      channels: ['outbox'],
+      applicationName: 'gsm-test-listener',
+      onNotification: () => undefined,
+      createClient: (config) => new FakeClient(config),
+      timers: new ManualTimers(),
+    });
+    await encrypted.start();
+    expect(FakeClient.instances[0]?.config.ssl).toEqual(tls);
+    await encrypted.stop();
+
+    const { listener } = setup();
+    await listener.start();
+    expect(FakeClient.instances[0]?.config.ssl).toBeUndefined();
     await listener.stop();
   });
 

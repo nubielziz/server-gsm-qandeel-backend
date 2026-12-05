@@ -220,6 +220,16 @@ function probeFolder(folder: string): void {
   }
 }
 
+/**
+ * The TLS options of the connection (decision 094): with DATABASE_CA_FILE it is encrypted and the server's certificate is checked
+ * against that authority and the host name; none without it, and none under NODE_ENV=test. Kept here, because this script imports
+ * nothing of src/.
+ */
+function databaseTls(env: Record<string, string | undefined>): { ca: string; rejectUnauthorized: true } | undefined {
+  const file = env.NODE_ENV === 'test' ? undefined : env.DATABASE_CA_FILE?.trim();
+  return file ? { ca: readFileSync(file, 'utf8'), rejectUnauthorized: true } : undefined;
+}
+
 /** The database URL of decision 014: DATABASE_URL, or DATABASE_URL_TEST under NODE_ENV=test. */
 function databaseUrl(env: Record<string, string | undefined>): string {
   const name = env.NODE_ENV === 'test' ? 'DATABASE_URL_TEST' : 'DATABASE_URL';
@@ -599,6 +609,7 @@ export async function main(
       types: TYPE_PARSERS,
       application_name: 'english-only-export',
       connectionTimeoutMillis: 10_000,
+      ssl: databaseTls(env),
     });
     client.on('error', () => undefined);
     await client.connect();

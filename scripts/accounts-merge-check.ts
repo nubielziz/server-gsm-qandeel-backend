@@ -438,10 +438,26 @@ export interface CommandDeps {
   readonly migrate: (env: Record<string, string | undefined>) => Promise<number>;
 }
 
+/**
+ * The TLS options of the connection (decision 094): with DATABASE_CA_FILE it is encrypted and the server's certificate is checked
+ * against that authority and the host name; none without it, and none under NODE_ENV=test. Kept here, because this script imports
+ * nothing of src/.
+ */
+function databaseTls(
+  env: Readonly<Record<string, string | undefined>>,
+): { ca: string; rejectUnauthorized: true } | undefined {
+  const file = env.NODE_ENV === 'test' ? undefined : env.DATABASE_CA_FILE?.trim();
+  return file ? { ca: readFileSync(file, 'utf8'), rejectUnauthorized: true } : undefined;
+}
+
 /** The real connection and the real migration command (`bun scripts/db-migrate.ts`, its output on this process's). */
 export const DEFAULT_DEPS: CommandDeps = {
   client: (url) => {
-    const client = new Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+    const client = new Client({
+      connectionString: url,
+      connectionTimeoutMillis: 10_000,
+      ssl: databaseTls(process.env),
+    });
     client.on('error', () => undefined);
     return client;
   },

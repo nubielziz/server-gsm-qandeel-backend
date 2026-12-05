@@ -146,6 +146,12 @@ export interface AppConfig {
      * (a URL without a host is local only when this is local too); the pool itself never receives it.
      */
     readonly driverHost: string | undefined;
+    /**
+     * `DATABASE_CA_FILE`: the file with the certificate of the database's own authority (decision 094). When set, every connection to
+     * Postgres is encrypted and the server's certificate is checked against it and against the host name. Ignored under
+     * `NODE_ENV=test`; unset means a connection without TLS.
+     */
+    readonly caFile: string | undefined;
     readonly poolMax: number;
     /**
      * Session limits of this process's pool (decision 055); 0 means no limit. Defaults 15 s, 5 s and 60 s; none under
@@ -404,6 +410,7 @@ const rawSchema = z.object({
   DATABASE_OWNER_URL: postgresUrl.optional(),
   DATABASE_URL_TEST: postgresUrl.optional(),
   PGHOST: z.string().optional(),
+  DATABASE_CA_FILE: z.string().startsWith('/', 'must be an absolute path').optional(),
   DATABASE_POOL_MAX: int(1, 200).optional(),
   DATABASE_STATEMENT_TIMEOUT_MS: int(0, 3_600_000).optional(),
   DATABASE_LOCK_TIMEOUT_MS: int(0, 600_000).optional(),
@@ -734,6 +741,24 @@ export const NODE_ENV_REMOTE_REFUSED =
 export const PLACEHOLDER_REFUSED =
   'still holds the CHANGE_ME placeholder of the template: replace it with the real value';
 
+/**
+ * Why: decision 094: the Postgres driver replaces its TLS options by what a connection string says, so one of these words in the URL
+ * would drop the authority of `DATABASE_CA_FILE` without a word (`sslmode=require` checks no certificate at all).
+ */
+export const DATABASE_TLS_WORDS_REFUSED =
+  'must not carry a TLS setting (ssl, sslmode, sslrootcert, sslcert, sslkey, sslnegotiation, uselibpqcompat) while DATABASE_CA_FILE is set: the driver would use it in place of the authority in that file; remove it from the URL';
+
+/** The query words of a connection string that the Postgres driver reads as TLS settings (decision 094). */
+const DATABASE_TLS_WORDS = [
+  'ssl',
+  'sslmode',
+  'sslrootcert',
+  'sslcert',
+  'sslkey',
+  'sslnegotiation',
+  'uselibpqcompat',
+] as const;
+
 /** Why: decision 055: a service on another machine is reached over a network, so its password must resist guessing. */
 export const WEAK_PASSWORD_REFUSED = 'must carry a password of at least 16 characters in production';
 
@@ -920,6 +945,19 @@ function resolveConfig(raw: RawEnv, fail: (variable: string, message: string) =>
       60_000,
     ),
   };
+
+  // Decision 094: with the authority's file, the URLs must leave TLS to it. Under NODE_ENV=test the file is not used at all.
+  const databaseCaFile = testing ? undefined : raw.DATABASE_CA_FILE;
+  if (databaseCaFile !== undefined) {
+    for (const [variable, value] of [
+      ['DATABASE_URL', raw.DATABASE_URL],
+      ['DATABASE_OWNER_URL', raw.DATABASE_OWNER_URL],
+    ] as const) {
+      if (value === undefined) continue;
+      const words = new URL(value).searchParams;
+      if (DATABASE_TLS_WORDS.some((word) => words.has(word))) fail(variable, DATABASE_TLS_WORDS_REFUSED);
+    }
+  }
 
   const keysText = withDefault(
     'ENCRYPTION_KEYS',
@@ -1163,6 +1201,7 @@ function resolveConfig(raw: RawEnv, fail: (variable: string, message: string) =>
       testUrl: raw.DATABASE_URL_TEST ?? DEV_DEFAULTS.databaseUrlTest,
       ownerUrl: testing ? undefined : raw.DATABASE_OWNER_URL,
       driverHost: raw.PGHOST,
+      caFile: databaseCaFile,
       poolMax: raw.DATABASE_POOL_MAX ?? 10,
       timeouts: databaseTimeouts,
     },
@@ -1370,6 +1409,7 @@ export function summarizeConfig(config: AppConfig): Record<string, unknown> {
     database: {
       url: redactUrl(config.database.url),
       ownerUrl: flag(config.database.ownerUrl),
+      caFile: config.database.caFile ?? '[unset]',
       poolMax: config.database.poolMax,
       timeouts: config.database.timeouts,
     },

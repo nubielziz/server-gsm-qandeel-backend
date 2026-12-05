@@ -7,6 +7,7 @@ import { PasswordHasher } from '../src/infra/crypto';
 import { createDrizzle, createPool } from '../src/infra/db';
 import { applyApplicationGrants } from '../src/infra/db/grants';
 import { migrateDatabase } from '../src/infra/db/migrate';
+import { databaseTlsFor } from '../src/infra/db/tls';
 import { databaseUrlFor, ownerUrlFor } from '../src/infra/db/url';
 import {
   FirstRunError,
@@ -48,9 +49,11 @@ if (config.isProduction && config.database.ownerUrl === undefined) {
 }
 const ownerUrl = ownerUrlFor(config);
 const appUrl = databaseUrlFor(config);
+// Decision 094: with DATABASE_CA_FILE the connection is encrypted and the server's certificate is checked.
+const tls = databaseTlsFor(config);
 
 try {
-  const applied = await migrateDatabase(ownerUrl);
+  const applied = await migrateDatabase(ownerUrl, undefined, tls);
   console.log(applied === 0 ? '✓ Migrations: up to date' : `✓ Migrations: ${applied} applied`);
 } catch (error) {
   console.error(`Migration failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -58,7 +61,7 @@ try {
 }
 
 try {
-  const grants = await applyApplicationGrants(ownerUrl, appUrl);
+  const grants = await applyApplicationGrants(ownerUrl, appUrl, tls);
   if (grants.kind === 'same_role') {
     if (config.isProduction) {
       console.error(
@@ -78,7 +81,7 @@ try {
 }
 
 // The first run writes with the owner connection; the application role is for the API and the worker only.
-const pool = createPool(ownerUrl, 2);
+const pool = createPool(ownerUrl, 2, undefined, tls);
 try {
   const result = await runFirstRunFlow(createDrizzle(pool), {
     owner,

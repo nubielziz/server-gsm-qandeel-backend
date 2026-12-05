@@ -4,6 +4,7 @@
 import { loadConfigOrExit } from '../src/config';
 import { applyApplicationGrants } from '../src/infra/db/grants';
 import { migrateDatabase } from '../src/infra/db/migrate';
+import { databaseTlsFor } from '../src/infra/db/tls';
 import { databaseUrlFor, ownerUrlFor } from '../src/infra/db/url';
 
 const config = loadConfigOrExit();
@@ -16,11 +17,13 @@ if (config.isProduction && config.database.ownerUrl === undefined) {
 const ownerUrl = ownerUrlFor(config);
 const appUrl = databaseUrlFor(config);
 const target = new URL(ownerUrl);
+// Decision 094: with DATABASE_CA_FILE the connection is encrypted and the server's certificate is checked.
+const tls = databaseTlsFor(config);
 
 console.log(`Migrating ${target.hostname}:${target.port || '5432'}${target.pathname} ...`);
 try {
   // Say what happened: "up to date" alone hid that migrations had just been applied (2026-11-11).
-  const applied = await migrateDatabase(ownerUrl);
+  const applied = await migrateDatabase(ownerUrl, undefined, tls);
   console.log(
     applied === 0
       ? 'Already up to date: no migration to apply.'
@@ -33,7 +36,7 @@ try {
 
 // The migrations stay applied when this step fails; run the command again after fixing the cause.
 try {
-  const grants = await applyApplicationGrants(ownerUrl, appUrl);
+  const grants = await applyApplicationGrants(ownerUrl, appUrl, tls);
   if (grants.kind === 'same_role') {
     if (config.isProduction) {
       console.error(

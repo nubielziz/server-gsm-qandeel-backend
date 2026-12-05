@@ -3,7 +3,7 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { TIMERS, type Timers } from '../../../common/clock';
 import { APP_CONFIG, type AppConfig } from '../../../config';
-import { PgListener, databaseUrlFor } from '../../../infra/db';
+import { PgListener, databaseTlsFor, databaseUrlFor } from '../../../infra/db';
 import { OutboxRelay } from './outbox-relay';
 import { OUTBOX_CHANNEL } from './outbox.repository';
 
@@ -26,6 +26,7 @@ export class OutboxListener implements OnApplicationBootstrap, OnModuleDestroy {
     this.listener = new PgListener({
       timers,
       connectionString: databaseUrlFor(config),
+      tls: databaseTlsFor(config),
       channels: [OUTBOX_CHANNEL],
       applicationName: 'gsm-outbox-listener',
       onNotification: () => relay.wake(),

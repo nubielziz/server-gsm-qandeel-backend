@@ -6,6 +6,7 @@ import type { NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
 import type { PgDatabase } from 'drizzle-orm/pg-core';
 import { Pool } from 'pg';
 import * as schema from './schema';
+import type { DatabaseTls } from './tls';
 
 /** Every table of the schema, keyed by its TypeScript name; the type argument of the Drizzle instance. */
 export type Schema = typeof schema;
@@ -60,17 +61,20 @@ export interface SessionTimeouts {
  * clients, and an unhandled `error` event would crash the process; a client that is checked out has no listener of the pool's,
  * so every client gets its own when it connects (decision 055: Postgres ending a session, by a time limit or a restart, while a
  * transaction holds it must not end the process; the transaction's next statement fails instead). The limits are session defaults on
- * every connection of this pool (decision 055), sent as startup parameters; a pool without them (migrations, setup) has none.
+ * every connection of this pool (decision 055), sent as startup parameters; a pool without them (migrations, setup) has none. With
+ * `tls` every connection is encrypted and the server's certificate is checked (decision 094).
  *
  * @param url the Postgres connection string
  * @param max the largest number of connections
  * @param timeouts the session limits of every connection; omitted or 0 means none
+ * @param tls the TLS options of every connection (`databaseTlsFor`); omitted means no TLS
  * @returns the pool; end it with `pool.end()` on shutdown
  */
-export function createPool(url: string, max: number, timeouts?: SessionTimeouts): Pool {
+export function createPool(url: string, max: number, timeouts?: SessionTimeouts, tls?: DatabaseTls): Pool {
   const pool = new Pool({
     connectionString: url,
     max,
+    ssl: tls,
     // Fail a request instead of waiting forever when Postgres is unreachable or the pool is exhausted.
     connectionTimeoutMillis: 5_000,
     idleTimeoutMillis: 30_000,

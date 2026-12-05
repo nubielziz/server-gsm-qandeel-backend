@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   ARGON2_FLOOR_REFUSED,
   ConfigError,
+  DATABASE_TLS_WORDS_REFUSED,
   DEV_DEFAULTS,
   ENV_VARIABLES,
   NODE_ENV_REMOTE_REFUSED,
@@ -1480,6 +1481,66 @@ describe('the production stack and its configuration (decision 055)', () => {
       expect(argon2MeetsFloor(47_103, 1)).toBe(false);
       expect(argon2MeetsFloor(7_167, 1_000)).toBe(false);
       expect(argon2MeetsFloor(1_000_000, 0)).toBe(false);
+    });
+  });
+
+  describe('DATABASE_CA_FILE (decision 094)', () => {
+    const CA = '/run/secrets/pg_ca';
+    const APP = 'postgres://app:app-password-0123456789@db.internal:5432/gsm';
+    const OWNER = 'postgres://gsm:owner-password-0123456789@db.internal:5432/gsm';
+
+    it('reads the path, shows it in the summary, and is unset by default', () => {
+      const config = parseEnv({ ...production(), DATABASE_CA_FILE: CA });
+      expect(config.database.caFile).toBe(CA);
+      expect((summarizeConfig(config).database as { caFile: unknown }).caFile).toBe(CA);
+      expect(parseEnv(production()).database.caFile).toBeUndefined();
+      expect((summarizeConfig(parseEnv(production())).database as { caFile: unknown }).caFile).toBe('[unset]');
+      expect(ENV_VARIABLES).toContain('DATABASE_CA_FILE');
+    });
+
+    it('is ignored under NODE_ENV=test: the test database is reached without TLS', () => {
+      expect(parseEnv({ NODE_ENV: 'test', DATABASE_CA_FILE: CA }).database.caFile).toBeUndefined();
+    });
+
+    it('must be an absolute path', () => {
+      expect(issuesOf({ ...production(), DATABASE_CA_FILE: 'secrets/ca.crt' })).toEqual([
+        { variable: 'DATABASE_CA_FILE', message: 'must be an absolute path' },
+      ]);
+    });
+
+    it('refuses a TLS setting in a database URL beside it: the driver would use that in place of the authority', () => {
+      for (const word of [
+        'sslmode=require',
+        'sslmode=verify-full',
+        'sslmode=disable',
+        'ssl=0',
+        'ssl=true',
+        'sslrootcert=/x',
+        'sslcert=/x',
+        'sslkey=/x',
+        'sslnegotiation=direct',
+        'uselibpqcompat=true',
+      ]) {
+        expect(issuesOf({ ...production(), DATABASE_CA_FILE: CA, DATABASE_URL: `${APP}?${word}` }), word).toEqual([
+          { variable: 'DATABASE_URL', message: DATABASE_TLS_WORDS_REFUSED },
+        ]);
+      }
+      expect(
+        issuesOf({
+          ...production(),
+          DATABASE_CA_FILE: CA,
+          DATABASE_OWNER_URL: `${OWNER}?application_name=x&sslmode=require`,
+        }),
+      ).toEqual([{ variable: 'DATABASE_OWNER_URL', message: DATABASE_TLS_WORDS_REFUSED }]);
+      // Other words of a URL are not TLS settings.
+      expect(issuesOf({ ...production(), DATABASE_CA_FILE: CA, DATABASE_URL: `${APP}?application_name=gsm` })).toEqual(
+        [],
+      );
+    });
+
+    it('leaves a URL alone without the file (a managed database with a public certificate), and under test', () => {
+      expect(issuesOf({ ...production(), DATABASE_URL: `${APP}?sslmode=verify-full` })).toEqual([]);
+      expect(issuesOf({ NODE_ENV: 'test', DATABASE_CA_FILE: CA, DATABASE_URL: `${APP}?sslmode=require` })).toEqual([]);
     });
   });
 

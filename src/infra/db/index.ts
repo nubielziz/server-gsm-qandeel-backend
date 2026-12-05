@@ -1,4 +1,4 @@
-// Public API of the database infrastructure (decisions 005, 027, 055): the Nest module and service, the transaction helper,
+// Public API of the database infrastructure (decisions 005, 027, 055, 094): the Nest module and service, the transaction helper,
 // the typed client builders, the migrator, the application role's grants step and the boot check of that role. Module schemas import ./columns directly, never this barrel.
 export { DbModule } from './db.module';
 export { DbService } from './db.service';
@@ -33,4 +33,6 @@ export {
 export type { DatabaseRoleFacts } from './database-role-check';
 export { DatabaseRoleCheckModule } from './database-role-check.module';
 export { databaseUrlFor, ownerUrlFor } from './url';
+export { DATABASE_TLS_WARN_DAYS, databaseTlsFor, databaseTlsWarning, readDatabaseTls } from './tls';
+export type { DatabaseTls } from './tls';
 export * as schema from './schema';

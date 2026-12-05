@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool, type PoolClient } from 'pg';
+import type { DatabaseTls } from './tls';
 
 /** The folder drizzle-kit writes migrations to (`drizzle/` at the repository root). */
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../../../drizzle', import.meta.url));
@@ -21,11 +22,16 @@ const MIGRATION_LOCK_KEY = 7_315_200_001;
  *
  * @param url the Postgres connection string of the target database
  * @param folder the migrations folder (defaults to the repository's `drizzle/`)
+ * @param tls the TLS options of the connection (decision 094); omitted means no TLS
  * @returns how many migrations this call applied (0 when the database was up to date); `bun run setup` reports it
  * @throws {Error} when the database is unreachable or a migration fails (the failing migration is rolled back)
  */
-export async function migrateDatabase(url: string, folder: string = MIGRATIONS_FOLDER): Promise<number> {
-  const pool = new Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 10_000 });
+export async function migrateDatabase(
+  url: string,
+  folder: string = MIGRATIONS_FOLDER,
+  tls?: DatabaseTls,
+): Promise<number> {
+  const pool = new Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 10_000, ssl: tls });
   pool.on('error', () => undefined);
   try {
     // One dedicated connection: the session-level advisory lock, the migrations and the unlock share it.

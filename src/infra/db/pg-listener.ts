@@ -5,6 +5,7 @@ import { Client, type ClientConfig } from 'pg';
 import { type Timers, systemTimers } from '../../common/clock';
 import { LogThrottle } from '../../common/log-throttle';
 import { withTimeout } from '../../common/timeout';
+import type { DatabaseTls } from './tls';
 
 /** What the listener needs from a `pg.Client`; tests pass a fake. */
 export interface ListenClient {
@@ -21,6 +22,8 @@ export interface ListenClient {
 export interface PgListenerOptions {
   /** Postgres connection string (the same database as the pool). */
   readonly connectionString: string;
+  /** The TLS options of the connection (decision 094), the same as the pool's; omitted means no TLS. */
+  readonly tls?: DatabaseTls | undefined;
   /** Channels to LISTEN on: lower case letters, digits and "_" (they are quoted into the statement). */
   readonly channels: readonly string[];
   /** Shown in `pg_stat_activity`, so an operator can tell this connection from the pool's. */
@@ -124,6 +127,7 @@ export class PgListener {
     if (this.stopped) return;
     const client = this.createClient({
       connectionString: this.options.connectionString,
+      ssl: this.options.tls,
       application_name: this.options.applicationName,
       keepAlive: true,
       connectionTimeoutMillis: 5_000,

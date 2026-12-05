@@ -34,6 +34,9 @@ x-app: &app
   security_opt: ["no-new-privileges:true"]
   # The image runs as the `bun` user and needs no Linux capability.
   cap_drop: [ALL]
+  # Decision 094: the certificate of the database's authority. Each service names it in DATABASE_CA_FILE, so its connections to
+  # Postgres are encrypted and the server's certificate is checked.
+  secrets: [pg_ca]
   pids_limit: 1024
   logging: *logging
 
@@ -102,6 +105,7 @@ services:
       TYPESENSE_SEARCH_KEY: ${TYPESENSE_SEARCH_KEY:?set it in deploy/.env}
       # Decision 050: one setting for the API and Caddy, from deploy/.env; empty means not set, and a value in .env.production is not used.
       GEOIP_COUNTRY_HEADER: ${GEOIP_COUNTRY_HEADER:-}
+      DATABASE_CA_FILE: /run/secrets/pg_ca
     # The image's own healthcheck calls GET /health?strict=1 (503 when Postgres is down, decision 015).
     depends_on:
       postgres:
@@ -127,6 +131,7 @@ services:
       # Decision 055: the worker's jobs read more per statement than a request; the API keeps the defaults (15 s, 5 s).
       DATABASE_STATEMENT_TIMEOUT_MS: "300000"
       DATABASE_LOCK_TIMEOUT_MS: "30000"
+      DATABASE_CA_FILE: /run/secrets/pg_ca
     healthcheck:
       # The worker has no /health; its metrics listener answers only with the METRICS_TOKEN, so a 200 proves the process is up.
       test:
@@ -164,6 +169,7 @@ services:
     # DATABASE_URL, the application's role.
     environment:
       DATABASE_OWNER_URL: "postgres://gsm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/gsm"
+      DATABASE_CA_FILE: /run/secrets/pg_ca
     depends_on:
       postgres:
         condition: service_healthy
@@ -420,9 +426,11 @@ services:
     restart: "no"
     cap_drop: [ALL]
     # Decision 055: only what the backup scripts read; never .env.production. The backups use the owner role. With an external S3 for the
-    # files, the S3_* lines below name that store and a read-only key (docs/OPERATIONS.md section 4).
+    # files, the S3_* lines below name that store and a read-only key (docs/OPERATIONS.md section 4). Decision 094: pg_dump, pg_restore
+    # and psql are libpq clients, so the URL itself says to encrypt and to check the server against the authority's certificate.
+    secrets: [pg_ca]
     environment:
-      DATABASE_URL: "postgres://gsm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/gsm"
+      DATABASE_URL: "postgres://gsm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/gsm?sslmode=verify-full&sslrootcert=/run/secrets/pg_ca"
       BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
       BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
       BACKUP_S3_REGION: ${BACKUP_S3_REGION:-}
@@ -481,8 +489,11 @@ secrets:
   #   printf '%s' "$TOKEN" > deploy/secrets/metrics_token && sudo chown 65534:65534 deploy/secrets/metrics_token && sudo chmod 0400 deploy/secrets/metrics_token
   metrics_token:
     file: ./secrets/metrics_token
-  # The database server's certificate and private key (decision 094), made once by deploy/postgres/make-tls.sh: the key is owned by
-  # uid 999 (the postgres user of the image) with mode 600, or PostgreSQL refuses to start.
+  # The database's own authority, its server certificate and the server's private key (decision 094), made once by
+  # deploy/postgres/make-tls.sh. The authority's certificate is what every client trusts (api, worker, migrate, backup). The key is
+  # owned by uid 999 (the postgres user of the image) with mode 600, or PostgreSQL refuses to start; only Postgres holds it.
+  pg_ca:
+    file: ./secrets/pg-tls/ca.crt
   pg_server_cert:
     file: ./secrets/pg-tls/server.crt
   pg_server_key:
