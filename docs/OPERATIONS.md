@@ -192,10 +192,13 @@ This installation uses Tailscale; the steps name its commands.
 5. **Check, from a device of the private network:** the console opens at that address with a valid certificate, sign-in and 2FA work,
    the live updates arrive, a file uploads and downloads. The sessions list shows the device's address in the private network
    (`100.x.y.z`), not `172.30.1.128` and not `172.30.1.2`. From a device outside the network the address does not answer.
-6. **The second lock.** In the console, Settings, Access: add an allow rule for the private network's ranges (Tailscale:
-   `100.64.0.0/10` and `fd7a:115c:a1e0::/48`), then turn the restriction on. The console refuses to turn it on unless the rule covers
-   the address the API sees for you, so this also proves step 5. From then on the API answers `403 IP_NOT_ALLOWED` on `/admin/*` to
-   any other address, whatever the edge routes.
+6. **The second lock.** In the console (System, Admins & access): add allow rules that cover the devices' addresses in the private
+   network, then turn the restriction on. A rule is one address or a range no wider than /16 (IPv4) or /48 (IPv6), and a device has
+   an address of each kind (`tailscale ip` on the device prints both); a browser may use either, so cover both. With Tailscale: one
+   rule `fd7a:115c:a1e0::/48` covers the IPv6 address of every device, and the IPv4 addresses (`100.x.y.z`, spread over a /10) get
+   one rule per device. The console refuses to turn the restriction on unless a rule covers the address the API sees for you, so
+   this also proves step 5. From then on the API answers `403 IP_NOT_ALLOWED` on `/admin/*` to any other address, whatever the edge
+   routes. A new device: add its IPv4 address from a device that is already let in.
 
 How the address travels. A connection through the loopback port reaches Caddy from the server's own address on the `edge` network,
 `172.30.1.128` (`docker network inspect gsm_edge` names it as the gateway; no container can have it). The listener answers 404 to

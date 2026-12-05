@@ -28,9 +28,11 @@ Tailscale), so a stranger cannot even reach the sign-in.
   `X-Forwarded-For` of the request is passed on; the scheme is written as `https`, because the browser's side of the agent is.
   `TRUST_PROXY` stays the two container addresses. So the sessions list, the audit log, the per-address limits and the console's
   allow-list judge the address a device has in the private network.
-- **The console's allow-list is the second lock** (the IP rules, scenario ip-rules): an allow rule for the private network's ranges with
-  the restriction on. The API itself then refuses `/admin/*` from any other address, whatever the edge routes. The owner switches it on
-  from the console, signed in over the private network, so the existing guard proves that the API sees the device's address.
+- **The console's allow-list is the second lock** (the IP rules, scenario ip-rules): allow rules for the devices' addresses in the
+  private network, with the restriction on. A rule is no wider than /16 (IPv4) or /48 (IPv6): Tailscale's IPv6 range is one rule, its
+  IPv4 addresses one rule per device. The API itself then refuses `/admin/*` from any other address, whatever the edge routes. The
+  owner switches it on from the console, signed in over the private network, so the existing guard proves that the API sees the
+  device's address.
 - **`CONSOLE_BASE_URL` is the name in the private network**, https. The origins of decision 045 follow from it, and so do the links of
   staff invitations and password resets. While both ways are open, `CONSOLE_ORIGINS` lists both origins.
 - **No edge gate on the listener.** The closed edge names the operator's public address, which a device of the private network does
