@@ -6,9 +6,11 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { configureApp, createAppAdapter } from './app.bootstrap';
-import { loadConfigOrExit, summarizeConfig } from './config';
+import { loadConfigOrExit, summarizeConfig, unsealProcessEnvOrExit } from './config';
 
 // A bad setting stops the process here, with the full list, before anything else starts (decision 013).
+// Decision 095: the sealed settings (kms:v1:... values) are opened before the configuration is read.
+await unsealProcessEnvOrExit();
 const config = loadConfigOrExit();
 
 // abortOnError: false makes a startup failure a normal rejected promise (exit code 1) instead of a core dump.

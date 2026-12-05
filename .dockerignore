@@ -25,6 +25,7 @@ scripts/*
 !scripts/search-keys.ts
 !scripts/english-only-export.ts
 !scripts/accounts-merge-check.ts
+!scripts/kms-seal.ts
 !scripts/lib
 scripts/lib/*
 !scripts/lib/first-run-flow.ts

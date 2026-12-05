@@ -48,6 +48,7 @@
     "coverage:check": "bun scripts/build-coverage.mjs --check"
   },
   "dependencies": {
+    "@aws-sdk/client-kms": "^3.1161.0",
     "@aws-sdk/client-s3": "^3.1161.0",
     "@aws-sdk/s3-request-presigner": "^3.1161.0",
     "@bull-board/api": "^9.10.5",

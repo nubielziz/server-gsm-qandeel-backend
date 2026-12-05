@@ -3,9 +3,11 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
-import { loadConfigOrExit, summarizeConfig } from './config';
+import { loadConfigOrExit, summarizeConfig, unsealProcessEnvOrExit } from './config';
 import { WorkerModule } from './worker.module';
 
+// Decision 095: the sealed settings (kms:v1:... values) are opened before the configuration is read.
+await unsealProcessEnvOrExit();
 const config = loadConfigOrExit();
 
 const app = await NestFactory.createApplicationContext(WorkerModule, { bufferLogs: true, abortOnError: false });

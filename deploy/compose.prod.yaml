@@ -173,7 +173,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    networks: [data]
+    # `egress`: with sealed settings in .env.production (decision 095) this job asks AWS KMS to open them, like the api and the worker.
+    networks: [data, egress]
 
   postgres:
     <<: *hardening

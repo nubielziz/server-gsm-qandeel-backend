@@ -2,7 +2,7 @@
 // currency, the system ledger accounts and the Owner role, then the first admin: asked for in a terminal, or from --email and --name.
 // Allowed in production; safe to repeat. It connects as the owner of the tables and then sets the application role's privileges (decision 055):
 // run it in the migrate service in production (it holds DATABASE_OWNER_URL).
-import { loadConfigOrExit } from '../src/config';
+import { loadConfigOrExit, unsealProcessEnvOrExit } from '../src/config';
 import { PasswordHasher } from '../src/infra/crypto';
 import { createDrizzle, createPool } from '../src/infra/db';
 import { applyApplicationGrants } from '../src/infra/db/grants';
@@ -40,6 +40,8 @@ try {
 // Questions only when nothing names the owner and a person is at the keyboard and the screen.
 const interactive = owner === undefined && atTerminal(process.stdin, process.stdout);
 
+// Decision 095: the sealed settings are opened before the configuration is read.
+await unsealProcessEnvOrExit();
 const config = loadConfigOrExit();
 if (config.isProduction && config.database.ownerUrl === undefined) {
   console.error(

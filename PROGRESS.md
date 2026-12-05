@@ -4,6 +4,16 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**Settings sealed by AWS KMS (2026-12-05, decision 095; the owner's order).** A line of the environment may carry `kms:v1:<base64>`
+in place of a secret: a ciphertext of the installation's KMS key, bound to its variable by the encryption context. The API, the
+worker, `db:migrate` and `setup` open such values before they read the configuration (`src/config/sealed-env.ts`,
+`unsealProcessEnvOrExit`), and the configuration refuses a value that is still sealed. New settings: `KMS_KEY_ARN`,
+`KMS_ACCESS_KEY_ID`, `KMS_SECRET_ACCESS_KEY` (the server's identity may only decrypt, from the server's address).
+`scripts/kms-seal.ts` seals a secret and checks that every sealed value opens; the migration job is on the `egress` network to reach
+KMS. Without a sealed value nothing changes and the AWS SDK is not loaded. Checked against the real key (the table in the decision).
+**A process with a sealed setting cannot start while KMS cannot be reached**; the way back is the plain value from the offline copy
+(runbook, section 6, "Sealed settings"; section 5 for the custody of the key). No job re-encrypts stored values (decision 054 stands).
+
 **TLS between the application and PostgreSQL, all three releases (2026-12-05, decision 094; the owner's order).** PostgreSQL
 starts with `ssl=on` and the certificate of an authority made for the installation (`deploy/postgres/make-tls.sh`, files in
 `deploy/secrets/pg-tls/`, outside git), and reads its connection rules from `deploy/postgres/pg_hba.conf` (the first release). Every

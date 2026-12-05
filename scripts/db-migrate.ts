@@ -1,12 +1,14 @@
 // `bun run db:migrate`: applies the pending SQL migrations in drizzle/ to the configured database (decision 027), then sets the application
 // role's privileges (decision 055). NODE_ENV=test selects DATABASE_URL_TEST. The API and the worker never migrate on boot; run this at deploy time.
 // It connects as the owner of the tables: in production that is DATABASE_OWNER_URL, which only the migrate service holds.
-import { loadConfigOrExit } from '../src/config';
+import { loadConfigOrExit, unsealProcessEnvOrExit } from '../src/config';
 import { applyApplicationGrants } from '../src/infra/db/grants';
 import { migrateDatabase } from '../src/infra/db/migrate';
 import { databaseTlsFor } from '../src/infra/db/tls';
 import { databaseUrlFor, ownerUrlFor } from '../src/infra/db/url';
 
+// Decision 095: the sealed settings are opened first; the grants step needs the application role's password of DATABASE_URL.
+await unsealProcessEnvOrExit();
 const config = loadConfigOrExit();
 if (config.isProduction && config.database.ownerUrl === undefined) {
   console.error(

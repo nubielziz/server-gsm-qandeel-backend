@@ -607,7 +607,8 @@ Two rules keep the order safe on a live host:
    (`gsmc build api`; section 2, step 2).
 5. **Check the existing values against the new rules in the new image before anything is replaced.** The check reads no database, so it runs
    with `--no-deps`:
-   `gsmc run --rm --no-deps migrate bun -e "const { loadConfigOrExit } = await import('./src/config/index.ts'); loadConfigOrExit(); console.log('configuration ok')"`.
+   `gsmc run --rm --no-deps migrate bun -e "const c = await import('./src/config/index.ts'); await c.unsealProcessEnvOrExit(); c.loadConfigOrExit(); console.log('configuration ok')"`
+   (it opens sealed settings first, decision 095; an image older than that decision has no such function: use `loadConfigOrExit()` alone there).
    It prints every refusal at once (a `METRICS_TOKEN` or search key under 32 characters, an S3 secret under 16, a `TRUST_PROXY` that is missing
    or wrong, the argon2 floor, an `http:` object store that is not inside the stack). Fix them and run it again. A `DATABASE_OWNER_URL` refusal
    means `POSTGRES_PASSWORD` is under 16 characters: set a longer one inside Postgres first (section 5). A `TRUST_PROXY` that holds a CDN's ranges
@@ -1385,6 +1386,8 @@ The private key only has to be on the machine for the minute the drill runs.
 | `ENCRYPTION_KEYS` | values sealed by a key that is gone cannot be read: TOTP secrets (staff and merchants enrol 2FA again), supplier and gateway credentials and webhook secrets (they stop until typed in again), stored IMEIs and inventory codes, and the copies of the shop's links (mails and account pages can no longer show those links; the links themselves keep working) | two offline copies, two people, with the backup key; never lose it, never change an existing key; add keys as below |
 | `age` private key | no backup can be read | two offline copies, two people; never on the server except during a drill |
 | the configuration copy (`config/` of the offsite bucket, decision 059) | it holds every secret of the server (`ENCRYPTION_KEYS`, `TOKEN_PEPPER`, `LOOKUP_HASH_KEY`, the passwords, the bucket key, the mail account), sealed for the backups' age key: whoever holds that private key and the bucket holds them all, and without the key the copy cannot be read | the age private key is kept like `ENCRYPTION_KEYS`; the offline copy of `ENCRYPTION_KEYS` stays too, so losing one key does not take the other with it. After a leak, the copies of the past 35 days still hold the old secrets: change the secrets themselves |
+| the KMS key (decision 095) | no sealed line of `.env.production` can be opened: no process starts until those lines carry plain values again | never schedule its deletion while a sealed line exists; the plaintext of every sealed secret is kept offline, encrypted for the backups' age key, with the offline copies of that key and never in the offsite bucket |
+| `KMS_ACCESS_KEY_ID`, `KMS_SECRET_ACCESS_KEY` | the same, until a new access key is set | make a new access key for the server's identity in IAM, set both lines, restart, delete the old access key |
 | `TOKEN_PEPPER` | everybody is signed out; every API key and every open sign-in, reset and invitation link stops working; the cache is emptied too (every entry becomes a miss, decision 055) | change only as a planned operation; every API and worker process must have the same value |
 | `LOOKUP_HASH_KEY` | every stored lookup stops matching: blocked e-mails, cards and IMEIs pass the blocklist again, the duplicate checks of inventory codes and open orders forget what they knew, unsubscribe links in sent mails stop working, Idempotency-Key replays of the last 7 days change, and every checkout, tracking and ticket link stops working | never change it (production refuses to start with a different key); on an installation that has data it equals the `TOKEN_PEPPER` the data was made with (section 3) |
 | `CSRF_SECRET` | forms that are open fail once and are sent again | any time |
@@ -1680,6 +1683,42 @@ installation's own authority and the name `postgres`.
   **"unable to verify the first certificate"**: the client holds another authority than the one that signed the server's
   certificate, which is what a renewal without the `--force-recreate` leaves behind.
 
+### Sealed settings (decision 095)
+
+A line of `.env.production` may carry `kms:v1:<base64>` in place of a secret: a ciphertext that only the installation's key in AWS
+KMS opens. The API, the worker, `db:migrate` and `setup` open such values at their start and keep the plaintext in memory only.
+An installation without `KMS_KEY_ARN` and without a sealed line is unchanged.
+
+- **What the server holds:** `KMS_KEY_ARN` (the key), `KMS_ACCESS_KEY_ID` and `KMS_SECRET_ACCESS_KEY` (an identity whose one
+  permission is `kms:Decrypt` with that key, from the server's public address, with `service=gsm-backend` in the context). These
+  three stay plain; they cannot be sealed. `MAIL_SMTP_URL` and `MAIL_FROM` stay plain too: the backup job reads them from the file.
+- **Seal a secret.** It needs an identity that may encrypt with the key: the operator's, never the server's. Two ways, one result:
+  - With the image's tool. Put the operator's access key in the shell without typing it into a command
+    (`read -rs KMS_ACCESS_KEY_ID; read -rs KMS_SECRET_ACCESS_KEY; export KMS_ACCESS_KEY_ID KMS_SECRET_ACCESS_KEY`), then
+    `read -rs v; printf '%s' "$v" | gsmc run --rm --no-deps -T -e KMS_ACCESS_KEY_ID -e KMS_SECRET_ACCESS_KEY migrate bun scripts/kms-seal.ts seal TOKEN_PEPPER; unset v`.
+    Close that shell afterwards.
+  - In the AWS console's CloudShell, with no access key anywhere: write the secret to a file without a line break at its end, then
+    `aws kms encrypt --key-id <KMS_KEY_ARN> --plaintext fileb://secret.txt --encryption-context service=gsm-backend,variable=TOKEN_PEPPER --query CiphertextBlob --output text`.
+    The sealed value is `kms:v1:` followed by that output. Delete the file.
+
+  Put the value in `.env.production` as `TOKEN_PEPPER=kms:v1:...`. A value is sealed for one variable and opens as no other.
+- **Check** that the server's own identity opens every sealed value, before any container is replaced:
+  `gsmc run --rm --no-deps migrate bun scripts/kms-seal.ts check` prints the names it opened, never a value. Then run the
+  configuration check of section 3 (step 5 of "Upgrades"), and only then `gsmc up -d api worker`.
+- **A process that cannot reach KMS does not start**, and says which variable and why (`AccessDeniedException`: the identity's
+  policy, or the server's address is no longer the one in it; `InvalidCiphertextException`: the value was sealed for another
+  variable or is damaged; no answer within 10 s: the route to AWS). A process that is already running is not affected. A deploy
+  stops at its first step, the migration job, and replaces nothing.
+- **The way back** at any time: replace the sealed line by the plain value from the offline copy (section 5), then
+  `gsmc up -d api worker`.
+- **After a change of the server's public address:** change the address in the identity's policy (IAM, the inline policy of the
+  server's identity, `aws:SourceIp`) before the next restart. `curl -4 https://checkip.amazonaws.com` on the server prints the
+  address AWS sees.
+- **"is still sealed"** in a configuration error: the entry point that printed it did not open the settings (a new script of the
+  image must call `unsealProcessEnvOrExit` before `loadConfigOrExit`).
+- **Who called the key, and from where:** the account's CloudTrail event history lists every `Decrypt` (one per sealed value at
+  each start of a process) for 90 days.
+
 ### Sign-in protections (decision 052)
 
 - **A locked email.** Ten failed passwords for one email (from any networks; a success in between does not cancel them) lock it for
@@ -1742,6 +1781,8 @@ installation's own authority and the name `postgres`.
 - [ ] `https://<SHOP_HOST>` and `https://<API_HOST>` open with a valid certificate (Caddy needs a minute after the first start; `gsmc logs caddy` shows why when not), and `https://<FILES_HOST>/gsm-files/x` answers 404.
 
 - [ ] Once a year: the database server's certificate is far from its end (section 6, "TLS to PostgreSQL").
+- [ ] Once a year, and after any change of the server's address: `gsmc run --rm --no-deps migrate bun scripts/kms-seal.ts check` opens
+      every sealed setting (section 6, "Sealed settings"), and the offline copy of the sealed secrets is where it should be.
 
 **Provider accounts**
 - [ ] Cloudflare Turnstile: a widget for `SHOP_HOST`; the secret in `TURNSTILE_SECRET_KEY`, the site key given to the storefront, which

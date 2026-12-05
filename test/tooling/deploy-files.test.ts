@@ -119,7 +119,7 @@ describe('deploy/compose.prod.yaml', () => {
       caddy: ['edge', 'files'],
       api: ['data', 'edge', 'monitoring'],
       worker: ['data', 'egress', 'monitoring'],
-      migrate: ['data'],
+      migrate: ['data', 'egress'],
       postgres: ['data'],
       'redis-queue': ['data'],
       'redis-cache': ['data'],

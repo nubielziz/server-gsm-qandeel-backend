@@ -2,6 +2,7 @@
 // Production requires the secrets; development and test get safe local defaults that match compose.yaml.
 import net from 'node:net';
 import { z } from 'zod';
+import { SEALED_PREFIX } from './sealed-env';
 
 /**
  * The three runtime modes; the mode decides which variables are required and which defaults apply.
@@ -133,6 +134,11 @@ export interface AppConfig {
     readonly telegramChatId: string | undefined;
   };
   readonly log: { readonly level: LogLevel };
+  /**
+   * AWS KMS (decision 095): the key that opens the sealed settings (`kms:v1:...` values). The entry point opens them before this
+   * configuration is read, so only the key's ARN is kept here, for the boot summary.
+   */
+  readonly kms: { readonly keyArn: string | undefined };
   readonly database: {
     readonly url: string;
     readonly testUrl: string;
@@ -406,6 +412,13 @@ const rawSchema = z.object({
       'use a chat id (digits, "-" first for a group) or @channelname',
     )
     .optional(),
+  // Decision 095: read by the entry point when a setting is sealed (src/config/sealed-env.ts); known here so the templates may name them.
+  KMS_KEY_ARN: z
+    .string()
+    .regex(/^arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:key\/[0-9a-f-]{36}$/, 'must be the ARN of a KMS key')
+    .optional(),
+  KMS_ACCESS_KEY_ID: z.string().optional(),
+  KMS_SECRET_ACCESS_KEY: z.string().optional(),
   DATABASE_URL: postgresUrl.optional(),
   DATABASE_OWNER_URL: postgresUrl.optional(),
   DATABASE_URL_TEST: postgresUrl.optional(),
@@ -758,6 +771,13 @@ const DATABASE_TLS_WORDS = [
   'sslnegotiation',
   'uselibpqcompat',
 ] as const;
+
+/**
+ * Why: decision 095: a value that is still a ciphertext must never be used as the secret itself (a pepper, a key, a password). Every
+ * entry point opens the sealed settings first; this refusal catches one that did not.
+ */
+export const SEALED_REFUSED =
+  'is still sealed (kms:v1:...): this process did not open the sealed settings before it read the configuration (unsealProcessEnvOrExit, decision 095)';
 
 /** Why: decision 055: a service on another machine is reached over a network, so its password must resist guessing. */
 export const WEAK_PASSWORD_REFUSED = 'must carry a password of at least 16 characters in production';
@@ -1196,6 +1216,7 @@ function resolveConfig(raw: RawEnv, fail: (variable: string, message: string) =>
       telegramChatId: raw.ALERTS_TELEGRAM_CHAT_ID,
     },
     log: { level: raw.LOG_LEVEL ?? (production ? 'info' : env === 'test' ? 'warn' : 'debug') },
+    kms: { keyArn: raw.KMS_KEY_ARN },
     database: {
       url: withDefault('DATABASE_URL', raw.DATABASE_URL, DEV_DEFAULTS.databaseUrl),
       testUrl: raw.DATABASE_URL_TEST ?? DEV_DEFAULTS.databaseUrlTest,
@@ -1318,6 +1339,8 @@ export function parseEnv(env: Readonly<Record<string, string | undefined>>): App
     issues.push({ variable, message });
   };
 
+  // Decision 095: before any other rule names the variable.
+  for (const name of KNOWN_VARIABLES) if (normalized[name]?.startsWith(SEALED_PREFIX)) report(name, SEALED_REFUSED);
   const parsed = rawSchema.safeParse(normalized);
   if (!parsed.success)
     for (const issue of parsed.error.issues) report(String(issue.path[0] ?? 'environment'), issue.message);
@@ -1406,6 +1429,7 @@ export function summarizeConfig(config: AppConfig): Record<string, unknown> {
     // Addresses and the chat id are personal data: the summary says only how many and whether they are set.
     alerts: { emailRecipients: config.alerts.emailTo.length, telegramChat: flag(config.alerts.telegramChatId) },
     logLevel: config.log.level,
+    kms: { keyArn: flag(config.kms.keyArn) },
     database: {
       url: redactUrl(config.database.url),
       ownerUrl: flag(config.database.ownerUrl),
