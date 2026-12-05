@@ -196,7 +196,7 @@ describe('deploy/compose.prod.yaml', () => {
     }
   });
 
-  it('lets other containers reach PostgreSQL with a password only, and names TLS first (decision 094)', () => {
+  it('lets other containers reach PostgreSQL over TLS with a password, and in no other way (decision 094)', () => {
     const rules = read('deploy/postgres/pg_hba.conf')
       .split('\n')
       .map((line) => line.trim().split(/\s+/))
@@ -207,11 +207,9 @@ describe('deploy/compose.prod.yaml', () => {
       ['host', 'all', 'all', '127.0.0.1/32', 'trust'],
       ['host', 'all', 'all', '::1/128', 'trust'],
     ]);
-    const network = rules.slice(3);
-    expect(network[0]).toEqual(['hostssl', 'all', 'all', 'all', 'scram-sha-256']);
-    // No rule trusts, or takes a weaker password method from, another container.
-    for (const rule of network) expect(rule.at(-1), rule.join(' ')).toBe('scram-sha-256');
-    expect(rules.some((rule) => rule[0] === 'hostnossl' || rule.includes('replication'))).toBe(false);
+    // From any other address: one rule, TLS and a SCRAM password. A connection without TLS matches no rule and is refused; a `host`
+    // rule here would take it again, because `host` matches with and without TLS.
+    expect(rules.slice(3)).toEqual([['hostssl', 'all', 'all', 'all', 'scram-sha-256']]);
   });
 
   it('gives only the migrate service the owner role, and the backups the same role in their own variable (decision 055)', () => {
