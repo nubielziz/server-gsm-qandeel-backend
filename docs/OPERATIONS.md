@@ -1407,10 +1407,14 @@ The private key only has to be on the machine for the minute the drill runs.
 
 **Adding an encryption key without losing the old one:** `ENCRYPTION_KEYS` is a list, `k1:<key>,k2:<key>`. Make the new key
 (`openssl rand -base64 32`), append it with a new id, set `ENCRYPTION_ACTIVE_KID=k2`, then `gsmc up -d api worker`: new values are written under
-`k2`, old ones stay readable under their own id (decision 019). No job re-encrypts stored values (decision 054): keep `k1` in the list for as
-long as values sealed by it exist. After a suspected leak, change the secrets themselves (supplier and gateway keys, webhook secrets, 2FA
+`k2`, old ones stay readable under their own id (decision 019). No job re-encrypts stored values on its own (decision 054); the
+operator moves them with one pass (decision 096): `gsmc run --rm migrate bun scripts/keyring-reencrypt.ts` opens every stored value and
+prints the counts by key id, and writes nothing. Make a backup (`sudo gsm-backup run`), then run it again with `--apply`: in one
+transaction every value of an older key is re-encrypted under the active one and opened again, or nothing changes. No restart is
+needed. Keep `k1` in the list afterwards for as long as a backup made before the pass may have to be restored.
+After a suspected leak, change the secrets themselves (supplier and gateway keys, webhook secrets, 2FA
 enrolment): entering them again seals them with the active key. The twelve encrypted columns are listed by `rg "_AAD = '" src` and
-`CAPABILITY_TOKEN_COLUMNS` (`src/infra/crypto/capability-token-vault.ts`). Keep a copy of the new list offline before you restart.
+`CAPABILITY_TOKEN_COLUMNS` (`src/infra/crypto/capability-token-vault.ts`). The pass without `--apply` lists them from the database. Keep a copy of the new list offline before you restart.
 
 ## 6. Logs, health, metrics and Sentry
 

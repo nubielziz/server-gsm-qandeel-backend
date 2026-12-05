@@ -4,6 +4,13 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**A pass moves the stored values under the active key (2026-12-05, decision 096; amends 019 and 054).**
+`bun scripts/keyring-reencrypt.ts` (in the image) opens every stored value of every `*_enc` column, found from the catalog, and
+prints the counts by key id; with `--apply` it re-encrypts, in one transaction, each value that another key than the active one
+sealed, and opens everything again before the commit. One value that does not open stops it before any write. It is the
+operator's act after a new key is made active (runbook, section 5), not a scheduled job. The old key stays in the keyring for as
+long as a backup made before the pass may be restored.
+
 **Settings sealed by AWS KMS (2026-12-05, decision 095; the owner's order).** A line of the environment may carry `kms:v1:<base64>`
 in place of a secret: a ciphertext of the installation's KMS key, bound to its variable by the encryption context. The API, the
 worker, `db:migrate` and `setup` open such values before they read the configuration (`src/config/sealed-env.ts`,

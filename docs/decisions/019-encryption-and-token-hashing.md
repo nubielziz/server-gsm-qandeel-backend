@@ -21,3 +21,6 @@ sessions and keys, so it is a planned operation.
 **Amendment (feature 44, decision 054).** No maintenance job re-encrypts the `*_enc` columns: an old key stays in the keyring for
 as long as values sealed by it are kept, and `needsRotation`/`rotate` are building blocks for a later pass. Hashes stored for later
 matching use `LOOKUP_HASH_KEY` (`TOKEN_PEPPER` outside production when unset); `TOKEN_PEPPER` keys credentials.
+
+**Amendment (decision 096).** A pass that the operator runs moves the stored values under the active key
+(`scripts/keyring-reencrypt.ts`); still no scheduled job does.

@@ -26,6 +26,7 @@ scripts/*
 !scripts/english-only-export.ts
 !scripts/accounts-merge-check.ts
 !scripts/kms-seal.ts
+!scripts/keyring-reencrypt.ts
 !scripts/lib
 scripts/lib/*
 !scripts/lib/first-run-flow.ts

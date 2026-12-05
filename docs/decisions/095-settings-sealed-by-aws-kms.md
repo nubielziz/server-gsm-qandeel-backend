@@ -78,9 +78,8 @@ Then, against the installation's key:
   that runbook one-liners read from `process.env`.
 - The runbook's configuration check before an upgrade opens the sealed settings first (section 3).
 
-**Not decided here.** Which variables beyond the four are sealed; a pass that re-encrypts the stored values under a new key of the
-keyring (decision 054 stands: no job does that; a new key is added the way the runbook's section 5 says); the secrets of
-`deploy/.env`.
+**Not decided here.** Which variables beyond the four are sealed; the secrets of `deploy/.env`. Moving the stored values under a
+new key of the keyring is decision 096.
 
 **Rejected.**
 
