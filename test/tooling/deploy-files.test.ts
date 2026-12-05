@@ -27,6 +27,7 @@ interface Service {
   logging?: { driver?: string; options?: Record<string, string> };
   cap_drop?: string[];
   cap_add?: string[];
+  secrets?: string[];
   networks?: string[] | Record<string, { ipv4_address?: string } | null>;
 }
 interface Network {
@@ -36,6 +37,7 @@ interface Network {
 const compose = Bun.YAML.parse(read('deploy/compose.prod.yaml')) as {
   services: Record<string, Service>;
   networks: Record<string, Network>;
+  secrets: Record<string, { file: string }>;
 };
 const service = (name: string): Service => {
   const found = compose.services[name];
@@ -172,6 +174,44 @@ describe('deploy/compose.prod.yaml', () => {
     // Caddy binds 80 and 443, and nothing else.
     expect(Object.keys(compose.services).filter((name) => service(name).cap_add !== undefined)).toEqual(['caddy']);
     expect(service('caddy').cap_add).toEqual(['NET_BIND_SERVICE']);
+  });
+
+  it('turns TLS on in PostgreSQL with its own certificate, and reads the connection rules from the repository (decision 094)', () => {
+    const postgres = service('postgres');
+    const command = (postgres.command ?? []).join(' ');
+    expect(command).toContain('-c ssl=on');
+    expect(command).toContain('-c ssl_cert_file=/run/secrets/pg_server_cert');
+    expect(command).toContain('-c ssl_key_file=/run/secrets/pg_server_key');
+    expect(command).toContain('-c hba_file=/etc/postgresql/gsm/pg_hba.conf');
+    expect(command).toContain('-c max_connections=200');
+    expect(postgres.secrets).toEqual(['pg_server_cert', 'pg_server_key']);
+    // The folder, not the file: a deploy replaces the file, and a mounted file would keep showing the old one.
+    expect(postgres.volumes).toContain('./postgres:/etc/postgresql/gsm:ro');
+    expect(compose.secrets.pg_server_cert).toEqual({ file: './secrets/pg-tls/server.crt' });
+    expect(compose.secrets.pg_server_key).toEqual({ file: './secrets/pg-tls/server.key' });
+    // The private key reaches the database server and no other container.
+    for (const name of Object.keys(compose.services)) {
+      if (name === 'postgres') continue;
+      expect(service(name).secrets ?? [], name).not.toContain('pg_server_key');
+    }
+  });
+
+  it('lets other containers reach PostgreSQL with a password only, and names TLS first (decision 094)', () => {
+    const rules = read('deploy/postgres/pg_hba.conf')
+      .split('\n')
+      .map((line) => line.trim().split(/\s+/))
+      .filter((words) => words[0] !== '' && !words[0]?.startsWith('#'));
+    // Inside the database's own container: the socket and the loopback address, as the image has them.
+    expect(rules.slice(0, 3)).toEqual([
+      ['local', 'all', 'all', 'trust'],
+      ['host', 'all', 'all', '127.0.0.1/32', 'trust'],
+      ['host', 'all', 'all', '::1/128', 'trust'],
+    ]);
+    const network = rules.slice(3);
+    expect(network[0]).toEqual(['hostssl', 'all', 'all', 'all', 'scram-sha-256']);
+    // No rule trusts, or takes a weaker password method from, another container.
+    for (const rule of network) expect(rule.at(-1), rule.join(' ')).toBe('scram-sha-256');
+    expect(rules.some((rule) => rule[0] === 'hostnossl' || rule.includes('replication'))).toBe(false);
   });
 
   it('gives only the migrate service the owner role, and the backups the same role in their own variable (decision 055)', () => {

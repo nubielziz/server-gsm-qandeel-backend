@@ -385,6 +385,13 @@ tunnel. The way back to open web ports: the hosts' address records again at the 
    printf '%s' "<the METRICS_TOKEN value>" > deploy/secrets/metrics_token && sudo chown 65534:65534 deploy/secrets/metrics_token && sudo chmod 0400 deploy/secrets/metrics_token
    ```
 
+   Make the database server's certificate (decision 094; section 6, "TLS to PostgreSQL"). Without its three files compose does not
+   start PostgreSQL:
+
+   ```bash
+   sudo deploy/postgres/make-tls.sh        # writes deploy/secrets/pg-tls/{ca.crt,server.crt,server.key}
+   ```
+
    The app refuses to start in production with a missing required value, a development secret, `COOKIE_SECURE=false`, an `http:` base URL or
    origin, a `CORS_ORIGINS` line, a `CHANGE_ME` placeholder in any variable, a short secret (`METRICS_TOKEN` and the two search keys under 32
    characters, the S3 secret under 16), a database or Redis password under 16 characters for a service on another machine, no `TRUST_PROXY`,
@@ -1131,6 +1138,28 @@ The console leaves the internet in two releases, so nobody is locked out between
 
 Rollback of the second release is the previous image and Caddyfile (section 3); the DNS name must then exist again.
 
+### Release with decision 094 (TLS to PostgreSQL; three releases)
+
+The database moves to TLS in three releases, so no client is locked out between them. Each is deployed and checked before the next.
+
+1. **Before the first release, on the server:** make the certificate, `sudo deploy/postgres/make-tls.sh` (copy the script from the
+   release if the checkout does not have it yet; its only argument is the folder `deploy/secrets/pg-tls`). Without the files compose
+   refuses to start PostgreSQL. **The first release** turns TLS on in PostgreSQL and moves its connection rules to
+   `deploy/postgres/pg_hba.conf`; the rules still take a connection without TLS. Its deploy replaces the database's container: a few
+   seconds without a database, and the API and the worker connect again by themselves. Check:
+   `gsmc exec postgres psql -U gsm -d gsm -Atc "show ssl"` answers `on`.
+2. **The second release** gives the API, the worker, the migration job and the backup job the authority's certificate
+   (`DATABASE_CA_FILE`, and `sslmode=verify-full` for the backup's clients). Check that nothing connects without TLS any more:
+   `gsmc exec postgres psql -U gsm -d gsm -Atc "select count(*) filter (where s.ssl), count(*) from pg_stat_ssl s join pg_stat_activity a using (pid) where a.client_addr is not null"`
+   answers the same number twice. Then a backup by hand, which is the one client the deploy does not start: `gsm-backup run`.
+3. **The third release** removes the rule that took a connection without TLS. The running server keeps its old rules until it reads
+   the file again: `gsmc exec postgres psql -U gsm -d gsm -c "select pg_reload_conf()"`. Check: the count of step 2 again, and
+   `gsmc exec postgres psql -U gsm -d gsm -Atc "select count(*) from pg_hba_file_rules where type = 'host' and address = 'all'"`
+   answers `0`.
+
+Rollback: the previous release, at any step. Going back from the second release to the first is safe at once; going back from the
+first needs nothing either, because the data folder still holds the rules initdb wrote.
+
 ## 4. Backups and the restore drill
 
 What is saved, every night: a full dump of the database (`pg_dump`, custom format, as the owner role), encrypted with `age` for the public key
@@ -1629,6 +1658,28 @@ raises `nofile` to 65536 for `caddy` and `api`; the Caddyfile leaves the stream 
 - **Load test:** `bash scripts/with-slot.sh bun run test:load:realtime` in a development checkout opens 2000 streams against a
   test app and prints the table that `src/infra/realtime/README.md` keeps. Never point it at the production stack.
 
+### TLS to PostgreSQL (decision 094)
+
+PostgreSQL takes connections from other containers over TLS only, and every client checks the server's certificate against the
+installation's own authority and the name `postgres`.
+
+- **The files** are `deploy/secrets/pg-tls/` on the server: `ca.crt` (what the clients trust), `server.crt` and `server.key` (the
+  key belongs to uid 999 with mode 600). `deploy/postgres/make-tls.sh` makes them; the authority's own key is destroyed in the same
+  run, so nothing has to be kept offline.
+- **The rules** of who may connect are `deploy/postgres/pg_hba.conf`. After a change of that file:
+  `gsmc exec postgres psql -U gsm -d gsm -c "select pg_reload_conf()"`.
+- **Is every connection encrypted?**
+  `gsmc exec postgres psql -U gsm -d gsm -Atc "select a.usename, a.application_name, s.ssl, s.version from pg_stat_ssl s join pg_stat_activity a using (pid) where a.client_addr is not null"`.
+- **By hand on the server** nothing changes: `gsmc exec postgres psql -U gsm -d gsm` uses the socket inside the container.
+- **When does the certificate end?** `openssl x509 -in deploy/secrets/pg-tls/server.crt -noout -enddate`. On that day every
+  connection is refused. The API and the worker warn in their log from 60 days before it.
+- **Renewal** (before the end date, or after a restore of the server on which the files are missing):
+  `sudo deploy/postgres/make-tls.sh --renew`, then `gsmc up -d --force-recreate postgres api worker`. A few seconds without a
+  database; the containers must be made again because each holds the file it started with.
+- **"The server does not support SSL connections"** in the API's log: PostgreSQL runs without `ssl=on` (an old container): `gsmc up -d postgres`.
+  **"unable to verify the first certificate"**: the client holds another authority than the one that signed the server's
+  certificate, which is what a renewal without the `--force-recreate` leaves behind.
+
 ### Sign-in protections (decision 052)
 
 - **A locked email.** Ten failed passwords for one email (from any networks; a success in between does not cancel them) lock it for
@@ -1689,6 +1740,8 @@ raises `nofile` to 65536 for `caddy` and `api`; the Caddyfile leaves the stream 
 - [ ] The three names (`SHOP_HOST`, `API_HOST`, `FILES_HOST`) resolve to the server, and ports 80 and 443 are open. No DNS name points at the console.
 - [ ] The console opens at `<CONSOLE_BASE_URL>` from a device of the private network and from no other device, and its allow-list is on (section 1, "The console on a private network").
 - [ ] `https://<SHOP_HOST>` and `https://<API_HOST>` open with a valid certificate (Caddy needs a minute after the first start; `gsmc logs caddy` shows why when not), and `https://<FILES_HOST>/gsm-files/x` answers 404.
+
+- [ ] Once a year: the database server's certificate is far from its end (section 6, "TLS to PostgreSQL").
 
 **Provider accounts**
 - [ ] Cloudflare Turnstile: a widget for `SHOP_HOST`; the secret in `TURNSTILE_SECRET_KEY`, the site key given to the storefront, which

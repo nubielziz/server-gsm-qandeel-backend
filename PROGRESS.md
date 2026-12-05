@@ -4,6 +4,14 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**TLS between the application and PostgreSQL, the first of three releases (2026-12-05, decision 094; the owner's order).** PostgreSQL
+starts with `ssl=on` and the certificate of an authority made for the installation (`deploy/postgres/make-tls.sh`, files in
+`deploy/secrets/pg-tls/`, outside git), and reads its connection rules from `deploy/postgres/pg_hba.conf`. The rules still take a
+connection without TLS: the second release gives the API, the worker, the migration job and the backup job the authority's certificate
+(`DATABASE_CA_FILE`), and the third removes that rule, so the server refuses anything else. **Before this release is deployed anywhere,
+the certificate must exist on that server** (runbook, section 3, "Release with decision 094"); compose does not start PostgreSQL
+without it. Rehearsed against PostgreSQL 18.6 with the backend's driver under Bun 1.4.4 (the table in the decision).
+
 **The public hosts arrive through the CDN's tunnel; the server publishes no web port (2026-12-05, decision 093; the owner's order).** A
 connector (`cloudflared`) on the server dials out to the CDN, the DNS records of the shop, API and files hosts point at the tunnel, and
 Caddy publishes only the console's listener and port 443 on the loopback address. Nothing in the repository's deploy files changed: the
