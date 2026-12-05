@@ -31,7 +31,8 @@ export function blockableImeisOf(
   const candidates = [
     mainInput,
     ...fields.flatMap((field) => {
-      const value = values[field.key];
+      // Only a value the stored inputs hold themselves (a key such as `constructor` must not read what every object inherits).
+      const value = Object.hasOwn(values, field.key) ? values[field.key] : undefined;
       return value === undefined ? [] : fieldImeisOf(field, value);
     }),
   ];

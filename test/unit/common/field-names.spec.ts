@@ -21,6 +21,16 @@ describe('fieldKeyBase', () => {
     expect(fieldKeyBase('Lock code #2')).toBe('lock_code_2');
   });
 
+  it('never makes a key that every object inherits: such a Name gets a key of its own', () => {
+    // A key names a value in plain objects of values; `inputs.constructor` of an order without that value would read the object's own maker.
+    expect(fieldKeyBase('Constructor')).toBe('constructor_field');
+    expect(fieldKeyBase(' constructor ')).toBe('constructor_field');
+    expect(fieldKeyBase('__proto__')).toBe('proto');
+    for (const name of ['Constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__', 'isPrototypeOf']) {
+      expect(fieldKeyBase(name) in {}, name).toBe(false);
+    }
+  });
+
   it('answers field when nothing is left, as for a Name in Arabic script', () => {
     expect(fieldKeyBase(ARABIC_NAME)).toBe('field');
     expect(fieldKeyBase('---')).toBe('field');

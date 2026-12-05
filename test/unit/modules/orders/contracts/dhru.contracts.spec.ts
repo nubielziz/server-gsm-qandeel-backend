@@ -60,6 +60,17 @@ describe('the order actions', () => {
     }
   });
 
+  it('bounds the IMEI as sent: a service without a main-input field takes it as typed, so the request holds it to a length', () => {
+    for (const action of [dhruPlaceImeiOrder, dhruPlaceImeiOrderBulk]) {
+      // The longest value a field takes as sent (an `imei_bulk` list of 30 IMEIs with spaces fits well below it).
+      expect(action.params.safeParse({ ID: 1, IMEI: '3'.repeat(2000) }).success, action.key).toBe(true);
+      expect(action.params.safeParse({ ID: 1, IMEI: '3'.repeat(2001) }).success, action.key).toBe(false);
+      // Measured after the trim, like every other value.
+      expect(action.params.safeParse({ ID: 1, IMEI: ` ${'3'.repeat(2000)} ` }).success, action.key).toBe(true);
+      expect(action.params.safeParse({ ID: 1 }).success, action.key).toBe(true);
+    }
+  });
+
   it('answer a placement with the order id as text and a status with 0, 1, 3 or 4', () => {
     expect(dhruPlaceImeiOrder.success.safeParse({ MESSAGE: 'Order received', REFERENCEID: '48101' }).success).toBe(
       true,

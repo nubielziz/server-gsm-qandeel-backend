@@ -24,6 +24,8 @@ Tailscale), so a stranger cannot even reach the sign-in.
 - **The listener has one peer: the server itself.** A connection through the loopback port reaches Caddy from the server's own address
   on the `edge` network, `172.30.1.128`: the first address of the range the containers get theirs from, which Docker gives the server,
   so no container has it. Any other peer (a container of the `edge` or `files` network) is answered 404 before any route.
+  On the server itself only root may open the listener (a rule of the host firewall, by the owner of the connection): the agent and
+  Docker's proxy run as root, and no other account of the server can reach the listener and write a device address of its choice.
 - **The device's address reaches the API as the agent wrote it.** Only on this listener, and only from that one peer, the
   `X-Forwarded-For` of the request is passed on; the scheme is written as `https`, because the browser's side of the agent is.
   `TRUST_PROXY` stays the two container addresses. So the sessions list, the audit log, the per-address limits and the console's

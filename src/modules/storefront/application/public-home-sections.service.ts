@@ -66,19 +66,23 @@ export class PublicHomeSectionsService {
       db,
       pictures.map((picture) => picture.imageFileId),
     );
-    const built = await Promise.all(
-      sections.map(async (section): Promise<SectionBody | undefined> => {
-        if (section.kind === 'images') {
-          const shown = pictures.filter((picture) => picture.sectionId === section.id);
-          return picturesSection(section, shown, urls);
-        }
-        if (context === undefined) return undefined;
-        const picked = picks.filter((pick) => pick.sectionId === section.id).map((pick) => pick.serviceId);
-        const cards = await this.cardsOf(section, picked, context, settings.hiddenServiceTypes);
-        return servicesSection(section, cards);
-      }),
-    );
-    return { sections: built.flatMap((section) => (section === undefined ? [] : [section])) };
+    // One section after another, never all at once: an automatic section runs the shop list's whole read (several queries side by
+    // side), and up to 12 of them together would take most of the connection pool for one request of a public route.
+    const built: SectionBody[] = [];
+    for (const section of sections) {
+      if (section.kind === 'images') {
+        const shown = pictures.filter((picture) => picture.sectionId === section.id);
+        const body = picturesSection(section, shown, urls);
+        if (body !== undefined) built.push(body);
+        continue;
+      }
+      if (context === undefined) continue;
+      const picked = picks.filter((pick) => pick.sectionId === section.id).map((pick) => pick.serviceId);
+      const cards = await this.cardsOf(section, picked, context, settings.hiddenServiceTypes);
+      const body = servicesSection(section, cards);
+      if (body !== undefined) built.push(body);
+    }
+    return { sections: built };
   }
 
   /** The cards of a `services` section, at most its limit, in the order its source means. */

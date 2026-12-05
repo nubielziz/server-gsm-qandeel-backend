@@ -394,6 +394,23 @@ export function quantityProblem(quantity: number, rules: QuantityRules): string 
 }
 
 /**
+ * The problem of a main input that no field judges.
+ *
+ * Why: decision 073: an IMEI service without a main-input field stores the `imei` a request sent as typed, so no field's rule bounds
+ * it. Like every stored value it is held to {@link MAX_INPUT_LENGTH}: it becomes `orders.imei`, the supplier's `IMEI` parameter and a cell
+ * of the staff's lists and exports.
+ *
+ * @param imei the sent main input, trimmed (`undefined` when none was sent)
+ * @param at the item's IMEI path (`imei`, `imeis.N`, `IMEI`)
+ * @returns the `too_long` problem, or `undefined` when the value fits
+ */
+export function unjudgedMainInputProblem(imei: string | undefined, at: string): FieldError | undefined {
+  return imei !== undefined && imei.length > MAX_INPUT_LENGTH
+    ? { field: at, code: 'too_long', message: 'This value is too long.' }
+    : undefined;
+}
+
+/**
  * Checks the custom field values of an order against the service's fields.
  *
  * Why: the order form is drawn from the fields (`GET /client/services/:id`); the server checks the same rules: a required field
@@ -428,7 +445,8 @@ export function inputProblems(
     }
   }
   for (const field of fields) {
-    const raw = inputs[field.key] ?? '';
+    // Only a value the request holds itself: a key such as `constructor` (an older field's) must not read what every object inherits.
+    const raw = Object.hasOwn(inputs, field.key) ? inputs[field.key]! : '';
     const at = Object.hasOwn(paths, field.key) ? paths[field.key]! : `inputs.${field.key}`;
     if (raw.trim() === '') {
       if (field.required) problems.push({ field: at, code: 'required', message: `${field.label} is required.` });

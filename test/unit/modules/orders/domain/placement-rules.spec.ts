@@ -18,6 +18,7 @@ import {
   normalizedInputs,
   quantityProblem,
   totalOf,
+  unjudgedMainInputProblem,
 } from '@src/modules/orders/domain/placement-rules';
 
 describe('IMEI', () => {
@@ -84,6 +85,19 @@ describe('inputProblems', () => {
     expect(inputProblems([field({})], {}).map((p) => [p.field, p.code])).toEqual([['inputs.username', 'required']]);
     expect(inputProblems([field({})], { username: '   ' }).map((p) => p.code)).toEqual(['required']);
     expect(inputProblems([field({ required: false })], {})).toEqual([]);
+  });
+
+  it('judges only a value the request holds itself: a key that every object inherits reads as left empty', () => {
+    // An older field may hold such a key; the values come from a request body, a plain object.
+    for (const key of ['constructor', 'toString', 'valueOf', 'hasOwnProperty']) {
+      const required = field({ key, label: 'Maker' });
+      expect(
+        inputProblems([required], {}).map((p) => [p.field, p.code]),
+        key,
+      ).toEqual([[`inputs.${key}`, 'required']]);
+      expect(inputProblems([field({ key, required: false })], {}), key).toEqual([]);
+      expect(inputProblems([required], { [key]: 'Apple' }), key).toEqual([]);
+    }
   });
 
   it('checks a select against its options, a number, a pattern and the length', () => {
@@ -492,6 +506,20 @@ describe('the cap of the stored form (decision 076)', () => {
     // Measured trimmed, as stored: white space typed around a value is not part of it.
     expect(inputProblems([plain('text')], { value: ` ${'x'.repeat(MAX_INPUT_LENGTH)}\n` })).toEqual([]);
     expect(inputProblems([plain('serial')], { value: 'A'.repeat(600) }).map((p) => p.code)).toEqual(['too_long']);
+  });
+});
+
+describe('unjudgedMainInputProblem: a main input that no field judges (decision 073)', () => {
+  it('holds the value to the cap of every stored value and reports it where it was sent', () => {
+    expect(unjudgedMainInputProblem(undefined, 'IMEI')).toBeUndefined();
+    expect(unjudgedMainInputProblem('352905112490861', 'IMEI')).toBeUndefined();
+    expect(unjudgedMainInputProblem('x'.repeat(MAX_INPUT_LENGTH), 'IMEI')).toBeUndefined();
+    expect(unjudgedMainInputProblem('x'.repeat(MAX_INPUT_LENGTH + 1), 'IMEI')).toEqual({
+      field: 'IMEI',
+      code: 'too_long',
+      message: 'This value is too long.',
+    });
+    expect(unjudgedMainInputProblem('x'.repeat(MAX_RAW_INPUT_LENGTH), 'imeis.3')?.field).toBe('imeis.3');
   });
 });
 

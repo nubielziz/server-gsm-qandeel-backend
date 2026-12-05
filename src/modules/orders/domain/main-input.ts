@@ -54,26 +54,29 @@ export function mainInputOf(source: MainInputSource): string | null {
     const text = value?.trim();
     return text === undefined || text === '' ? null : text;
   };
+  // Only a value the inputs hold themselves: a key such as `constructor` must not read what every object inherits.
+  const given = (key: string): string | null =>
+    clean(Object.hasOwn(source.inputs, key) ? source.inputs[key] : undefined);
   const ordered = [...source.fields].sort(bySort);
   const flagged = ordered.find((field) => field.isMainInput);
-  const main = flagged ? clean(source.inputs[flagged.key]) : null;
+  const main = flagged ? given(flagged.key) : null;
   if (main !== null) return main;
   switch (source.type) {
     case 'imei': {
       const sent = clean(source.imei);
       if (sent !== null || flagged) return sent;
       const first = ordered.find((field) => field.required);
-      return first ? clean(source.inputs[first.key]) : null;
+      return first ? given(first.key) : null;
     }
     case 'server':
     case 'remote':
     case 'rent': {
       const first = ordered.find((field) => field.required);
-      return first ? clean(source.inputs[first.key]) : null;
+      return first ? given(first.key) : null;
     }
     case 'file': {
       const first = ordered[0];
-      return first ? clean(source.inputs[first.key]) : clean(source.fileName);
+      return first ? given(first.key) : clean(source.fileName);
     }
   }
 }

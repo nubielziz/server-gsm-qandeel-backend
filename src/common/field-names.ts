@@ -24,13 +24,15 @@ function cut(text: string, max: number): string {
  * @returns the base of the key, before {@link freeFieldKey} makes it unique
  */
 export function fieldKeyBase(name: string): string {
-  return (
+  const base =
     name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '')
-      .slice(0, FIELD_KEY_MAX) || 'field'
-  );
+      .slice(0, FIELD_KEY_MAX) || 'field';
+  // A key names a value in plain objects of values (an order's inputs, as sent and as stored). A key that every object inherits
+  // (`constructor`) would read that inherited member wherever the value is missing, so such a Name gets a key of its own.
+  return base in Object.prototype ? `${base}_field` : base;
 }
 
 /**

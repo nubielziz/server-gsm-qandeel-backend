@@ -200,6 +200,41 @@ This installation uses Tailscale; the steps name its commands.
    this also proves step 5. From then on the API answers `403 IP_NOT_ALLOWED` on `/admin/*` to any other address, whatever the edge
    routes. A new device: add its IPv4 address from a device that is already let in.
 
+7. **Only root opens the listener.** The listener trusts the server itself, so without this step any account of the server could
+   reach it (on `127.0.0.1:8080`, or at Caddy's own address `172.30.1.2:8080`) and write the device address it likes. The two
+   programs that are meant to open it run as root (the private network's agent, and Docker's proxy), so the server refuses every
+   other account, from boot on:
+
+   ```bash
+   cat > /usr/local/sbin/gsm-console-listener-guard <<'EOF'
+   #!/bin/sh
+   # Only root opens the console's private listener (decision 092). Safe to run again: a rule that is there stays.
+   set -eu
+   for dst in 127.0.0.1 172.30.1.2; do
+     iptables -C OUTPUT -p tcp -d "$dst" --dport 8080 -m owner ! --uid-owner 0 -j REJECT --reject-with tcp-reset 2>/dev/null ||
+       iptables -I OUTPUT 1 -p tcp -d "$dst" --dport 8080 -m owner ! --uid-owner 0 -j REJECT --reject-with tcp-reset
+   done
+   EOF
+   chmod 750 /usr/local/sbin/gsm-console-listener-guard
+   cat > /etc/systemd/system/gsm-console-listener-guard.service <<'EOF'
+   [Unit]
+   Description=GSM: only root opens the console listener (decision 092)
+   After=network-online.target
+   Wants=network-online.target
+   [Service]
+   Type=oneshot
+   RemainAfterExit=yes
+   ExecStart=/usr/local/sbin/gsm-console-listener-guard
+   [Install]
+   WantedBy=multi-user.target
+   EOF
+   systemctl daemon-reload && systemctl enable --now gsm-console-listener-guard
+   ```
+
+   Check: `runuser -u nobody -- curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/health` prints `000`, and the same
+   command as root prints `200`. Keep SSH forwarding off (`AllowTcpForwarding no`): a forwarded port is opened by the SSH server,
+   which is root.
+
 How the address travels. A connection through the loopback port reaches Caddy from the server's own address on the `edge` network,
 `172.30.1.128` (`docker network inspect gsm_edge` names it as the gateway; no container can have it). The listener answers 404 to
 every other peer, and only for that peer it passes on the `X-Forwarded-For` the agent wrote, which is the device's address; the agent

@@ -10,6 +10,18 @@ const fields = [
 ];
 
 describe('mainInputOf', () => {
+  it('reads only a value the inputs hold themselves: a key that every object inherits reads as no value', () => {
+    const maker = [{ id: 1, key: 'constructor', isMainInput: true, required: true, sort: 1 }];
+    for (const type of ['imei', 'server', 'remote', 'rent', 'file'] as const) {
+      expect(mainInputOf({ type, inputs: {}, fields: maker }), type).toBeNull();
+      expect(mainInputOf({ type, inputs: { constructor: ' Apple ' }, fields: maker }), type).toBe('Apple');
+    }
+    const plain = [{ id: 1, key: 'constructor', isMainInput: false, required: true, sort: 1 }];
+    for (const type of ['imei', 'server', 'remote', 'rent', 'file'] as const) {
+      expect(mainInputOf({ type, inputs: {}, fields: plain }), type).toBeNull();
+    }
+  });
+
   it('an IMEI service without a main-input field stores the sent imei as typed, trimmed (decision 073: no IMEI check)', () => {
     expect(mainInputOf({ type: 'imei', imei: ' 352905112490861 ', inputs: {}, fields: [] })).toBe('352905112490861');
     expect(mainInputOf({ type: 'imei', imei: '  ', inputs: {}, fields: [] })).toBeNull();

@@ -4,6 +4,24 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**Security review of the changes since the last audit (2026-12-05; decisions 059 to 092).** Three reviewers read the delta since `16faa161` (47
+commits, 43 new or changed routes) in three areas: identity and customers; money, orders, catalog and suppliers; shop content, platform and the deploy
+files. No critical, high or medium finding; five low ones and some leads (the reports are outside the repository, with the earlier audit's). The lead
+checked each in the code. **Fixed here:** (1) Dhru's `IMEI` had no length bound on an IMEI service without a main-input field (a regression of decision
+073): the parameter takes at most 2000 characters as sent, and such a value is held to the 500 of every stored value (`too_long` on the IMEI path;
+`unjudgedMainInputProblem`). (2) A field Name such as "Constructor" made the key `constructor`, which every plain object inherits, so a placement that
+left the field out answered 500: `fieldKeyBase` gives such a Name a key of its own (`constructor_field`), and the reads by key in `inputProblems`,
+`mainInputOf` and `blockableImeisOf` take only a value the inputs hold themselves (production has no such key). (3) `GET /store/v1/home-sections` built
+every section at once, each the shop list's whole read: one request of a public route could take most of the connection pool; the sections are now
+built one after another. (4) The console's private listener trusted every account of the server: a rule of the host firewall lets only root open it
+(runbook, "The console on a private network", step 7; done on production and tried with an account that is not root). **Not changed:** the merchant
+cancel reads the service's `allow_cancel` before the order's state is fixed by the guarded update (older than the delta; the order was never sent and
+nothing is lost; the fix belongs in the transition and waits for its own feature); stored identity documents of the retired check open with
+`clients:read` (decision 061 says so; production holds none); a server cache for the home sections, a pause between search rebuilds and a pinned gateway
+of the `edge` network (a change of the network's settings recreates it, which stops the whole stack) are left as written in the reports. **Checks:**
+typecheck, lint, format, the English check, the route, contract, OpenAPI (regenerated: one description) and coverage checks, and the unit tests of the
+changed files, run locally; the whole suite runs on GitHub.
+
 **The console moves to a private network (2026-12-05, decision 092; first of two releases).** The owner's order: no connection to the admin console
 except over the private network (Tailscale on this installation), neither by its host name nor by the server's address. This release adds the private
 way beside the public console host: Caddy has a second listener, `:8080`, plain HTTP, with the routes of the console host; `deploy/compose.prod.yaml`

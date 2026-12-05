@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { MAX_ID, defineRoute } from '../../../common/contract';
 import { defineDhruAction } from '../../../common/dhru';
+import { MAX_RAW_INPUT_LENGTH } from '../domain/placement-rules';
 
 /** The id of a service or an order as Dhru sends it: a number or the text of one. */
 const DhruId = z.coerce
@@ -15,6 +16,14 @@ const DhruId = z.coerce
 
 /** A value that is text or a number, read as text (an IMEI sent as a JSON number). */
 const Text = z.union([z.string(), z.number()]).transform((value) => String(value).trim());
+
+/**
+ * The main input as a Dhru caller sends it: text of at most the length a field value may have as sent.
+ *
+ * Why: a service without a main-input field takes this value as sent (decision 073), so the request itself bounds it, as the portal's
+ * and the shop's requests bound theirs; the placement then holds the stored form to the cap of every stored value.
+ */
+const MainInput = Text.pipe(z.string().max(MAX_RAW_INPUT_LENGTH, 'Too long.'));
 
 /** The parameters every placement shares. */
 const PLACE_FIELDS = {
@@ -37,11 +46,11 @@ const PLACE_FIELDS = {
 /** The parameters of `placeimeiorder`. */
 const PlaceImeiParams = z.object({
   ...PLACE_FIELDS,
-  IMEI: Text.optional().describe(
+  IMEI: MainInput.optional().describe(
     "The main input of an IMEI service: the value of its main-input field, judged by that field's type (an IMEI, 15 digits and Luhn, " +
       'for the type `imei`; decision 076: 1 to 30 IMEIs, one per line, for `imei_bulk`, still one order; the other check types by ' +
-      'their own rule), required tick and pattern; a service without such a field takes it as sent. Leave it out for a server or ' +
-      'remote service.',
+      'their own rule), required tick and pattern; a service without such a field takes it as sent, at most 500 characters. Leave ' +
+      'it out for a server or remote service.',
   ),
 });
 

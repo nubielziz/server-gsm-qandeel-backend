@@ -41,6 +41,7 @@ import {
   normalizedInputs,
   quantityProblem,
   totalOf,
+  unjudgedMainInputProblem,
 } from '../domain/placement-rules';
 import { STOCK_DELIVERY_FROM, stockDeliveryLines } from '../domain/stock-delivery';
 import {
@@ -361,6 +362,11 @@ export class OrderPlacement {
           onImeiPath: request.source === 'dhru',
         });
         ({ inputs: judged, paths, imei: sentImei } = bridge);
+        if (box === undefined) {
+          // No field judges a main input that is taken as typed: it is still held to the cap of every stored value.
+          const unjudged = unjudgedMainInputProblem(sentImei, item.imeiField);
+          if (unjudged) problems.push(unjudged);
+        }
       } else if (item.imei !== undefined) {
         problems.push({
           field: item.imeiField,
