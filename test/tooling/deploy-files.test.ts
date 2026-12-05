@@ -443,9 +443,13 @@ describe('deploy/Caddyfile', () => {
     // One year with the names under each host, written when the answer leaves: it takes the place of the header the API sends
     // itself, so an answer carries it once.
     expect(active).toMatch(
-      /\(common\) \{[^}]*\theader \{\n\t\tStrict-Transport-Security "max-age=31536000; includeSubDomains"\n\t\tdefer\n\t\}\n/,
+      /\(common\) \{[^}]*\theader \{\n\t\tStrict-Transport-Security "max-age=31536000; includeSubDomains"\n\t\t-Via\n\t\t-Server\n\t\tdefer\n\t\}\n/,
     );
     expect(active.match(/Strict-Transport-Security/g)).toHaveLength(1);
+    // No answer names the software in front: both removals sit in that same deferred block, so they also take the header the proxy adds.
+    expect(active).toMatch(
+      /\theader \{\n\t\tStrict-Transport-Security [^\n]+\n\t\t-Via\n\t\t-Server\n\t\tdefer\n\t\}\n/,
+    );
   });
 
   it('removes the visitor-country header before the API on every host, with the name the API reads (decision 050)', () => {

@@ -52,9 +52,12 @@
 	@compressible not path /store/v1/me/stream /client/stream /admin/stream /store/v1/tickets/*/stream
 	encode @compressible zstd gzip
 	# One year, and the names under each host too: every name of the shop's domain is served over HTTPS only. `defer` writes it when
-	# the answer leaves, in place of the one the API sends itself, so an answer carries the header once.
+	# the answer leaves, in place of the one the API sends itself, so an answer carries the header once. The same moment drops the two
+	# headers that name the software in front (Via, which the proxy adds to every answer it passes on, and Server).
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Via
+		-Server
 		defer
 	}
 	# The API's largest upload is 25 MiB plus form fields.
