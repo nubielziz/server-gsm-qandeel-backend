@@ -4,6 +4,15 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**The private network's agent serves the console on port 8443, not 443 (2026-12-05, decision 092 amended; an outage on production).** The second
+release replaced Caddy's container. In that moment the agent (`tailscale serve`, then on its default port 443) took 443 on the server's address in
+the private network, Docker could not publish Caddy's 443 on every address, and Caddy did not start: every public host was down from 09:36 to 09:42
+UTC. The deployer put the API's image back and reported a failed deploy, but did not see that Caddy was down. Put right by hand: the agent's HTTPS
+off, Caddy started, the agent on 8443, `CONSOLE_BASE_URL` with that port, `gsm-auto-deploy retry backend`. The runbook's step 3 and the decision now
+say 8443 and why; the example file and its test carry the port. **Open, in `deploy/cd/auto-deploy.sh`:** (1) when `compose up -d` fails, the way
+back names the API and the worker only, so a Caddy that did not start stays down: name Caddy too and report it; (2) write the server's own
+Caddyfile before the containers are replaced (below). **Open, for the owner:** a check from outside that tells someone when the shop does not answer.
+
 **The console has no public host (2026-12-05, decision 092; second of two releases).** `deploy/Caddyfile` loses the `{$ADMIN_HOST}` block, the compose
 file and the deploy script lose `ADMIN_HOST`, and `deploy/cd/edge-cdn.py` expects two plain `reverse_proxy api:3000` lines (the shop's and the API host's).
 The console's routes and pages exist once, on the private listener `:8080`; no public host routes `/admin/*`, `/reference*` or `/health`.

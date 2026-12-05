@@ -18,9 +18,13 @@ Tailscale), so a stranger cannot even reach the sign-in.
 - **Published on the server's loopback address only** (`127.0.0.1:8080:8080` in `deploy/compose.prod.yaml`). A port published without
   an address is open on every address of the server, past the host firewall: the test of the compose file allows that for the web
   ports alone.
-- **The private network's agent on the server ends TLS and passes the request on** (`tailscale serve`, which proxies to
+- **The private network's agent on the server ends TLS and passes the request on** (`tailscale serve --https=8443`, which proxies to
   `http://127.0.0.1:8080` only). It holds a certificate for the server's name in the private network, writes `X-Forwarded-For` with the
   address of the device that sent the request, and drops such a header when a device sent one.
+- **The agent's port is 8443, never 443** (amended 2026-12-05). The agent listens on the server's address in the private network at
+  the port it serves. Caddy publishes 443 on every address of the server, and Docker cannot take a port on every address while another
+  process holds it on one. With the agent on 443, as first set up, it took the port the moment Caddy's container was replaced by the
+  second release, Caddy did not start, and every public host was down for six minutes on production. No port is shared now.
 - **The listener has one peer: the server itself.** A connection through the loopback port reaches Caddy from the server's own address
   on the `edge` network, `172.30.1.128`: the first address of the range the containers get theirs from, which Docker gives the server,
   so no container has it. Any other peer (a container of the `edge` or `files` network) is answered 404 before any route.
@@ -35,7 +39,7 @@ Tailscale), so a stranger cannot even reach the sign-in.
   IPv4 addresses one rule per device. The API itself then refuses `/admin/*` from any other address, whatever the edge routes. The
   owner switches it on from the console, signed in over the private network, so the existing guard proves that the API sees the
   device's address.
-- **`CONSOLE_BASE_URL` is the name in the private network**, https. The origins of decision 045 follow from it, and so do the links of
+- **`CONSOLE_BASE_URL` is the name in the private network**, https, with the agent's port. The origins of decision 045 follow from it, and so do the links of
   staff invitations and password resets. While both ways are open, `CONSOLE_ORIGINS` lists both origins.
 - **No edge gate on the listener.** The closed edge names the operator's public address, which a device of the private network does
   not have, and the private network admits the operator's devices only.

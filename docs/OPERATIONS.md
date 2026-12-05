@@ -21,7 +21,7 @@ reached over a private network of the operator's devices (decision 092, "The con
 | `SHOP_HOST` (`shop.example.com`) | the storefront and the merchant portal (container `site`) | `/client/*`, `/store/v1/*` |
 | `API_HOST` (`api.example.com`) | machine clients only | `/api/index.php` (Dhru), `/webhooks/*`, `/docs*`; everything else is 404 |
 | `FILES_HOST` (`files.example.com`) | signed file downloads only (decision 055) | nothing: reads of one object of the files bucket that carry a signature go to MinIO; the bucket itself, a listing and every other path or method are 404 |
-| none: the console's name in the private network (`console.example.ts.net`, the host of `CONSOLE_BASE_URL`) | the admin console (container `console`, nginx), through Caddy's listener `:8080` on the server's loopback address | `/admin/*`, `/health`, `/reference*`, `/store/v1/media/*` (the pictures the console shows) |
+| none: the console's name in the private network (`console.example.ts.net`, port 8443: the host and port of `CONSOLE_BASE_URL`) | the admin console (container `console`, nginx), through Caddy's listener `:8080` on the server's loopback address | `/admin/*`, `/health`, `/reference*`, `/store/v1/media/*` (the pictures the console shows) |
 
 Why this shape: the sessions' cookies belong to one host, so the browser must reach the API on the page's own host. `/metrics` is routed
 on no host, and `/admin/*`, `/reference*` and `/health` on no public one.
@@ -180,15 +180,22 @@ This installation uses Tailscale; the steps name its commands.
    ```
 
    In the admin pages give the machine a tag, which also stops its key from expiring, and write the policy so that only the people
-   who use the console reach it, on TCP 443, and only the operator on TCP 22; no other rule may name the machine.
+   who use the console reach it, on TCP 8443, and only the operator on TCP 22; no other rule may name the machine.
 3. **The agent serves the listener:**
 
    ```bash
-   tailscale serve --bg 8080        # prints https://<machine>.<network>.ts.net; it proxies to http://127.0.0.1:8080
+   tailscale serve --bg --https=8443 8080     # prints https://<machine>.<network>.ts.net:8443; it proxies to http://127.0.0.1:8080
    tailscale serve status
    ```
 
-4. **The API learns the console's address.** In `.env.production`: `CONSOLE_BASE_URL=https://<machine>.<network>.ts.net`, and no
+   **Never on port 443, the agent's own default.** The agent listens on the server's address in the private network at the port it
+   serves. Caddy publishes 443 on every address of the server, and Docker cannot take a port on every address while another process
+   holds it on one. So on 443 the agent takes the port the moment Caddy's container is replaced (a deploy, a restart of Docker, a
+   reboot), Caddy does not start, and every public host is down; the deployer puts the API's image back and does not see it. The
+   way out: `tailscale serve reset`, `gsmc up -d caddy`, then the command above. `ss -ltnp | grep -E ':(443|8443) '` must show
+   Docker's proxy on 443 and the agent on 8443, and nothing else.
+
+4. **The API learns the console's address.** In `.env.production`: `CONSOLE_BASE_URL=https://<machine>.<network>.ts.net:8443`, and no
    `CONSOLE_ORIGINS` line. Then `gsmc up -d api worker`.
 5. **Check, from a device of the private network:** the console opens at that address with a valid certificate, sign-in and 2FA work,
    the live updates arrive, a file uploads and downloads. The sessions list shows the device's address in the private network
@@ -1003,9 +1010,9 @@ The console leaves the internet in two releases, so nobody is locked out between
 
 1. **The first release** adds Caddy's listener `:8080` on the server's loopback address; the public console host still answers. After
    it is deployed, do steps 1 to 3 of "The console on a private network" (section 1). In `.env.production` add
-   `CONSOLE_ORIGINS=https://<ADMIN_HOST>,https://<machine>.<network>.ts.net` (a given list replaces the derived one, so it names both),
+   `CONSOLE_ORIGINS=https://<ADMIN_HOST>,https://<machine>.<network>.ts.net:8443` (a given list replaces the derived one, so it names both),
    then `gsmc up -d api worker`. Both addresses now open the console; do step 5 there with every person who uses it.
-2. **Move the console's address:** `CONSOLE_BASE_URL=https://<machine>.<network>.ts.net`, remove the `CONSOLE_ORIGINS` line,
+2. **Move the console's address:** `CONSOLE_BASE_URL=https://<machine>.<network>.ts.net:8443`, remove the `CONSOLE_ORIGINS` line,
    `gsmc up -d api worker`. From now on the public address shows the sign-in page but the API refuses its sign-in, and the links of
    staff invitations and password resets name the private address. Then step 6 (the allow-list), signed in over the private network.
 3. **The second release** removes the public console host from `deploy/Caddyfile` and `ADMIN_HOST` from the compose file.

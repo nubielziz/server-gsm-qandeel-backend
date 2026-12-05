@@ -128,7 +128,7 @@ describe('.env.production.example', () => {
     for (const name of placeholders) filled[name] = (FILLED[name] as () => string)();
     const config = parseEnv(filled);
     expect(config.isProduction).toBe(true);
-    expect(config.http.consoleOrigins).toEqual(['https://console.example.ts.net']);
+    expect(config.http.consoleOrigins).toEqual(['https://console.example.ts.net:8443']);
     expect(config.http.shopOrigins).toEqual(['https://shop.example.com']);
     expect(config.warnings).toEqual([]);
     // Decision 055: the application's own role, a password on both Redis instances, and links signed for the files host.
@@ -172,8 +172,9 @@ describe('.env.production.example', () => {
     expect(parseTrustProxy(productionVars.TRUST_PROXY)).toEqual({ ok: true, value: addresses });
     // Decision 045: the origins come from the base URLs; the old single list is refused in production.
     expect(productionVars.CORS_ORIGINS).toBeUndefined();
-    // Decision 092: the console's address is its name in the private network, never one of the public hosts.
-    expect(productionVars.CONSOLE_BASE_URL).toBe('https://console.example.ts.net');
+    // Decision 092: the console's address is its name in the private network, never one of the public hosts, and never on 443:
+    // the private network's agent must not hold the port that Caddy publishes.
+    expect(productionVars.CONSOLE_BASE_URL).toBe('https://console.example.ts.net:8443');
     expect(deploy.ADMIN_HOST).toBeUndefined();
     expect(Object.values(deploy).some((value) => value.includes('ts.net'))).toBe(false);
     expect(productionVars.STORE_BASE_URL).toBe(`https://${deploy.SHOP_HOST}`);
