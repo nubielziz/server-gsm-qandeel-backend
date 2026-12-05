@@ -4,6 +4,16 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**The public hosts arrive through the CDN's tunnel; the server publishes no web port (2026-12-05, decision 093; the owner's order).** A
+connector (`cloudflared`) on the server dials out to the CDN, the DNS records of the shop, API and files hosts point at the tunnel, and
+Caddy publishes only the console's listener and port 443 on the loopback address. Nothing in the repository's deploy files changed: the
+connector, its two networks and the `ports` list are in the server's own compose file (`COMPOSE_OVERRIDE`), and the connector's address
+is in the server's own ranges file (`CDN_RANGES`), so the deployer writes the same Caddyfile at every deploy. The connector reaches
+Caddy and nothing else. Runbook: section 1, "Behind the CDN's tunnel"; the same section now says how SSH stays on the private network
+only. **Open:** the first certificate renewal through the tunnel (about 30 days before the certificates end) should be looked for in
+Caddy's log; the three open points of the entry below stand, and the check from outside matters more now that the connector is one
+more part that must run.
+
 **The private network's agent serves the console on port 8443, not 443 (2026-12-05, decision 092 amended; an outage on production).** The second
 release replaced Caddy's container. In that moment the agent (`tailscale serve`, then on its default port 443) took 443 on the server's address in
 the private network, Docker could not publish Caddy's 443 on every address, and Caddy did not start: every public host was down from 09:36 to 09:42

@@ -14,7 +14,8 @@ alias gsmc='docker compose -f deploy/compose.prod.yaml --env-file deploy/.env'
 
 Three DNS names (A, and AAAA if you have IPv6) point at the server. Ports 80 and 443 (TCP and UDP) must be open: Caddy gets and renews the
 certificates itself, and needs port 80 for that. Nothing else is published to the internet. The admin console has no public name: it is
-reached over a private network of the operator's devices (decision 092, "The console on a private network" below).
+reached over a private network of the operator's devices (decision 092, "The console on a private network" below). Behind a CDN's tunnel
+the names point at the tunnel and no web port is open at all (decision 093, "Behind the CDN's tunnel" below).
 
 | Host (`deploy/.env`) | Serves | Sent to the API |
 | --- | --- | --- |
@@ -254,6 +255,109 @@ back in is the server's shell (the provider's console when SSH is on the private
 tailscaled`, `tailscale serve status`. A console locked by its own allow-list is opened from the shell:
 `gsmc exec postgres psql -U gsm -d gsm -c "update settings set value = 'false' where key = 'adminAllowlistOnly'"`; the API follows
 within a minute (the rules are cached for that long).
+
+SSH can be on the private network only as well: `ufw allow in on tailscale0 to any port 22 proto tcp`, then delete the public rule
+for port 22, after a second session over the private network's address has proved the way in. From then on the provider's console is
+the only other door, so check that it opens before the public rule goes. A server whose provider's console is hard to reach can keep
+a watchdog instead: a root timer that, once a minute, asks `tailscale status --json` for `BackendState`; when the agent has not been
+`Running` for ten checks in a row it adds a rate-limited public rule for port 22 (`ufw limit 22/tcp`, keys only), and it removes
+exactly that rule again as soon as the agent runs.
+
+### Behind the CDN's tunnel (decision 093)
+
+With a CDN in front (above) the web ports still answer the CDN's address ranges, and those ranges belong to every customer of the
+CDN, not to this installation. A tunnel takes the ports away: a connector on the server dials out to the CDN, the CDN sends the
+requests of the public hosts down that connection, and nothing on the server listens for the internet. The steps below are for
+Cloudflare Tunnel (connector `cloudflared`), and come after "With a CDN in front": they change the server's own compose file, ranges
+file and Caddyfile (the folder `../server`), and nothing in the repository.
+
+1. **The tunnel.** Create it at the CDN, managed there (the connector then needs its token and nothing else), and save the token on
+   the server, readable by root only: `../server/tunnel.env`, one line, `TUNNEL_TOKEN=...`. The token lets its holder receive the
+   public hosts' traffic: never paste it into a chat or a ticket, and rotate it at the CDN when it was shown anywhere (a running
+   connector keeps its connections until it restarts; write the new token, then `gsmc up -d --force-recreate tunnel`).
+2. **The connector**, in the server's compose file (`../server/compose.edge.yaml`, the file `COMPOSE_OVERRIDE` names), beside the
+   `caddy` lines that are there already:
+
+   ```yaml
+   networks:
+     tunnel: # Caddy and the connector, nothing else, no way out
+       internal: true
+       ipam:
+         config:
+           - subnet: 172.30.6.0/24
+     tunnel-egress: # the connector's own way out to the CDN (port 7844)
+       ipam:
+         config:
+           - subnet: 172.30.7.0/24
+
+   services:
+     caddy:
+       networks:
+         tunnel:
+           ipv4_address: 172.30.6.2
+     tunnel:
+       image: cloudflare/cloudflared@sha256:<digest> # pinned: pull the new image and change the digest to update
+       command: tunnel --no-autoupdate --metrics 127.0.0.1:20241 run
+       env_file:
+         - /opt/gsm/server/tunnel.env
+       healthcheck:
+         test: ['CMD', 'cloudflared', 'tunnel', '--metrics', '127.0.0.1:20241', 'ready']
+         interval: 30s
+         timeout: 5s
+         retries: 3
+         start_period: 20s
+       restart: unless-stopped
+       read_only: true
+       cap_drop:
+         - ALL
+       security_opt:
+         - no-new-privileges:true
+       networks:
+         tunnel:
+           ipv4_address: 172.30.6.5
+         tunnel-egress: {}
+   ```
+
+   `gsmc up -d caddy tunnel` (Caddy's container is replaced: about a second without an answer); `gsmc logs tunnel` shows four
+   "Registered tunnel connection" lines. The connector is on no network of the stack: whatever the CDN's account tells it to open,
+   it reaches Caddy and nothing else. It cannot reach the API, and the console's listener answers it 404, so decision 092 holds
+   against the CDN's account too.
+3. **Who may name the visitor.** The connector is now the peer Caddy sees, so its address joins the list Caddy trusts. Give the
+   server a ranges file of its own, `../server/cdn-ranges.txt`: the line `172.30.6.5/32`, and below it the CDN's ranges for as long
+   as a host still arrives at the web ports. Name that file in `CDN_RANGES` of `/etc/gsm-deploy.conf`, write the server's Caddyfile
+   again with it (step 2 of "With a CDN in front") and reload Caddy. The origin firewall keeps reading the repository's list (its unit
+   names it). `TRUST_PROXY` does not change.
+4. **The routes**, at the CDN, one per public host: service `https://caddy:443`, "Origin Server Name" the host itself, and "No TLS
+   Verify" on. The hop is inside one Docker network of two containers, so the check adds nothing there, and with it on a certificate
+   that failed to renew would take every public host down. Then switch on the CDN's redirect of plain HTTP to HTTPS: Caddy's own
+   redirect lives on port 80, which the tunnel never uses, so without it a plain HTTP request would be answered with the page.
+5. **DNS**, one host at a time, the least used first: replace the host's address records by one proxied CNAME to
+   `<tunnel id>.cfargotunnel.com`. One batch call of the CDN's DNS API deletes and creates in one step, so the name is never without
+   a record. The CDN starts to use the tunnel within about two minutes. Check in `gsmc logs caddy`: the `remote_ip` of your request
+   is the connector's address and `client_ip` is yours. The way back for a host is its address record.
+6. **Close the web ports**, once no request has arrived at them for ten minutes (`remote_ip` is the connector's on every line). In
+   the server's compose file, under `caddy`:
+
+   ```yaml
+   ports: !override
+     - '127.0.0.1:8080:8080' # the console's listener (decision 092)
+     - '127.0.0.1:443:443' # for checks on the server itself
+   ```
+
+   `gsmc up -d caddy`, then delete the CDN's ranges from `cdn-ranges.txt`, write the Caddyfile again and reload. `ss -ltn` on the
+   server shows 80 and 443 on no public address, and
+   `curl --resolve shop.example.com:443:127.0.0.1 https://shop.example.com/` still answers there. Keep
+   `gsm-origin-firewall.service` enabled: should the `ports` lines ever be lost, the ports come back limited to the CDN, not open
+   to everyone.
+
+Certificates keep renewing. The authority's HTTP challenge follows the CDN's redirect to HTTPS and arrives through the tunnel, and
+Caddy answers a challenge on every listener, not only on port 80. The first renewal is due about 30 days before the certificates
+end: look for it in `gsmc logs caddy`. Should it fail, the public hosts keep working (step 4), and the log says why.
+
+When the connector is down the public hosts answer with the CDN's error page (502 or 530) while the server is healthy: `gsmc ps
+tunnel`, `gsmc logs --tail 50 tunnel`, `gsmc up -d tunnel`. The console and SSH on the private network do not pass through the
+tunnel. The way back to open web ports: the hosts' address records again at the CDN, the CDN's ranges back into `cdn-ranges.txt`
+(and the Caddyfile written again), the `ports` lines out of the server's compose file, `gsmc up -d caddy`.
 
 ## 2. First deploy
 
