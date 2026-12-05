@@ -388,13 +388,26 @@ describe('deploy/Caddyfile', () => {
     expect(block('SHOP_HOST')).toContain('reverse_proxy site:3000');
   });
 
-  it('routes the admin host to the API for /admin/*, /health and /reference only', () => {
-    expect(block('ADMIN_HOST')).toContain('@api path /admin/* /health /reference /reference/*');
-    expect(block('ADMIN_HOST')).toContain('reverse_proxy console:80');
+  it('has no public host for the console: none routes /admin/*, /reference or /health, and none serves its pages (decision 092)', () => {
+    const hosts = [...caddyfile.matchAll(/^\{\$([A-Z_]+)\} \{$/gm)].map((match) => match[1] ?? '');
+    expect(hosts.sort()).toEqual(['API_HOST', 'FILES_HOST', 'SHOP_HOST']);
+    for (const host of hosts) {
+      const lines = activeLines(block(host)).join('\n');
+      for (const part of ['/admin', '/reference', '/health', 'console:80', 'console_page_headers']) {
+        expect(lines, `${host} ${part}`).not.toContain(part);
+      }
+    }
+    expect(caddyfile).not.toContain('ADMIN_HOST');
+    expect(service('caddy').environment?.['ADMIN_HOST']).toBeUndefined();
+    // The console's routes and pages exist once: on the private listener.
+    expect(caddyfile.match(/^\t@api path \/admin\/\* \/health \/reference \/reference\/\*/gm)).toHaveLength(1);
+    expect(caddyfile.match(/^\t+reverse_proxy console:80$/gm)).toHaveLength(1);
+    expect(privateConsole).toContain('@api path /admin/* /health /reference /reference/*');
+    expect(privateConsole).toContain('reverse_proxy console:80');
   });
 
-  it("routes the console's own pictures (/store/v1/media/*) on the admin host to the API, and nothing else of /store/v1 (decision 045)", () => {
-    const admin = block('ADMIN_HOST');
+  it("routes the console's own pictures (/store/v1/media/*) on the console's listener to the API, and nothing else of /store/v1 (decision 045)", () => {
+    const admin = privateConsole;
     expect(admin).toMatch(/@api path \/admin\/\* \/health \/reference \/reference\/\* \/store\/v1\/media\/\*\n/);
     const matcher = /@api path (.+)\n/.exec(admin)?.[1] ?? '';
     // Only the pictures: no other path of the shop surface is reachable through the console's host.
@@ -429,8 +442,11 @@ describe('deploy/Caddyfile', () => {
     expect(shopHeaders).toContain('header ?Referrer-Policy "strict-origin-when-cross-origin"');
 
     // Imported in the handle that proxies to the page server, never in the handle of the API's own routes.
-    expect(block('ADMIN_HOST')).toMatch(/handle \{\s*import console_page_headers\s*reverse_proxy console:80\s*\}/);
-    expect(block('ADMIN_HOST')).toMatch(/handle @api \{\s*reverse_proxy api:3000\s*\}/);
+    expect(privateConsole).toMatch(/handle \{\s*import console_page_headers\s*reverse_proxy console:80\s*\}/);
+    expect(privateConsole).toMatch(
+      /handle @api \{\n\t\treverse_proxy api:3000 \{\n(\t\t\theader_up [^\n]+\n)+\t\t\}\n\t\}/,
+    );
+    expect(privateConsole.match(/import console_page_headers/g)).toHaveLength(1);
     expect(block('SHOP_HOST')).toMatch(/handle \{\s*import shop_page_headers\s*reverse_proxy site:3000\s*\}/);
     expect(block('SHOP_HOST')).toMatch(/handle @api \{\s*reverse_proxy api:3000\s*\}/);
     expect(block('API_HOST')).not.toContain('_page_headers');
@@ -454,7 +470,7 @@ describe('deploy/Caddyfile', () => {
 
   it('removes the visitor-country header before the API on every host, with the name the API reads (decision 050)', () => {
     // The bundled edge writes no country: a value a visitor sends must never reach the API, whatever the operator sets.
-    for (const host of ['SHOP_HOST', 'ADMIN_HOST', 'API_HOST']) {
+    for (const host of ['SHOP_HOST', 'API_HOST']) {
       const text = block(host);
       expect(text, host).toContain('request_header -{$GEOIP_COUNTRY_HEADER:X-Visitor-Country}');
       // At the top of the host, before every handle (the site's own server forwards visitor headers to the API).
@@ -481,7 +497,7 @@ describe('deploy/Caddyfile', () => {
 
   it('imports the edge gate first on every public host, so its answer comes before any route and any proxy', () => {
     const hosts = [...caddyfile.matchAll(/^\{\$([A-Z_]+)\} \{$/gm)].map((match) => match[1] ?? '');
-    expect(hosts.sort()).toEqual(['ADMIN_HOST', 'API_HOST', 'FILES_HOST', 'SHOP_HOST']);
+    expect(hosts.sort()).toEqual(['API_HOST', 'FILES_HOST', 'SHOP_HOST']);
     for (const host of hosts) {
       const text = block(host);
       // The first line of the block that is not a comment, and it is the only import of the gate.
@@ -513,7 +529,7 @@ describe('deploy/Caddyfile', () => {
     return caddyfile.slice(start + 1, caddyfile.indexOf('\n}\n', start + 1));
   })();
 
-  it('serves the console on a private listener with the routes of the admin host, the shared log and no edge gate (decision 092)', () => {
+  it("serves the console on a private listener only, with the console's routes, the shared log and no edge gate (decision 092)", () => {
     expect(privateConsole).toContain('@api path /admin/* /health /reference /reference/* /store/v1/media/*\n');
     expect(privateConsole).toMatch(/handle \{\s*import console_page_headers\s*reverse_proxy console:80\s*\}/);
     expect(privateConsole).toContain('import common');
@@ -563,7 +579,7 @@ describe('deploy/Caddyfile', () => {
     expect(caddyfile.match(/\{http\.request\.header\.X-Forwarded-[A-Za-z]+\}/g)).toEqual([
       '{http.request.header.X-Forwarded-For}',
     ]);
-    for (const host of ['SHOP_HOST', 'ADMIN_HOST', 'API_HOST', 'FILES_HOST']) {
+    for (const host of ['SHOP_HOST', 'API_HOST', 'FILES_HOST']) {
       expect(block(host), host).not.toContain('X-Forwarded');
     }
   });
@@ -607,8 +623,9 @@ describe('deploy/Caddyfile', () => {
 
   it('every site block writes the shared access log and none has its own', () => {
     const hosts = [...caddyfile.matchAll(/^\{\$([A-Z_]+)\} \{$/gm)].map((match) => match[1] ?? '');
-    expect(hosts.sort()).toEqual(expect.arrayContaining(['ADMIN_HOST', 'API_HOST', 'SHOP_HOST']));
+    expect(hosts.sort()).toEqual(expect.arrayContaining(['API_HOST', 'SHOP_HOST']));
     for (const host of hosts) expect(block(host), host).toContain('import access_log');
+    expect(privateConsole).toContain('import access_log');
     const active = caddyfile
       .split('\n')
       .filter((line) => !line.trimStart().startsWith('#'))

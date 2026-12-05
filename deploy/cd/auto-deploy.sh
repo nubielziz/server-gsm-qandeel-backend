@@ -239,7 +239,7 @@ edge_prepare() {
     return 1
   fi
   image=$(compose config --images 2>/dev/null | grep -m1 -E '^caddy:' || true)
-  if ! docker run --rm -e SHOP_HOST="$(env_of SHOP_HOST)" -e ADMIN_HOST="$(env_of ADMIN_HOST)" -e API_HOST="$(env_of API_HOST)" \
+  if ! docker run --rm -e SHOP_HOST="$(env_of SHOP_HOST)" -e API_HOST="$(env_of API_HOST)" \
     -e FILES_HOST="$(env_of FILES_HOST)" -e ACME_EMAIL="$(env_of ACME_EMAIL)" -e GEOIP_COUNTRY_HEADER="$(env_of GEOIP_COUNTRY_HEADER)" \
     -v "$new:/etc/caddy/Caddyfile:ro" "${image:-caddy:2}" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
     rm -f "$new"

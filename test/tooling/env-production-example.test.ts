@@ -128,7 +128,7 @@ describe('.env.production.example', () => {
     for (const name of placeholders) filled[name] = (FILLED[name] as () => string)();
     const config = parseEnv(filled);
     expect(config.isProduction).toBe(true);
-    expect(config.http.consoleOrigins).toEqual(['https://admin.example.com']);
+    expect(config.http.consoleOrigins).toEqual(['https://console.example.ts.net']);
     expect(config.http.shopOrigins).toEqual(['https://shop.example.com']);
     expect(config.warnings).toEqual([]);
     // Decision 055: the application's own role, a password on both Redis instances, and links signed for the files host.
@@ -172,7 +172,10 @@ describe('.env.production.example', () => {
     expect(parseTrustProxy(productionVars.TRUST_PROXY)).toEqual({ ok: true, value: addresses });
     // Decision 045: the origins come from the base URLs; the old single list is refused in production.
     expect(productionVars.CORS_ORIGINS).toBeUndefined();
-    expect(productionVars.CONSOLE_BASE_URL).toBe(`https://${deploy.ADMIN_HOST}`);
+    // Decision 092: the console's address is its name in the private network, never one of the public hosts.
+    expect(productionVars.CONSOLE_BASE_URL).toBe('https://console.example.ts.net');
+    expect(deploy.ADMIN_HOST).toBeUndefined();
+    expect(Object.values(deploy).some((value) => value.includes('ts.net'))).toBe(false);
     expect(productionVars.STORE_BASE_URL).toBe(`https://${deploy.SHOP_HOST}`);
     expect(productionVars.PORTAL_BASE_URL).toBe(`https://${deploy.SHOP_HOST}/account`);
     expect(productionVars.ERRORS_BASE_URL).toBe(`https://${deploy.API_HOST}/errors`);
@@ -184,7 +187,6 @@ describe('deploy/.env.example', () => {
   it('lists every compose-level variable the stack and the backups need', () => {
     for (const name of [
       'SHOP_HOST',
-      'ADMIN_HOST',
       'API_HOST',
       'ACME_EMAIL',
       'BACKEND_IMAGE',

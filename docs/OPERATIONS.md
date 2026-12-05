@@ -12,20 +12,21 @@ alias gsmc='docker compose -f deploy/compose.prod.yaml --env-file deploy/.env'
 
 ## 1. Hosts, DNS and what runs where
 
-Four DNS names (A, and AAAA if you have IPv6) point at the server. Ports 80 and 443 (TCP and UDP) must be open: Caddy gets and renews the
-certificates itself, and needs port 80 for that. Nothing else is published.
+Three DNS names (A, and AAAA if you have IPv6) point at the server. Ports 80 and 443 (TCP and UDP) must be open: Caddy gets and renews the
+certificates itself, and needs port 80 for that. Nothing else is published to the internet. The admin console has no public name: it is
+reached over a private network of the operator's devices (decision 092, "The console on a private network" below).
 
 | Host (`deploy/.env`) | Serves | Sent to the API |
 | --- | --- | --- |
 | `SHOP_HOST` (`shop.example.com`) | the storefront and the merchant portal (container `site`) | `/client/*`, `/store/v1/*` |
-| `ADMIN_HOST` (`admin.example.com`) | the admin console (container `console`, nginx) | `/admin/*`, `/health`, `/reference*`, `/store/v1/media/*` (the pictures the console shows) |
 | `API_HOST` (`api.example.com`) | machine clients only | `/api/index.php` (Dhru), `/webhooks/*`, `/docs*`; everything else is 404 |
 | `FILES_HOST` (`files.example.com`) | signed file downloads only (decision 055) | nothing: reads of one object of the files bucket that carry a signature go to MinIO; the bucket itself, a listing and every other path or method are 404 |
+| none: the console's name in the private network (`console.example.ts.net`, the host of `CONSOLE_BASE_URL`) | the admin console (container `console`, nginx), through Caddy's listener `:8080` on the server's loopback address | `/admin/*`, `/health`, `/reference*`, `/store/v1/media/*` (the pictures the console shows) |
 
 Why this shape: the sessions' cookies belong to one host, so the browser must reach the API on the page's own host. `/metrics` is routed
-on no host.
+on no host, and `/admin/*`, `/reference*` and `/health` on no public one.
 
-**Which pages the API trusts** (decision 045). Pages of `ADMIN_HOST` may call `/admin/*` and `/reference*`, pages of `SHOP_HOST` may call
+**Which pages the API trusts** (decision 045). Pages of the console's address (`CONSOLE_BASE_URL`) may call `/admin/*` and `/reference*`, pages of `SHOP_HOST` may call
 `/client/*` and `/store/v1/*`, and no browser page may read the machine routes (`/v1/*`, `/api/index.php`, `/webhooks/*`, `/docs*`) or
 `/health`. The two lists of origins come from `CONSOLE_BASE_URL` and from `STORE_BASE_URL` and `PORTAL_BASE_URL`. A list given in
 `.env.production` is used as it is: it replaces the derived one, it does not add to it. So `CONSOLE_ORIGINS` must include the origin of
@@ -34,7 +35,7 @@ origin must be trusted. At boot the API and the worker log a configuration warni
 page (sign-in from that page is refused) and when the two lists share an origin (a page of that origin is trusted on both the staff and
 the shop surfaces; keep one origin per audience). Neither warning stops the start. `CORS_ORIGINS` is refused in production. The
 session cookies are `SameSite=Lax`, which separates registrable domains, not hosts: a console host on another registrable domain than
-the shop's is the strongest separation, and the configuration supports it. **Page headers:** Caddy adds to the console's and the shop's
+the shop's is the strongest separation, and the console's name in the private network is one. **Page headers:** Caddy adds to the console's and the shop's
 pages (not to the API's answers, which carry their own) `Content-Security-Policy` with `frame-ancestors 'none'`, `X-Frame-Options: DENY`,
 `X-Content-Type-Options: nosniff` and a `Referrer-Policy`; HSTS is on every host, once per answer, for a year and with the names
 under the host (`includeSubDomains`): a name of the shop's domain that is served over plain HTTP stops opening in a browser that has seen the shop. The script policies belong to the console and the
@@ -112,9 +113,9 @@ With a CDN in front (decision 058):
 4. Certificates: Caddy still gets and renews them by itself, because the CDN passes the HTTP challenge on. That works while the CDN
    does not turn plain HTTP into HTTPS on its side, so switch such a redirect on only after the first certificates exist, and set the
    CDN to check the origin's certificate from then on.
-5. `gsmc up -d caddy api`. Check that the API sees the visitor and not the CDN: sign in to the console and read your own address in
-   the sessions list. Then, from the server itself, `curl -H 'CF-Connecting-IP: <your address>' https://<ADMIN_HOST>/admin/auth/me`
-   must be answered for the server's address, not for the one in the header (with the console restricted to your address: 403).
+5. `gsmc up -d caddy api`. Check that Caddy reads the visitor and not the CDN: open the shop from your own network, then
+   `gsmc logs --tail 20 caddy`: in the line of your request `client_ip` is your address and `remote_ip` is one of the CDN's. (The
+   console does not show this: it is reached over the private network and shows the device's address there.)
 6. Open a checkout from the shop, then:
    `gsmc exec postgres psql -U gsm -d gsm -c "select id, ip_country, created_at from checkout_sessions order by id desc limit 3;"`
    shows your country.
@@ -122,9 +123,10 @@ With a CDN in front (decision 058):
 ### The closed edge (`gsm-edge-gate`)
 
 A release that changes the database is tried on the real hosts by one person before anybody else can reach them. For that the edge can be
-closed: while it is, every public host (`SHOP_HOST`, `ADMIN_HOST`, `API_HOST`, `FILES_HOST`) answers 503 with a short problem+json body
+closed: while it is, every public host (`SHOP_HOST`, `API_HOST`, `FILES_HOST`) answers 503 with a short problem+json body
 (`code` `EDGE_CLOSED`) to every client address but one, the operator's, before any route and any proxy. Nothing else changes: the
-operator's address reaches the hosts exactly as when the edge is open.
+operator's address reaches the hosts exactly as when the edge is open. The console's listener has no gate (decision 092): the
+operator tries the release in the console over the private network as on any day.
 
 How it works. Every host of `deploy/Caddyfile` starts with `import edge_gate`. The snippet reads one optional file, `closed.caddy` in
 the server's folder `edge` (`<ROOT>/edge`, beside the checkouts; `deploy/compose.prod.yaml` mounts the folder read-only at
@@ -163,7 +165,7 @@ on each, open, and check again.
 ### The console on a private network (decision 092)
 
 The console is reached over a private network of the operator's devices, not over the internet. Caddy has a second listener for it,
-`:8080`, plain HTTP, with the routes of the console host; `deploy/compose.prod.yaml` publishes it on the server's loopback address only
+`:8080`, plain HTTP, with the console's routes; `deploy/compose.prod.yaml` publishes it on the server's loopback address only
 (`127.0.0.1:8080`). The private network's agent on the server ends TLS with a certificate of its own name and passes each request on.
 This installation uses Tailscale; the steps name its commands.
 
@@ -186,9 +188,8 @@ This installation uses Tailscale; the steps name its commands.
    tailscale serve status
    ```
 
-4. **The API learns the console's address.** In `.env.production`: `CONSOLE_BASE_URL=https://<machine>.<network>.ts.net`. While the
-   public console host still answers, also `CONSOLE_ORIGINS=https://<ADMIN_HOST>,https://<machine>.<network>.ts.net` (a given list
-   replaces the derived one; remove the line when the public host is gone). Then `gsmc up -d api worker`.
+4. **The API learns the console's address.** In `.env.production`: `CONSOLE_BASE_URL=https://<machine>.<network>.ts.net`, and no
+   `CONSOLE_ORIGINS` line. Then `gsmc up -d api worker`.
 5. **Check, from a device of the private network:** the console opens at that address with a valid certificate, sign-in and 2FA work,
    the live updates arrive, a file uploads and downloads. The sessions list shows the device's address in the private network
    (`100.x.y.z`), not `172.30.1.128` and not `172.30.1.2`. From a device outside the network the address does not answer.
@@ -261,7 +262,7 @@ within a minute (the rules are cached for that long).
    echo "k1:$(openssl rand -base64 32)"   # the whole line is the value of ENCRYPTION_KEYS
    ```
 
-   Fill `deploy/.env` (the four hosts, `ACME_EMAIL`, the passwords: letters and digits only, and the MinIO user names) and `.env.production`
+   Fill `deploy/.env` (the three hosts, `ACME_EMAIL`, the passwords: letters and digits only, and the MinIO user names) and `.env.production`
    (every `CHANGE_ME`, every `example.com`). Some values appear in both files: the Redis passwords in `REDIS_QUEUE_URL` and `REDIS_CACHE_URL`
    (`redis://:<password>@redis-queue:6379/0`), `MINIO_APP_USER` and `MINIO_APP_PASSWORD` in `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, and
    `S3_PUBLIC_ENDPOINT=https://<FILES_HOST>`. `POSTGRES_PASSWORD` is the owner role's password: it stays in `deploy/.env` (the `migrate` and
@@ -321,10 +322,12 @@ within a minute (the rules are cached for that long).
 4. **Start everything**: `gsmc up -d` (add `--profile site` once the storefront image exists).
 
 5. **Checks, all of them:**
-   - `curl -s https://<ADMIN_HOST>/health?strict=1` answers 200 with `"status":"ok"` (`degraded` names the part that is down).
-   - Sign in at `https://<ADMIN_HOST>`, set up 2FA, open System health: the API and the worker are up and the queues move.
-   - **Client address:** sign in once from your own network and open the sessions list or the audit log: the address shown is yours,
-     not `172.30.1.x`. Repeat after loading a storefront page that is rendered on the server. If you see `172.30.1.x`, `TRUST_PROXY`
+   - On the server, `curl -s 'http://127.0.0.1:8080/health?strict=1'` answers 200 with `"status":"ok"` (`degraded` names the part that is
+     down). `/health` is on no public host.
+   - Set up the private network (section 1, "The console on a private network"), then sign in at `<CONSOLE_BASE_URL>`, set up 2FA and
+     open System health: the API and the worker are up and the queues move.
+   - **Client address:** open the sessions list or the audit log in the console: the address shown is your device's address in the
+     private network, not `172.30.1.x`. Repeat after loading a storefront page that is rendered on the server. If you see `172.30.1.x`, `TRUST_PROXY`
      is wrong and every per-IP limit and IP rule is working on the proxy's address. `gsmc logs api | grep -i 'Configuration warning'` shows
      no `TRUST_PROXY` line.
    - **The application's database role:** `gsmc exec postgres psql -U gsm -d gsm -c '\du gsm_app'` shows the role without `Superuser`.
@@ -334,11 +337,14 @@ within a minute (the rules are cached for that long).
    - `gsmc ps` shows `api`, `worker`, `postgres`, both Redis roles and `prometheus` healthy; `gsmc logs worker` shows the queue workers.
    - Prometheus has both targets up: `gsmc exec prometheus wget -qO- 'http://localhost:9090/api/v1/targets'` lists `gsm-api` and
      `gsm-worker` as `up`.
-   - **Origins per surface:** `curl -s -o /dev/null -D - -H 'Origin: https://<SHOP_HOST>' https://<ADMIN_HOST>/admin/auth/me | grep -i '^access-control-allow'`
-     prints nothing; with `-H 'Origin: https://<ADMIN_HOST>'` it prints `access-control-allow-origin: https://<ADMIN_HOST>` and
+   - **Origins per surface** (on the server, before the console's allow-list is on: with it on, the API answers these calls 403):
+     `curl -s -o /dev/null -D - -H 'Origin: https://<SHOP_HOST>' http://127.0.0.1:8080/admin/auth/me | grep -i '^access-control-allow'`
+     prints nothing; with `-H 'Origin: <CONSOLE_BASE_URL>'` it prints `access-control-allow-origin: <CONSOLE_BASE_URL>` and
      `access-control-allow-credentials: true`.
-   - **Page headers:** `curl -sI https://<ADMIN_HOST>/ | grep -i -e content-security-policy -e x-frame-options -e referrer-policy` shows
-     `frame-ancestors 'none'`, `DENY` and `same-origin`; `https://<SHOP_HOST>/` shows `frame-ancestors 'none'` and `DENY`.
+   - **No public console:** `curl -s -o /dev/null -w '%{http_code}' https://<API_HOST>/admin/auth/me` answers 404, and
+     `https://<SHOP_HOST>/admin/auth/me` is not served by the API (the site's own 404).
+   - **Page headers:** on the server, `curl -sI http://127.0.0.1:8080/ | grep -i -e content-security-policy -e x-frame-options -e referrer-policy`
+     shows `frame-ancestors 'none'`, `DENY` and `same-origin`; `https://<SHOP_HOST>/` shows `frame-ancestors 'none'` and `DENY`.
    - A mail is delivered to an outside address (section 7), then run a backup and a restore drill (section 4) before real money flows.
 
 Never run the development seed (`bun run db:seed`, `db:reset`) against the production database: the seed refuses production, and the
@@ -498,7 +504,8 @@ Two rules keep the order safe on a live host:
    (`Application role gsm_app: created`).
 9. **`gsmc up -d`** creates the API, the worker, the console and Caddy on the new networks (Caddy gets its new Caddyfile and a certificate for
    `FILES_HOST` on its own; add `--profile site` if the storefront runs). **The outage ends** when `gsmc ps` shows `api` healthy and
-   `curl -s https://<ADMIN_HOST>/health?strict=1` answers `ok`.
+   `curl -s https://<ADMIN_HOST>/health?strict=1` answers `ok` (at that release the console still had a public host; since decision 092:
+   `curl -s 'http://127.0.0.1:8080/health?strict=1'` on the server).
 10. Remove the old network once nothing uses it: `docker network rm gsm_gsm`. Put the cron line of the nightly backup back.
 11. Check: section 2.5 (the client address, the role, the files host), and that the worker still reaches the outside from its new networks:
     `gsmc exec worker bun -e "console.log((await fetch('https://example.com')).status)"` prints 200.
@@ -989,6 +996,29 @@ everything runs, maintenance off); 5 store maintenance on; 6 steps 7 to 12 (the 
 required; step 10 and the contract rehearsal use `--rehearse` the same way, and at step 12 the database holds as many fewer migrations as the
 contract adds when it did not commit); 7 step 13 with the backend and the shop; 8 step 14; 9 write the backend and shop commits; 10 smoke test
 and `resume`. Failure paths A and B apply with the contract's own dump.
+
+### Release with decision 092 (the console on a private network; two releases)
+
+The console leaves the internet in two releases, so nobody is locked out between them.
+
+1. **The first release** adds Caddy's listener `:8080` on the server's loopback address; the public console host still answers. After
+   it is deployed, do steps 1 to 3 of "The console on a private network" (section 1). In `.env.production` add
+   `CONSOLE_ORIGINS=https://<ADMIN_HOST>,https://<machine>.<network>.ts.net` (a given list replaces the derived one, so it names both),
+   then `gsmc up -d api worker`. Both addresses now open the console; do step 5 there with every person who uses it.
+2. **Move the console's address:** `CONSOLE_BASE_URL=https://<machine>.<network>.ts.net`, remove the `CONSOLE_ORIGINS` line,
+   `gsmc up -d api worker`. From now on the public address shows the sign-in page but the API refuses its sign-in, and the links of
+   staff invitations and password resets name the private address. Then step 6 (the allow-list), signed in over the private network.
+3. **The second release** removes the public console host from `deploy/Caddyfile` and `ADMIN_HOST` from the compose file.
+   **Behind a CDN, write the server's own Caddyfile before this release is deployed** (section 1, "Visitor country", step 2: the
+   same command, run in a checkout of the second release, its output put in place of the server's file, then the `caddy reload` of
+   that section). The deployer replaces the containers before it replaces that file: without this step Caddy starts once without
+   `ADMIN_HOST` on a file that still names the host, and does not start, so every host is down until the deployer has written the
+   file a moment later. With the file already in place the deployer finds nothing to write. After the release is
+   deployed: delete the console's DNS name and whatever the CDN holds for it (an access application, rules), and the `ADMIN_HOST`
+   line of `deploy/.env` (compose no longer reads it). Check: the old name does not resolve, and
+   `curl -s -o /dev/null -w '%{http_code}' https://<API_HOST>/admin/auth/me` answers 404.
+
+Rollback of the second release is the previous image and Caddyfile (section 3); the DNS name must then exist again.
 
 ## 4. Backups and the restore drill
 
@@ -1545,8 +1575,9 @@ raises `nofile` to 65536 for `caddy` and `api`; the Caddyfile leaves the stream 
 - [ ] A test mail reaches an address at another provider (use a password reset of a test account) and does not land in spam.
 
 **DNS and TLS**
-- [ ] The four names (`SHOP_HOST`, `ADMIN_HOST`, `API_HOST`, `FILES_HOST`) resolve to the server, and ports 80 and 443 are open.
-- [ ] `https://<SHOP_HOST>`, `https://<ADMIN_HOST>` and `https://<API_HOST>` open with a valid certificate (Caddy needs a minute after the first start; `gsmc logs caddy` shows why when not), and `https://<FILES_HOST>/gsm-files/x` answers 404.
+- [ ] The three names (`SHOP_HOST`, `API_HOST`, `FILES_HOST`) resolve to the server, and ports 80 and 443 are open. No DNS name points at the console.
+- [ ] The console opens at `<CONSOLE_BASE_URL>` from a device of the private network and from no other device, and its allow-list is on (section 1, "The console on a private network").
+- [ ] `https://<SHOP_HOST>` and `https://<API_HOST>` open with a valid certificate (Caddy needs a minute after the first start; `gsmc logs caddy` shows why when not), and `https://<FILES_HOST>/gsm-files/x` answers 404.
 
 **Provider accounts**
 - [ ] Cloudflare Turnstile: a widget for `SHOP_HOST`; the secret in `TURNSTILE_SECRET_KEY`, the site key given to the storefront, which

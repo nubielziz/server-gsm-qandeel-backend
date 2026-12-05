@@ -4,6 +4,21 @@ Single source of truth for status. The lead updates it after every step. Read it
 
 ## Resume here
 
+**The console has no public host (2026-12-05, decision 092; second of two releases).** `deploy/Caddyfile` loses the `{$ADMIN_HOST}` block, the compose
+file and the deploy script lose `ADMIN_HOST`, and `deploy/cd/edge-cdn.py` expects two plain `reverse_proxy api:3000` lines (the shop's and the API host's).
+The console's routes and pages exist once, on the private listener `:8080`; no public host routes `/admin/*`, `/reference*` or `/health`.
+`CONSOLE_BASE_URL` of the example file is a name of the private network. The runbook says how to check without a public console
+(`http://127.0.0.1:8080` on the server) and has the release note with the order of the two releases ("Release with decision 092"). **On production
+before this was pushed (2026-12-05):** the server joined the private network and serves the listener (`tailscale serve`), the owner signed in over it
+with 2FA (the session's address is the device's address in the private network), `CONSOLE_BASE_URL` names the private address with no
+`CONSOLE_ORIGINS` (a sign-in with the old origin answers `403 CSRF_FAILED`), and the server's own Caddyfile was written by hand from this release
+(runbook, the release note: the deployer replaces the containers before that file). **Still to do by the owner:** turn on the console's allow-list
+(runbook, "The console on a private network", step 6), bring the other staff into the private network, save the network's policy file, and delete
+the console's DNS name and what the CDN holds for it. **Open:** the deployer should write the server's Caddyfile before it replaces the containers,
+so a release that drops a variable of Caddy needs no step by hand.
+**Checks:** the tooling tests of the deploy files (162 pass), typecheck, lint, format and the English check, run locally; both forms of the Caddyfile
+pass `caddy validate` and answer for the three public hosts only.
+
 **Security review of the changes since the last audit (2026-12-05; decisions 059 to 092).** Three reviewers read the delta since `16faa161` (47
 commits, 43 new or changed routes) in three areas: identity and customers; money, orders, catalog and suppliers; shop content, platform and the deploy
 files. No critical, high or medium finding; five low ones and some leads (the reports are outside the repository, with the earlier audit's). The lead

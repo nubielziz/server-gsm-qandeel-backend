@@ -52,7 +52,6 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       SHOP_HOST: ${SHOP_HOST:?}
-      ADMIN_HOST: ${ADMIN_HOST:?}
       API_HOST: ${API_HOST:?}
       FILES_HOST: ${FILES_HOST:?}
       ACME_EMAIL: ${ACME_EMAIL:?}

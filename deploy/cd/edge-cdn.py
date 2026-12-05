@@ -7,7 +7,8 @@ Reads the repository's deploy/Caddyfile, which is the form for a server with no 
      itself (--header; Cloudflare: CF-Connecting-IP). A forwarded-address list is not read: the visitor can send one.
   2. Every proxy to the API and to the site writes the three forwarded headers itself: exactly that address, and the host
      and the scheme of the request as Caddy received it. Nothing a visitor sent in such a header is passed on, and
-     TRUST_PROXY stays the two container addresses, with or without a CDN.
+     TRUST_PROXY stays the two container addresses, with or without a CDN. The console's private listener (decision 092) is
+     carried over as it is: its one peer is the server itself, never the CDN, and its proxy to the API already writes its headers.
   3. The shop host keeps the visitor-country header only on requests that come from the CDN's addresses.
 
 The closed edge (docs/OPERATIONS.md, "The closed edge") needs no change of its own: every host of deploy/Caddyfile starts with
@@ -28,7 +29,7 @@ import sys
 
 TIMEOUTS = "\t\ttimeouts {\n\t\t\tread_header 10s\n\t\t\tread_body_idle 30s\n\t\t\twrite_idle 1m\n\t\t\tidle 2m\n\t\t}\n"
 COUNTRY = "\trequest_header -{$GEOIP_COUNTRY_HEADER:X-Visitor-Country}\n"
-UPSTREAMS = {"api:3000": 3, "site:3000": 1}
+UPSTREAMS = {"api:3000": 2, "site:3000": 1}
 HOSTS = re.compile(r"^\{\$[A-Z_]+\} \{$", re.M)
 GATED_HOSTS = re.compile(r"^\{\$[A-Z_]+\} \{\n\timport edge_gate\n", re.M)
 

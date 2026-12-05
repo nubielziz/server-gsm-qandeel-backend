@@ -1,12 +1,13 @@
 # Reverse proxy of the production stack (feature 24D, decisions 036 and 055, docs/OPERATIONS.md). One browser origin per audience:
 #   SHOP_HOST   the storefront (container `site`); /client/* and /store/v1/* go straight to the API, so there is no CORS
-#   ADMIN_HOST  the console (container `console`); /admin/*, /health, the internal reference and the pictures under /store/v1/media/*
-#               (the console's listing pictures and payment logos load on its own origin) go to the API
 #   API_HOST    machine clients only: Dhru, incoming webhooks and the public docs; every other path is a 404
 #   FILES_HOST  signed file downloads only: reads of the files bucket that carry a signature go to MinIO, everything else is a 404
 #               (decision 055)
-#   :8080       the console again, for a private network (decision 092): plain HTTP, published on the server's own loopback address
-#               only, where the private network's agent on the server (Tailscale Serve) ends TLS and passes the request on
+#   :8080       the console (container `console`), for a private network only (decision 092): plain HTTP, published on the server's
+#               own loopback address only, where the private network's agent on the server (Tailscale Serve) ends TLS and passes
+#               the request on; /admin/*, /health, the internal reference and the pictures under /store/v1/media/* (the console's
+#               listing pictures and payment logos load on its own origin) go to the API. No public host routes /admin/* or serves
+#               the console
 # /metrics matches no route on any host. Caddy sets X-Forwarded-For itself (it drops a client-sent value), and the API trusts
 # exactly Caddy's and the site's fixed addresses (TRUST_PROXY=172.30.1.2,172.30.1.3, decision 055). This file is the form with no CDN and
 # trusts no proxy; with a CDN in front, deploy/cd/edge-cdn.py writes the server's own copy from it (decision 058).
@@ -167,31 +168,16 @@
 	}
 }
 
-{$ADMIN_HOST} {
-	import edge_gate
-	import common
-	import access_log
-	# Decision 050: see the shop host.
-	request_header -{$GEOIP_COUNTRY_HEADER:X-Visitor-Country}
-	@api path /admin/* /health /reference /reference/* /store/v1/media/*
-	handle @api {
-		reverse_proxy api:3000
-	}
-	handle {
-		import console_page_headers
-		reverse_proxy console:80
-	}
-}
-
-# The console for a private network (decision 092, docs/OPERATIONS.md, "The console on a private network"). The compose file publishes
-# this port on the server's loopback address only, so the one peer that reaches it from outside the containers is the server itself:
-# its address on the `edge` network, 172.30.1.128 (the first address of the network's range, which Docker gives the server). The
-# private network's agent on the server (Tailscale Serve) ends TLS there, with a certificate of its own name, and passes each request
-# on with the address of the device that sent it in X-Forwarded-For; the agent writes that header itself and drops the one a device
-# sent. So only here, and only from that one peer, a forwarded address is passed on to the API as it came; the scheme is written as
-# https, because the browser's side of the agent is. Any other peer (a container of the `edge` or `files` network) gets 404 before any
-# route. No edge gate: the closed edge names the operator's public address, which a device of the private network does not have, and
-# the private network already admits the operator's devices only. No certificate and no redirect: the listener is plain HTTP.
+# The console, for a private network only (decision 092, docs/OPERATIONS.md, "The console on a private network"): the one place that
+# routes /admin/* or serves the console's pages. The compose file publishes this port on the server's loopback address only, so the
+# one peer that reaches it from outside the containers is the server itself: its address on the `edge` network, 172.30.1.128 (the
+# first address of the network's range, which Docker gives the server). The private network's agent on the server (Tailscale Serve)
+# ends TLS there, with a certificate of its own name, and passes each request on with the address of the device that sent it in
+# X-Forwarded-For; the agent writes that header itself and drops the one a device sent. So only here, and only from that one peer, a
+# forwarded address is passed on to the API as it came; the scheme is written as https, because the browser's side of the agent is.
+# Any other peer (a container of the `edge` or `files` network) gets 404 before any route. No edge gate: the closed edge names the
+# operator's public address, which a device of the private network does not have, and the private network already admits the
+# operator's devices only. No certificate and no redirect: the listener is plain HTTP.
 http://:8080 {
 	import common
 	import access_log

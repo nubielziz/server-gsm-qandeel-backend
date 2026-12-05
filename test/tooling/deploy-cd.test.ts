@@ -135,7 +135,7 @@ describe('deploy/cd/edge-cdn.py', () => {
     );
     const own =
       '\\{\\n\\t+header_up X-Forwarded-For \\{client_ip\\}\\n\\t+header_up X-Forwarded-Host \\{host\\}\\n\\t+header_up X-Forwarded-Proto \\{scheme\\}\\n\\t+\\}';
-    expect(out.match(new RegExp(`reverse_proxy api:3000 ${own}`, 'g'))).toHaveLength(3);
+    expect(out.match(new RegExp(`reverse_proxy api:3000 ${own}`, 'g'))).toHaveLength(2);
     expect(out.match(new RegExp(`reverse_proxy site:3000 ${own}`, 'g'))).toHaveLength(1);
     expect(out).not.toMatch(/reverse_proxy (api|site):3000\n/);
     // The console's static pages and the files host are passed on as before.
@@ -151,8 +151,11 @@ describe('deploy/cd/edge-cdn.py', () => {
       /\t@not_cdn not remote_ip 173\.245\.48\.0\/20 [^\n]*\n\trequest_header @not_cdn -\{\$GEOIP_COUNTRY_HEADER:X-Visitor-Country\}\n/,
     );
     expect(block('SHOP_HOST')).not.toContain('\trequest_header -{$GEOIP_COUNTRY_HEADER');
-    for (const host of ['ADMIN_HOST', 'API_HOST'])
-      expect(block(host), host).toContain('\trequest_header -{$GEOIP_COUNTRY_HEADER:X-Visitor-Country}\n');
+    expect(block('API_HOST')).toContain('\trequest_header -{$GEOIP_COUNTRY_HEADER:X-Visitor-Country}\n');
+    // The console's private listener keeps its own removal too (decision 092).
+    expect(out).toMatch(
+      /\nhttp:\/\/:8080 \{\n(\t[^\n]*\n)*?\trequest_header -\{\$GEOIP_COUNTRY_HEADER:X-Visitor-Country\}\n/,
+    );
   });
 
   it('changes nothing else: every other line of the Caddyfile is carried over in order', async () => {
@@ -166,8 +169,8 @@ describe('deploy/cd/edge-cdn.py', () => {
     let at = 0;
     for (const line of after) if (line === kept[at]) at += 1;
     expect(at).toBe(kept.length);
-    // Five lines in the global options, four more for each of the four proxies, one more on the shop host.
-    expect(after.length - before.length).toBe(5 + 4 * 4 + 1);
+    // Five lines in the global options, four more for each of the three proxies, one more on the shop host.
+    expect(after.length - before.length).toBe(5 + 4 * 3 + 1);
   });
 
   it("carries the console's private listener over as it is: its peer is the server itself, never the CDN (decision 092)", async () => {
@@ -218,8 +221,8 @@ describe('deploy/cd/edge-cdn.py', () => {
 
   it('keeps the import of the edge gate first on every host, and writes no copy of a file that lost it (the closed edge)', async () => {
     const out = (await edge(usual)).stdout;
-    expect(out.match(/^\{\$[A-Z_]+\} \{$/gm)).toHaveLength(4);
-    expect(out.match(/^\{\$[A-Z_]+\} \{\n\timport edge_gate\n/gm)).toHaveLength(4);
+    expect(out.match(/^\{\$[A-Z_]+\} \{$/gm)).toHaveLength(3);
+    expect(out.match(/^\{\$[A-Z_]+\} \{\n\timport edge_gate\n/gm)).toHaveLength(3);
     // The snippet is carried over as it is. Its matcher reads the client address, which this copy takes from the CDN's header.
     expect(out).toContain('(edge_gate) {\n\timport /etc/caddy/edge/closed.caddy*\n}\n');
     expect(out).toMatch(/\tclient_ip_headers CF-Connecting-IP\n/);
